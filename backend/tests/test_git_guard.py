@@ -519,7 +519,7 @@ def test_no_new_git_call_skips_the_guard():
         "addons/ops_tools.py": "AONEXIS 自身の checkout", "diagnostics/report.py": "AONEXIS 自身の checkout", "maintenance/self_update.py": "AONEXIS 自身の checkout",
         "features/search_kinds.py": "AONEXIS 自身のソース", "integrations/opencode/chat_server.py": "AONEXIS 自身のソース",
         "maintenance/git_merge.py": "AONEXIS 自身の checkout", "maintenance/change_policy.py": "開発の道具", "maintenance/dev_check.py": "開発の道具",
-        "maintenance/workspaces.py": "箱の中か、開発の作業場", "maintenance/sandbox.py": "箱の準備", "models_mgmt/maya_s.py": "AONEXIS が取得した実行環境",
+        "maintenance/workspaces.py": "箱の中か、設定をホストが書いた export.git（ほかは git_guard.command）", "models_mgmt/maya_s.py": "AONEXIS が取得した実行環境",
         "project_lab/publish.py": "写しに作る新しいリポジトリ", "integrations/opencode/provider.py": "git init だけ", "integrations/opencode/projects.py": "git init だけ",
         "security/git_guard.py": "守りそのもの（設定を調べてから引数の並びを作る）",
         "board/scope_hook.py": "箱の中で動く小さな道具（枝の名前だけ）",

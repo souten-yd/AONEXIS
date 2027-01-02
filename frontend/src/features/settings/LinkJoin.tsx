@@ -20,7 +20,7 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
   const [code, setCode] = useState("");
   const [both, setBoth] = useState(true);
   const before = target.lent ?? null;                                            // つなぎ直し: いま、この相手に使わせている物から始める
-  const [things, setThings] = useState<LentThings>(before ?? NOTHING);
+  const [things, setThings] = useState<LentThings>(before ? { ...before, shell: false } : NOTHING);          // 端末は、つなぐたびに選ぶ
   const addons = useLending()?.addons ?? [];
   const names = (chosen: LentThings) => ["モデル", ...(nothing(chosen) ? [] : [lentNames(chosen, addons)])].join("・");
   const lent = names(things);
@@ -38,7 +38,7 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
       {target.pairing_open
         ? <p className="text-xs text-emerald-700 dark:text-emerald-400" role="status" data-testid="pair-window-open">相手の画面に、番号が出ています。</p>
         : <p className="rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300" role="status" data-testid="pair-window-closed">
-            {target.name} の画面で「設定 › 別の機械 › ほかの AONEXIS につながせる」の「つなぐ」を押してください。番号が出ると、この表示が変わります。</p>}
+            {target.name} の画面で「設定 › まかせ方 › くわしく › 別の機械 › ほかの AONEXIS につながせる」の「つなぐ」を押してください。番号が出ると、この表示が変わります。</p>}
       <label className="block text-xs text-zinc-500">相手の画面に出ている 6 桁の番号
         <input ref={input} aria-label="つなぐ番号" inputMode="numeric" pattern="[0-9]*" autoComplete="one-time-code" maxLength={6} placeholder="000000"
           value={code} disabled={join.isPending} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
@@ -48,6 +48,8 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
         <SwitchRow label={`こちらの機械も、${target.name} から使えるようにする`} ariaLabel="こちらの機械も使えるようにする" hint={both ? `使わせる物: ${lent}`
           : before ? `つなぐと、前から使わせている物（${names(before)}）を取り消します。${target.name} が始めて、まだ動いている物も止まります` : "あとから使えるようにするには、もう一度つなぎます"}
           checked={both} onChange={setBoth} disabled={join.isPending} />
+        {both && before?.shell && !things.shell && <p className="mt-2 break-words rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300" data-testid="link-shell-before">
+          {target.name} は、いまこの機械の端末と CLI も使えます。つなぎ直すと、切になります。続けて使わせるなら、下の「使わせる物を足す」で入にしてください。</p>}
         {both && (
           <details className="mt-1">
             <summary className="flex min-h-11 cursor-pointer items-center text-sm text-accent-700 dark:text-accent-400">使わせる物を足す</summary>
@@ -71,7 +73,7 @@ export function LinkDone({ node, lent, onNode, onClose }: { node: LinkedNode; le
     <div className="space-y-3" data-testid="link-joined">
       <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400" role="status">{node.name} につながりました</p>
       <p className={settingsHintClass}>
-        モデル {node.models.length} 個が使えます。{wol ? "眠っているときは、Wake-on-LAN で起こせます。" : node.power.wake === "none" && node.pair_auto?.wake_reason_text}
+        モデル {node.models.length} 個が使えます。{wol ? "休んでいるときは、Wake-on-LAN で起こせます。" : node.power.wake === "none" && node.pair_auto?.wake_reason_text}
       </p>
       {node.back?.state === "linked" && <p className="break-words text-sm" data-testid="link-back">{node.name} からも、この機械の{lent}を使えます。<span className={`block ${settingsHintClass}`}>変える・取り消すのは「ほかの機械へ貸す」です。</span></p>}
       {node.back?.state === "revoked" && <p className="break-words text-sm" data-testid="link-back-revoked">{node.name} に前から使わせていた物は、取り消しました。</p>}

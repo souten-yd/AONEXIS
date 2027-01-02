@@ -31,7 +31,7 @@ export function useLead(board: Board, running: number, standby: HomeStandby | nu
   }, [attention.data, arrived.data, failed, missAttention, cloud, board, running, startTo, standby, miss.missWork, miss.missMachines]);
 }
 
-export function Lead({ lead, total, loaded, board, listOpen, onToggleList }: { lead: LeadView; total: number; loaded: boolean; board: Board; listOpen: boolean; onToggleList: () => void }) {
+export function Lead({ lead, total, loaded, board, listOpen, listBelow, onToggleList }: { /** 一覧の入口が、下の「待っている事」の枠にある（スマホの 1 画面） */ listBelow?: boolean; lead: LeadView; total: number; loaded: boolean; board: Board; listOpen: boolean; onToggleList: () => void }) {
   const cheer = useUxPrefs((s) => s.homeCelebrate);
   const orb = useRef<HTMLSpanElement>(null);
   const burst = useRef<HTMLSpanElement>(null);
@@ -62,7 +62,7 @@ export function Lead({ lead, total, loaded, board, listOpen, onToggleList }: { l
       <h2 role="status" data-testid="home-status-head">{loaded ? lead.title : "読み込み中"}</h2>
       <p>{loaded && lead.ask && <b data-testid="home-status-ask">{lead.ask}</b>}{loaded && <span>{lead.sub}</span>}</p>
       {loaded && (a || lead.list || lead.dismiss) && <span className="hb-lead-acts">
-        {lead.list && toggle(lead.list, "hb-btn", "home-status-list")}
+        {lead.list && !listBelow && toggle(lead.list, "hb-btn", "home-status-list")}
         {a && (a.to ? <Link className="hb-btn pri" to={a.to} data-testid="home-status-btn">{a.label}</Link> : toggle(a.label, "hb-btn pri", "home-status-btn"))}
         {lead.dismiss && <button type="button" className="hb-btn hb-x" aria-label={`「${lead.dismiss.title}」を閉じる（既読にする）`} disabled={dismiss.isPending} onClick={() => dismiss.mutate(lead.dismiss!.key)} data-testid="home-status-dismiss"><HomeIcon name="close" /></button>}
       </span>}

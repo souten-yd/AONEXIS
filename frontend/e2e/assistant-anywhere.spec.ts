@@ -1,5 +1,5 @@
 // 目的: 選んだモデルの機械（推論 PC）が使えないとき、この機械が代わりに答えたことが返事のそばに 1 行で出ること。起きるのを待つ間は
-//       「この機械で今すぐ答える」を押せて、押すと待っている依頼がこの機械へ移ること。設定 › 仕事の配り方で「選んだ機械が使えないとき」を選べること。
+//       「この機械で今すぐ答える」を押せて、押すと待っている依頼がこの機械へ移ること。設定 › まかせ方 › くわしく › 仕事の配り方で「選んだ機械が使えないとき」を選べること。
 // 評価: 待ちの知らせ（waking つき）と、代わりに答えた知らせ（note つき）を流した実画面を、320・390・1280px の明と暗で見る。横にはみ出さない。
 //       押した依頼の中身（機械の id）と、設定の保存の中身（unavailable）を見る。
 // 対象: file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/workflows/ChatMessage.tsx,
@@ -71,7 +71,7 @@ for (const width of [320, 390, 1280]) {
         now: { machines: ["local"], why: "この機械で動いています" }, choices: [{ machine: "local", ok: true, reason: "" }] };
       const puts: Record<string, unknown>[] = [];
       await page.route("**/api/v1/placement", (r) => r.fulfill({ json: { machines, kinds: [kind] } }));
-      await page.route("**/api/v1/placement/*", (r) => { kind.setting = r.request().postDataJSON(); puts.push(kind.setting); return r.fulfill({ json: { machines, kinds: [kind] } }); });
+      await page.route("**/api/v1/placement/*", (r) => { if (r.request().method() !== "PUT") return r.fallback(); kind.setting = r.request().postDataJSON(); puts.push(kind.setting); return r.fulfill({ json: { machines, kinds: [kind] } }); });
       await page.route("**/api/v1/models/usage-placement**", (r) => r.fulfill({ json: { usages: [], nodes: [], ledger: [], conditions: [], lasts: ["auto", "local", "wait", "refuse"] } }));
       await page.goto("/settings/placement");
       const llm = page.locator('[data-placement-kind="llm"]');

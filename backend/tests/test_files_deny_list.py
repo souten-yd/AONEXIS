@@ -66,6 +66,21 @@ def test_systemd_units_and_shell_rc_are_write_only_denied(home):
     assert rc.read_text() == ""
 
 
+@pytest.mark.parametrize("relative", [".tmux.conf", ".config/tmux/tmux.conf", ".tmux/plugins/x/x.tmux", ".zlogin", ".zlogout", ".config/zsh/a.zsh", ".oh-my-zsh/custom/a.zsh",
+                                      ".bash_aliases", ".inputrc", ".cargo/env", ".nvm/nvm.sh", "bin/ls", ".config/opencode/plugins/a.js",
+                                      ".opencode/plugins/a.js", ".vimrc", ".config/nvim/init.lua", ".zsh/a.zsh", "go/bin/x", ".bun/bin/x", ".volta/bin/node"])
+def test_what_the_next_terminal_reads_cannot_be_written(home, relative):
+    """次に端末か CLI を開いたときに動く物。画面（Files）だけを許した相手が、ここを通って端末と同じ事をできない。"""
+    target = home / relative
+    with pytest.raises(service.FileAccessError):
+        service.resolve(str(target), must_exist=False)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("元")
+    with pytest.raises(service.FileAccessError):
+        service.write_text(str(target), "x")
+    assert service.read_text(str(target)) == "元"
+
+
 def test_deny_is_checked_after_normalization(home):
     (home / ".claude").mkdir()
     (home / ".claude" / "c.json").write_text("x")

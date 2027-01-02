@@ -4,7 +4,7 @@
   python -m app.cli reset-password <username>
   python -m app.cli reset-totp <username>              # 二要素認証を解除（ロックアウト復旧用）
   python -m app.cli reset-totp --all                   # 全ユーザーの TOTP を解除
-  python -m app.cli link-code <username> [--without desk power ...]
+  python -m app.cli link-code <username> [--with shell] [--without desk power ...]
                                                        # 画面の無い機械（貸す専用の形）で、ほかの AONEXIS に入れる 6 桁を出す
   python -m app.cli register-local-desktop             # この PC への RDP 接続を登録（deck.sh 用）
                                                        # 値は環境変数 RDP_NAME/RDP_HOST/RDP_PORT/
@@ -75,9 +75,21 @@ def _link_code(username: str, options: list[str]) -> None:
     from app.config import get_config
     from app.http_tls import shared_ssl_context
 
-    without = set(options[1:]) if options[:1] == ["--without"] else set()
-    if options and not without or without - set(PERMITS):
-        sys.exit(f"--without の後に書けるのは {'・'.join(PERMITS)} です")
+    # 端末（shell）だけは、書いたときだけ許す。ほかは、書いたときだけ外す
+    chosen: dict[str, set[str]] = {"--with": set(), "--without": set()}
+    names = None
+    for word in options:
+        if word in chosen:
+            names = chosen[word]
+        elif names is None or word not in PERMITS:
+            sys.exit(f"--with と --without の後に書けるのは {'・'.join(PERMITS)} です")
+        else:
+            names.add(word)
+    if names is not None and not all(chosen[word] for word in options if word in chosen):
+        sys.exit("--with と --without の後に、許可の名前を書いてください")
+    things = {name: name in chosen["--with"] or name != "shell" and name not in chosen["--without"] for name in PERMITS}
+    if chosen["--with"] & chosen["--without"] or things["shell"] and not things["desk"]:
+        sys.exit("同じ名前を両方には書けません。shell（端末）は、desk（ファイル・プロジェクト・会話）と一緒に許します")
     server = get_config().server
     host = "127.0.0.1" if server.host in ("0.0.0.0", "::") else server.host
     base = f"http://{f'[{host}]' if ':' in host else host}:{server.port}/api/v1"
@@ -94,7 +106,6 @@ def _link_code(username: str, options: list[str]) -> None:
             answer = ask("POST", "/auth/login", json={**who, "totp_code": input("認証アプリの 6 桁: ").strip()})
         if answer.is_success:
             addons = [one["id"] for one in ask("GET", "/addon-lending").json()["addons"]]
-            things = {name: name not in without for name in PERMITS}
             answer = ask("POST", "/link/window", json={"addons": addons, **things})
         if not answer.is_success:
             said = answer.json()
@@ -103,6 +114,8 @@ def _link_code(username: str, options: list[str]) -> None:
         ask("POST", "/auth/logout")
     print(f"番号: {window['code']}（{window['expires_in'] // 60} 分・1 回だけ）")
     print(f"使わせる物: {'・'.join([name for name, on in things.items() if on] + addons)}")
+    if not things["shell"]:
+        print("端末と CLI（Claude Code・Codex・OpenCode）は、相手の画面から使えません。使わせるなら --with shell を付けるか、つないだ後に「設定 › まかせ方 › くわしく › 別の機械」で許してください")
 
 
 def main() -> None:

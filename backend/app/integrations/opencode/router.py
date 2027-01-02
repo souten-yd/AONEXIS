@@ -1205,7 +1205,7 @@ async def create_session(
             base_url=body.base_url, model=body.model, owner_user_id=user.id,
             runtime=body.runtime, resume=resume,
         )
-        session = terminals.create_session(cwd=project, command=command)
+        session = terminals.create_session(cwd=project, command=command, owner=user.id)
         try:
             opencode_tui_history.record(session["id"], project, user.id, resume=resume)
         except OSError as exc:  # 記録できなくても TUI は使える（一覧に出ないだけ）

@@ -78,6 +78,7 @@ def _machines(text: str | None) -> list[str] | None:
 # ---- machines ----
 
 async def machines(as_json: bool) -> int:
+    from app.models_mgmt import node_words
     from app.placement import choose, machines as places, pick
     from app.placement.choose import Task
     from app.placement.store import KINDS
@@ -87,17 +88,18 @@ async def machines(as_json: bool) -> int:
     if as_json:
         _say(json.dumps(rows, ensure_ascii=False))
         return 0
-    refused = choose.choose(rows, [Task()], pick.Setting()).refused
+    by = await asyncio.to_thread(pick.asker)
+    refused = choose.choose(rows, [Task()], pick.Setting(), by=by).refused
     for row in rows:
         reason, asleep = refused.get(row["id"], ""), not row["awake"] and row["wakeable"]
         about = [f"{row['cores']:g} コア" if row["cores"] else "", f"メモリ {row['memory_total_gb']:.0f} GB" if row["memory_total_gb"] else "",
                  "" if reason or asleep else "同時に {1} 個".format(*choose.slots(row, Needs()))]
-        state = "使えません" if reason else "寝ています（使うときに起こします）" if asleep else "使えます"
+        state = "使えません" if reason else node_words.say(row["rest"] or "silent", node_words.WAKES) if asleep else "使えます"
         _say(f"{row['name']}{'（この機械）' if row['here'] and row['name'] != 'この機械' else ''}  {row['id']}  {row['os'] or '?'}  {'・'.join(filter(None, about))}  {state}{f'（{reason}）' if reason else ''}")
         if row["tools"]:
             _say(f"    {' '.join(f'{name} {version}' for name, version in sorted(row['tools'].items()))}")
     for kind in ("check", "run"):
-        found = choose.choose(rows, [Task()] * 64, pick.setting_of(kind), kind=kind)
+        found = choose.choose(rows, [Task()] * 64, pick.setting_of(kind), kind=kind, by=by)
         names = "・".join(row["name"] for one in found.machines for row in rows if row["id"] == one)
         _say(f"{KINDS[kind]}: {names or 'ありません'}（たくさんあるとき。{found.why}）")
     return 0

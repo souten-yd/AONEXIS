@@ -1,6 +1,6 @@
 """相手の側: 許可した機械（借り手）に、この機械の画面の API を、書いてある道だけそのまま使わせる。約束は docs/one-desk.md。
 
-- 口は /api/v1/llm/v1/lend/desk/…。鍵と許可の見かたは、ほかの貸し出し（lending_router.py）と同じ。許可の名前は desk。
+- 口は /api/v1/llm/v1/lend/desk/…。鍵と許可の見かたは、ほかの貸し出し（lending_router.py）と同じ。許可の名前は desk。端末は、別の許可（shell）も要る。
 - 頼まれた道は、同じプロセスの中のアプリを、scope を作って呼ぶ。だれとして動くかは scope の印（security/deps.py の Acting）だけで渡す。
   Cookie・鍵・借り手の見出しは中へ渡さない。答えは溜めずに流し、線が切れたら中の要求も止まる。
 - 鍵つきの会話と守る資料は、一覧から除き、id で呼ばれても断る。
@@ -17,6 +17,7 @@ import time
 import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Annotated, Any
 from urllib.parse import parse_qs, quote, unquote
 
@@ -26,9 +27,10 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Base64Bytes, Field, model_validator
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.addons import desk_started, lending
+from app.addons import desk_marks, desk_started, lending
 from app.addons.lending import LendError, Session
 from app.addons.lending_router import Borrower, LendRoute, Strict, _gateway_key, _read
+from app.placement import prefs
 from app.security.deps import ACTING, Acting
 
 logger = logging.getLogger("control_deck.desk")
@@ -45,7 +47,8 @@ CUT = "aonexis.cut"
 BODY_LIMIT = 8 * 1024 * 1024
 APP_BODY_LIMIT = 16 * 1024 * 1024       # Add-on の画面の本文の上限（proxy.MAX_REQUEST_BYTES と同じ）
 APPS = ("project-view/", "addon-frame/")                # /api/v1/ の外にある、動かしている物（Web アプリの下見・Add-on の画面）自身の通信
-PASSED = ("accept", "accept-language", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since")     # 中へ渡す見出し
+PASSED = ("accept", "accept-language", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since",
+          prefs.NO_WAKE_HEADER.lower())     # 中へ渡す見出し
 RECENT_S = 600.0                        # 最後に使ってからこの間は、この機械を眠らせない
 BEAT_S = 20.0                           # WebSocket に何も流れない間の、生きている印の間
 LEAVE_S = 5.0                           # 線が切れた後、中の WebSocket が片づくのを待つ長さ
@@ -55,172 +58,178 @@ MAX_SOCKETS = 32                        # 借り手ごと。代理が同時に�
 # Nexarch のコンソール（その機械で動く Claude Code・Codex・OpenCode）は、一覧と状態・開く・1 つ閉じるだけ。つなぐのは端末と同じ道（terminals/{id}/connect）。
 # アカウントとログイン・自動再開の文・鍵かけ・一括で閉じる、は通さない（その機械の画面でする）。
 # addon-frame は、貸している Add-on の画面（借りた側の /addon-frame/ が上流にする。addons/screen.py）。file-grants は、その画面で相手のファイルを選んだとき。どちらも、貸した Add-on だけ。
+# 行の頭は、要る許可の種類（KINDS）。desk＝画面の許可だけ。shell＝端末の許可も要る。box＝OpenCode が箱の中で動く機械では desk と同じ、箱を使わない設定の機械では shell と同じ
+# （ふつうの会話も、途中で OpenCode に引き継げるので box）。作業場の確認・アプリ、Project Lab の実行は、OpenCode の設定によらず、いつも箱の中で動くので desk。
 # アプリの入口と同じ字で書く（/api/v1/ から後。project-view と addon-frame は、/api/v1/ の外にある）。ほかの入口が巻き込まれないことは tests/test_desk.py が見る
 ROUTES = """
-GET         files/roots
-GET         files/presets
-GET         files/list
-GET         files/download
-GET         files/preview
-GET PUT     files/text
-POST        files/uploads
-GET DELETE  files/uploads/{upload_id}
-PUT         files/uploads/{upload_id}/chunk
-POST        files/uploads/{upload_id}/complete
-GET POST    files/url-saves
-POST        files/url-saves/{job_id}/cancel
-GET DELETE  files/trash
-DELETE      files/trash/{item_id}
-POST        files/trash/{item_id}/restore
-POST        files/archive
-POST        files/archive/inspect
-POST        files/extract
-POST        files/directory
-POST        files/copy
-POST        files/move
-PATCH       files/rename
-DELETE      files
-GET         project-lab/settings
-GET         project-lab/projects
-GET DELETE  project-lab/projects/{project_id}
-PUT         project-lab/projects/{project_id}/name
-GET         project-lab/projects/{project_id}/team
-GET         project-lab/projects/{project_id}/team/diff
-GET         project-lab/projects/{project_id}/team/output
-GET         project-lab/projects/{project_id}/artifacts/{artifact_path:path}
-GET         project-lab/projects/{project_id}/previews/{artifact_path:path}
-POST        project-lab/projects/{project_id}/preview-token
-GET         project-lab/preview/{token}/{artifact_path:path}
-POST        project-lab/projects/{project_id}/runs
-POST        project-lab/projects/{project_id}/file-runs
-GET         project-lab/runs
-GET         project-lab/runs/{run_id}
-GET         project-lab/runs/{run_id}/logs
-POST        project-lab/runs/{run_id}/cancel
-GET         project-lab/projects/{project_id}/export-plan
-GET         project-lab/projects/{project_id}/archive
-GET         project-lab/projects/{project_id}/publish-plan
-POST DELETE project-lab/projects/{project_id}/publish
-POST        project-lab/projects/{project_id}/publish/update
-GET         project-lab/projects/{project_id}/cast
-GET         project-lab/projects/{project_id}/cast/summary
-GET         project-lab/projects/{project_id}/cast/file
-GET PUT     project-lab/projects/{project_id}/cast/settings
-GET         project-lab/projects/{project_id}/cast/import-candidates
-POST        project-lab/projects/{project_id}/cast/import
-GET         project-lab/projects/{project_id}/cast/presets/sonic-status
-POST        project-lab/projects/{project_id}/cast/voices/import
-GET         project-lab/projects/{project_id}/cast/lines/overview
-POST        project-lab/projects/{project_id}/cast/lines/bulk
-POST        project-lab/projects/{project_id}/cast/lines/bulk/plan
-POST        project-lab/projects/{project_id}/cast/lines/bulk/cancel
-POST        project-lab/projects/{project_id}/cast/people
-GET PUT     project-lab/projects/{project_id}/cast/people/{pid}
-PUT         project-lab/projects/{project_id}/cast/people/{pid}/request
-POST        project-lab/projects/{project_id}/cast/people/{pid}/submit
-POST        project-lab/projects/{project_id}/cast/people/{pid}/cancel
-POST        project-lab/projects/{project_id}/cast/people/{pid}/retry
-PUT         project-lab/projects/{project_id}/cast/people/{pid}/describe
-POST        project-lab/projects/{project_id}/cast/people/{pid}/describe/redo
-POST        project-lab/projects/{project_id}/cast/people/{pid}/describe/confirm
-POST        project-lab/projects/{project_id}/cast/people/{pid}/image/pick
-POST        project-lab/projects/{project_id}/cast/people/{pid}/image/star
-POST        project-lab/projects/{project_id}/cast/people/{pid}/image/other
-POST        project-lab/projects/{project_id}/cast/people/{pid}/image/redo
-POST        project-lab/projects/{project_id}/cast/people/{pid}/image/adopt
-PUT         project-lab/projects/{project_id}/cast/people/{pid}/image/prompt
-POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/pick
-POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/star
-POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/other
-POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/redo
-POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/adopt
-POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/reregister
-POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/retrial
-PUT         project-lab/projects/{project_id}/cast/people/{pid}/voice/caption
-GET         project-lab/projects/{project_id}/cast/people/{pid}/lines
-POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/rebuild
-POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/cancel
-POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/{stem}/accept
-POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/{stem}/accept/undo
-GET POST    chat/conversations
-PATCH DELETE chat/conversations/{conv_id}
-GET         chat/conversations/{conv_id}/messages
-DELETE      chat/conversations/{conv_id}/messages/{message_id}
-GET         chat/conversations/{conv_id}/messages/{message_id}/images/{asset_id}
-POST        chat/conversations/{conv_id}/attachments
-GET DELETE  chat/conversations/{conv_id}/attachments/{attachment_id}
-POST        chat/conversations/{conv_id}/fork
-POST        chat/conversations/{conv_id}/send
-POST        chat/conversations/{conv_id}/resume-turn
-GET POST DELETE chat/conversations/{conv_id}/queue
-POST        chat/conversations/{conv_id}/queue/dispatch
-PATCH DELETE chat/conversations/{conv_id}/queue/{item_id}
-POST        chat/conversations/{conv_id}/queue/{item_id}/restore
-POST        chat/conversations/{conv_id}/queue/{item_id}/steer
-GET         chat/conversations/{conv_id}/opencode/changes
-POST        chat/conversations/{conv_id}/opencode/permission
-POST        chat/conversations/{conv_id}/opencode/revert
-POST        chat/conversations/{conv_id}/opencode/resume
-GET         chat/opencode/permission-mode
-GET         chat/auto-resume
-POST        chat/route
-WS          chat/messages/{message_id}/stream
-GET         workflows/model-choices
-GET         opencode/status
-GET         opencode/workflow
-GET POST    opencode/projects
-DELETE      opencode/projects/{name}
-GET PUT     opencode/projects/{name}/usb
-POST        opencode/projects/{name}/usb/restart
-GET         opencode/devices
-GET POST    opencode/workspaces
-GET         opencode/workspaces/progress
-DELETE      opencode/workspaces/{name}
-PUT         opencode/workspaces/{name}/devices
-GET         opencode/workspaces/{name}/changes
-GET         opencode/workspaces/{name}/diff
-GET POST    opencode/workspaces/{name}/check
-POST        opencode/workspaces/{name}/fix-check
-POST        opencode/workspaces/{name}/adopt
-GET         opencode/workspaces/{name}/checkpoints
-POST        opencode/workspaces/{name}/restore
-GET POST    opencode/workspaces/{name}/merge
-POST        opencode/workspaces/{name}/resolve-conflict
-GET         opencode/workspaces/{name}/lab
-POST        opencode/workspaces/{name}/lab/run
-POST        opencode/workspaces/{name}/lab/stop
-GET DELETE  opencode/workspaces/{name}/media
-GET DELETE  opencode/workspaces/{name}/media/file
-GET POST    opencode/sessions
-POST        opencode/sessions/forget
-GET         jobs
-GET         jobs/{job_id}
-POST        jobs/{job_id}/cancel
-GET POST    terminals
-GET POST    terminals/attachments
-POST        terminals/run
-GET         terminals/run/{sid}
-POST        terminals/run/{sid}/input
-POST        terminals/run/{sid}/stop
-DELETE      terminals/{session_id}
-WS          terminals/{session_id}/connect
-GET         commander/clis
-GET POST    commander/consoles
-DELETE      commander/consoles/{session_id}
-GET         project-view/r/{run_id}/{token}/__cd/live.js
-WS          project-view/r/{run_id}/{token}/__cd/live
-GET HEAD OPTIONS POST PUT PATCH DELETE WS project-view/r/{run_id}/{token}/{path:path}
-GET HEAD OPTIONS POST PUT PATCH DELETE WS project-view/w/{name}/{token}/{path:path}
-GET HEAD OPTIONS POST PUT PATCH DELETE WS addon-frame/{addon_id}/{path:path}
-POST        addons/{addon_id}/file-grants
-GET POST    gitrepos
-GET         gitrepos/auth-status
-POST        gitrepos/login-terminal
-DELETE      gitrepos/{repo_id}
-GET         gitrepos/{repo_id}/log
-POST        gitrepos/{repo_id}/update
-POST        gitrepos/{repo_id}/save
-POST        gitrepos/{repo_id}/revert
+desk  GET         files/roots
+desk  GET         files/presets
+desk  GET         files/list
+desk  GET         files/download
+desk  GET         files/preview
+desk  GET PUT     files/text
+desk  POST        files/uploads
+desk  GET DELETE  files/uploads/{upload_id}
+desk  PUT         files/uploads/{upload_id}/chunk
+desk  POST        files/uploads/{upload_id}/complete
+desk  GET POST    files/url-saves
+desk  POST        files/url-saves/{job_id}/cancel
+desk  GET DELETE  files/trash
+desk  DELETE      files/trash/{item_id}
+desk  POST        files/trash/{item_id}/restore
+desk  POST        files/archive
+desk  POST        files/archive/inspect
+desk  POST        files/extract
+desk  POST        files/directory
+desk  POST        files/copy
+desk  POST        files/move
+desk  PATCH       files/rename
+desk  DELETE      files
+desk  GET         project-lab/settings
+desk  GET         project-lab/projects
+desk  GET DELETE  project-lab/projects/{project_id}
+desk  PUT         project-lab/projects/{project_id}/name
+desk  GET         project-lab/projects/{project_id}/team
+desk  GET         project-lab/projects/{project_id}/team/diff
+desk  GET         project-lab/projects/{project_id}/team/output
+desk  GET         project-lab/projects/{project_id}/artifacts/{artifact_path:path}
+desk  GET         project-lab/projects/{project_id}/previews/{artifact_path:path}
+desk  POST        project-lab/projects/{project_id}/preview-token
+desk  GET         project-lab/preview/{token}/{artifact_path:path}
+desk  POST        project-lab/projects/{project_id}/runs
+desk  POST        project-lab/projects/{project_id}/file-runs
+desk  GET         project-lab/runs
+desk  GET         project-lab/runs/{run_id}
+desk  GET         project-lab/runs/{run_id}/logs
+desk  POST        project-lab/runs/{run_id}/cancel
+desk  GET         project-lab/projects/{project_id}/export-plan
+desk  GET         project-lab/projects/{project_id}/archive
+desk  GET         project-lab/projects/{project_id}/publish-plan
+desk  POST DELETE project-lab/projects/{project_id}/publish
+desk  POST        project-lab/projects/{project_id}/publish/update
+desk  GET         project-lab/projects/{project_id}/cast
+desk  GET         project-lab/projects/{project_id}/cast/summary
+desk  GET         project-lab/projects/{project_id}/cast/file
+desk  GET PUT     project-lab/projects/{project_id}/cast/settings
+desk  GET         project-lab/projects/{project_id}/cast/import-candidates
+desk  POST        project-lab/projects/{project_id}/cast/import
+desk  GET         project-lab/projects/{project_id}/cast/presets/sonic-status
+desk  POST        project-lab/projects/{project_id}/cast/voices/import
+desk  GET         project-lab/projects/{project_id}/cast/lines/overview
+desk  POST        project-lab/projects/{project_id}/cast/lines/bulk
+desk  POST        project-lab/projects/{project_id}/cast/lines/bulk/plan
+desk  POST        project-lab/projects/{project_id}/cast/lines/bulk/cancel
+desk  POST        project-lab/projects/{project_id}/cast/people
+desk  GET PUT     project-lab/projects/{project_id}/cast/people/{pid}
+desk  PUT         project-lab/projects/{project_id}/cast/people/{pid}/request
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/submit
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/cancel
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/retry
+desk  PUT         project-lab/projects/{project_id}/cast/people/{pid}/describe
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/describe/redo
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/describe/confirm
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/image/pick
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/image/star
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/image/other
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/image/redo
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/image/adopt
+desk  PUT         project-lab/projects/{project_id}/cast/people/{pid}/image/prompt
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/pick
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/star
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/other
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/redo
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/adopt
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/reregister
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/voice/retrial
+desk  PUT         project-lab/projects/{project_id}/cast/people/{pid}/voice/caption
+desk  GET         project-lab/projects/{project_id}/cast/people/{pid}/lines
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/rebuild
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/cancel
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/{stem}/accept
+desk  POST        project-lab/projects/{project_id}/cast/people/{pid}/lines/{stem}/accept/undo
+desk  GET POST    chat/conversations
+desk  PATCH DELETE chat/conversations/{conv_id}
+desk  GET         chat/conversations/{conv_id}/messages
+desk  DELETE      chat/conversations/{conv_id}/messages/{message_id}
+desk  GET         chat/conversations/{conv_id}/messages/{message_id}/images/{asset_id}
+desk  POST        chat/conversations/{conv_id}/attachments
+desk  GET DELETE  chat/conversations/{conv_id}/attachments/{attachment_id}
+desk  POST        chat/conversations/{conv_id}/fork
+box   POST        chat/conversations/{conv_id}/send
+box   POST        chat/conversations/{conv_id}/resume-turn
+desk  GET DELETE  chat/conversations/{conv_id}/queue
+box   POST        chat/conversations/{conv_id}/queue
+box   POST        chat/conversations/{conv_id}/queue/dispatch
+box   PATCH       chat/conversations/{conv_id}/queue/{item_id}
+desk  DELETE      chat/conversations/{conv_id}/queue/{item_id}
+box   POST        chat/conversations/{conv_id}/queue/{item_id}/restore
+box   POST        chat/conversations/{conv_id}/queue/{item_id}/steer
+box   GET         chat/conversations/{conv_id}/opencode/changes
+box   POST        chat/conversations/{conv_id}/opencode/permission
+box   POST        chat/conversations/{conv_id}/opencode/revert
+box   POST        chat/conversations/{conv_id}/opencode/resume
+desk  GET         chat/opencode/permission-mode
+desk  GET         chat/auto-resume
+desk  POST        chat/route
+desk  WS          chat/messages/{message_id}/stream
+desk  GET         workflows/model-choices
+desk  GET         opencode/status
+desk  GET         opencode/workflow
+desk  GET POST    opencode/projects
+desk  DELETE      opencode/projects/{name}
+desk  GET         opencode/projects/{name}/usb
+shell PUT         opencode/projects/{name}/usb
+shell POST        opencode/projects/{name}/usb/restart
+desk  GET         opencode/devices
+desk  GET POST    opencode/workspaces
+desk  GET         opencode/workspaces/progress
+desk  DELETE      opencode/workspaces/{name}
+shell PUT         opencode/workspaces/{name}/devices
+desk  GET         opencode/workspaces/{name}/changes
+desk  GET         opencode/workspaces/{name}/diff
+desk  GET POST    opencode/workspaces/{name}/check
+box   POST        opencode/workspaces/{name}/fix-check
+desk  POST        opencode/workspaces/{name}/adopt
+desk  GET         opencode/workspaces/{name}/checkpoints
+desk  POST        opencode/workspaces/{name}/restore
+desk  GET         opencode/workspaces/{name}/merge
+shell POST        opencode/workspaces/{name}/merge
+box   POST        opencode/workspaces/{name}/resolve-conflict
+desk  GET         opencode/workspaces/{name}/lab
+desk  POST        opencode/workspaces/{name}/lab/run
+desk  POST        opencode/workspaces/{name}/lab/stop
+desk  GET DELETE  opencode/workspaces/{name}/media
+desk  GET DELETE  opencode/workspaces/{name}/media/file
+shell GET POST    opencode/sessions
+shell POST        opencode/sessions/forget
+desk  GET         jobs
+desk  GET         jobs/{job_id}
+desk  POST        jobs/{job_id}/cancel
+shell GET POST    terminals
+shell GET POST    terminals/attachments
+shell POST        terminals/run
+shell GET         terminals/run/{sid}
+shell POST        terminals/run/{sid}/input
+shell POST        terminals/run/{sid}/stop
+shell DELETE      terminals/{session_id}
+shell WS          terminals/{session_id}/connect
+shell GET         commander/clis
+shell GET POST    commander/consoles
+shell DELETE      commander/consoles/{session_id}
+desk  GET         project-view/r/{run_id}/{token}/__cd/live.js
+desk  WS          project-view/r/{run_id}/{token}/__cd/live
+desk  GET HEAD OPTIONS POST PUT PATCH DELETE WS project-view/r/{run_id}/{token}/{path:path}
+desk  GET HEAD OPTIONS POST PUT PATCH DELETE WS project-view/w/{name}/{token}/{path:path}
+desk  GET HEAD OPTIONS POST PUT PATCH DELETE WS addon-frame/{addon_id}/{path:path}
+desk  POST        addons/{addon_id}/file-grants
+desk  GET POST    gitrepos
+desk  GET         gitrepos/auth-status
+shell POST        gitrepos/login-terminal
+desk  DELETE      gitrepos/{repo_id}
+desk  GET         gitrepos/{repo_id}/log
+desk  POST        gitrepos/{repo_id}/update
+desk  POST        gitrepos/{repo_id}/save
+desk  POST        gitrepos/{repo_id}/revert
 """
 
 
@@ -230,22 +239,53 @@ def _pattern(path: str) -> re.Pattern[str]:
                               for text, name, deep in zip(parts[::3], [*parts[1::3], None], [*parts[2::3], None])))
 
 
-_TABLE = [(method, path, _pattern(path)) for *methods, path in map(str.split, ROUTES.strip().splitlines()) for method in methods]
+KINDS = ("desk", "shell", "box")
+
+
+def _table(routes: str) -> list[tuple[str, str, str, re.Pattern[str]]]:
+    """(種類, 方法, 形, 見分け方)。種類の無い行があれば、起動で落ちる。"""
+    rows = []
+    for line in routes.strip().splitlines():
+        kind, *methods, path = line.split()
+        if kind not in KINDS or not methods:
+            raise ValueError(f"行の頭に、要る許可の種類（{'・'.join(KINDS)}）がありません: {line}")
+        rows += [(kind, method, path, _pattern(path)) for method in methods]
+    return rows
+
+
+_TABLE = _table(ROUTES)
 _NOT_LOGGED = ("files/uploads/{upload_id}/chunk", *APPS)        # 量が多い。アップロードは始まりと終わりが残る。下見と Add-on の画面は、動かしたアプリ自身の通信
 JOB_KINDS = ("opencode.", "files.", "work.run")             # 題に守る資料の名前が入り得ない種類。会話の生成は、会話を見て決める
 
 
-def find(method: str, path: str) -> tuple[str, dict[str, str]]:
-    """通す道なら、その形と、道の中の値。無ければ 404。読んだとおりの道を中へ渡すので、「..」で別の口へは行けない。"""
-    for allowed, shape, pattern in _TABLE:
+def find(method: str, path: str) -> tuple[str, str, dict[str, str]]:
+    """通す道なら、要る許可の種類と、その形と、道の中の値。無ければ 404。読んだとおりの道を中へ渡すので、「..」で別の口へは行けない。"""
+    for kind, allowed, shape, pattern in _TABLE:
         if allowed == method and (match := pattern.fullmatch(path)):
-            return shape, match.groupdict()
+            return kind, shape, match.groupdict()
     raise LendError(404, "desk_not_offered", "この操作は、ほかの機械からは使えません")
 
 
 def need_desk(session: Session) -> None:
     if not session.desk:
         raise LendError(403, "lend_not_allowed", "この機械のファイル・プロジェクト・会話を使う許可がありません")
+
+
+def _shell_refused(message: str) -> LendError:
+    return LendError(403, "desk_shell_not_allowed", message)
+
+
+def need_kind(session: Session, kind: str) -> str:
+    """その行に要る許可があるか。答えは、頼る許可の名前（desk か shell）。始めた後に取り消されたかも、これで見る。"""
+    from app.integrations.opencode import provider
+
+    need_desk(session)
+    if kind == "desk" or kind == "box" and provider.isolation_mode() == "box":
+        return "desk"
+    if not session.shell:
+        raise _shell_refused("この機械の端末を使う許可がありません" if kind == "shell" else
+                             "この機械の OpenCode は、箱を使わない設定です。会話を送るには、端末を使う許可も要ります")
+    return "shell"
 
 
 def need_lent(session: Session, values: dict[str, str]) -> None:
@@ -341,7 +381,10 @@ _SIFT: dict[tuple[str, str], Callable[[Any], Any]] = {
 @dataclass(eq=False)
 class _Use:
     borrower: str
+    permit: str                         # 頼っている許可（desk か shell）。無くなったら切る
     stoppable: bool                     # 変更の途中は、取り消されても終わりまで行う（書きかけを残さない）
+    before: float | None = None         # 使い始める前の「最後に使った時刻」
+    ended: str = ""                     # 切った許可（desk か shell）。空なら、切られていない
     scope: anyio.CancelScope = field(default_factory=anyio.CancelScope)
     counted: bool = True                # 終わったときに「最後に使った時刻」を書くか。許可が無くなった物は書かない
     quiet: bool = False                 # 眠らせない理由に数えない（取り消しで切るためだけに覚える）。借りた Add-on の画面の、読むだけの通信
@@ -352,8 +395,8 @@ _last: dict[str, float] = {}            # 借り手ごとの、最後に使っ�
 
 
 @contextlib.contextmanager
-def _using(borrower: str, stoppable: bool = True, quiet: bool = False) -> Iterator[_Use]:
-    use = _Use(borrower, stoppable, counted=not quiet, quiet=quiet)
+def _using(borrower: str, permit: str = "desk", *, stoppable: bool = True, quiet: bool = False) -> Iterator[_Use]:
+    use = _Use(borrower, permit, stoppable, counted=not quiet, quiet=quiet, before=_last.get(borrower))
     _uses.add(use)
     if not quiet:
         _last[borrower] = time.monotonic()
@@ -377,24 +420,36 @@ def _refused_use(use: _Use) -> None:
     if not use.quiet:                   # 数えていない物は、前に使った時刻も変えていない
         use.counted = False
         _last.pop(use.borrower, None)
+        if use.before is not None and use.ended != "desk":          # 端末だけを断った。ほかを使っていた時刻は、そのまま
+            _last[use.borrower] = use.before
 
 
-async def cut(borrower: str) -> None:
-    """許可が無くなった。開いている流れを切る。"""
-    _last.pop(borrower, None)
-    for use in [use for use in _uses if use.borrower == borrower]:
+async def cut(borrower: str, permit: str = "desk") -> None:
+    """許可が無くなった。開いている流れを切る。端末の許可（shell）だけなら、端末の許可に頼っている物だけを切る。"""
+    if permit == "desk":
+        _last.pop(borrower, None)
+    for use in [use for use in _uses if use.borrower == borrower and permit in ("desk", use.permit)]:
+        use.ended = permit
         use.counted = False              # 終わりまで行う変更も、終わったときに「使用中」を延ばさない
         if use.stoppable:
             use.scope.cancel()
 
 
-lending.on_revoke(cut, "desk")                             # 先に切る。始めた物を先に止めると、端末は「ふつうに終わった」と届く
-lending.on_revoke(desk_started.stop, "desk")
+for _ending in (cut, desk_started.stop):                   # 先に切る。始めた物を先に止めると、端末は「ふつうに終わった」と届く
+    for _permit in ("desk", "shell"):
+        lending.on_revoke(partial(_ending, permit=_permit), _permit)
 
 
-def _still_allowed(borrower: str) -> bool:
+def _still_allowed(borrower: str, permit: str = "desk") -> bool:
     """数え始めた後に、もう一度確かめる。許可を確かめてから数え始めるまでの間に取り消された物は、cut が切れない。"""
-    return any(row["id"] == borrower and row["desk"] for row in lending._borrowers())  # noqa: SLF001
+    return any(row["id"] == borrower and row["desk"] and row[permit] for row in lending._borrowers())  # noqa: SLF001
+
+
+def _gone(use: _Use) -> LendError:
+    """使っている間に許可が無くなったと、手元へ伝える言い方。端末だけが無くなったのなら、ほかは使えると分かる code にする。"""
+    if use.ended == "shell" or not use.ended and use.permit == "shell" and _still_allowed(use.borrower):
+        return _shell_refused("端末を使う許可が取り消されました")
+    return LendError(403, "lend_not_allowed", "許可が取り消されました")
 
 
 def in_use() -> list[str]:
@@ -453,9 +508,10 @@ def cut_short(scope: Scope, why: str) -> ConnectionAbortedError:
 class Relay(Response):
     """中の API を呼び、答えを流したまま返す。body は、先に読み終えた本文（GET は None）。"""
 
-    def __init__(self, session: Session, method: str, path: str, shape: str, values: dict[str, str], body: bytes | None) -> None:
+    def __init__(self, session: Session, permit: str, method: str, path: str, shape: str, values: dict[str, str], body: bytes | None, asked: dict[str, Any]) -> None:
         super().__init__()
-        self.session, self.method, self.path, self.shape, self.values, self.given = session, method, path, shape, values, body
+        self.permit = permit
+        self.session, self.method, self.path, self.shape, self.values, self.given, self.asked = session, method, path, shape, values, body, asked
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         started: dict[str, Any] | None = None
@@ -485,17 +541,20 @@ class Relay(Response):
             else:
                 if starts and len(copy) <= desk_started.ANSWER_LIMIT:
                     copy.extend(message.get("body", b""))              # 流しながら写す。始めた物の番号を読むため
+                if starts and started and started["status"] < 300 and not message.get("more_body"):
+                    await asyncio.to_thread(desk_marks.made, self.session.id, self.shape, copy)      # 「作れた」と答える前に印を付ける
                 await send(message)
 
         given = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() in PASSED and (self.given is None or k.lower() != b"content-length")]
         if self.given is not None:                          # 読み終えた本文の長さ（預かりから読んだ本文は、外の要求の長さと違う）
             given.append((b"content-length", str(len(self.given)).encode()))
         inner = {**_inner(scope, self.session, "http", self.path, scope["query_string"], [*given, (b"x-requested-with", b"ControlDeck")]), "method": self.method}
-        with _using(self.session.id, stoppable=self.method == "GET" or self.shape.startswith(APPS), quiet=_quiet(self.method, self.shape)) as use:
-            if not await asyncio.to_thread(_still_allowed, self.session.id):
+        with _using(self.session.id, self.permit, stoppable=self.method == "GET" or self.shape.startswith(APPS), quiet=_quiet(self.method, self.shape)) as use:
+            if not await asyncio.to_thread(_still_allowed, self.session.id, self.permit):
                 _refused_use(use)
-                await _refusal(LendError(403, "lend_not_allowed", "許可が取り消されました"))(scope, receive, send)
+                await _refusal(await asyncio.to_thread(_gone, use))(scope, receive, send)
                 return
+            await asyncio.to_thread(desk_marks.note, self.session.id, self.method, self.shape, self.values, self.asked)
             done = False
             try:
                 await _app(inner, read, answer)
@@ -504,12 +563,15 @@ class Relay(Response):
                 with anyio.CancelScope(shield=True):
                     if self.method != "GET" and not self.shape.startswith(_NOT_LOGGED):
                         await asyncio.to_thread(_log, self.session, "desk.change", started["status"] if started and done else 500, method=self.method, path=self.path)
-                    if (starts and started and started["status"] < 300 and await desk_started.note(self.session, self.shape, self.values, copy)
-                            and not await asyncio.to_thread(_still_allowed, self.session.id)):          # 始めている間に取り消された。取り消しの片づけは、もう済んでいる
-                        await desk_started.stop(self.session.id)
+                    begun = starts and started is not None and started["status"] < 300
+                    if begun:
+                        await asyncio.to_thread(desk_marks.made, self.session.id, self.shape, copy)
+                    if (begun and await desk_started.note(self.session, self.permit, self.shape, self.values, copy)
+                            and not await asyncio.to_thread(_still_allowed, self.session.id, self.permit)):          # 始めている間に取り消された。取り消しの片づけは、もう済んでいる
+                        await desk_started.stop(self.session.id, self.permit)
         if use.scope.cancelled_caught:
             if started is None:
-                await _refusal(LendError(403, "lend_not_allowed", "許可が取り消されました"))(scope, receive, send)
+                await _refusal(await asyncio.to_thread(_gone, use))(scope, receive, send)
             else:
                 raise cut_short(scope, "許可が取り消されたので、流れを切りました")
 
@@ -520,8 +582,9 @@ _sockets: dict[str, "Socket"] = {}
 class Socket(Response):
     """中の WebSocket を開き、来た物を 1 行ずつ流す。答えが終わるまでが、その WebSocket の一生。"""
 
-    def __init__(self, session: Session, asked: "NewSocket", conversation: str) -> None:
+    def __init__(self, session: Session, permit: str, asked: "NewSocket", conversation: str) -> None:
         super().__init__()
+        self.permit = permit
         self.id, self.session, self.asked, self.conversation = uuid.uuid4().hex, session, asked, conversation
         self._in: asyncio.Queue[Message] = asyncio.Queue(256)
         self._out: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(64)
@@ -620,8 +683,10 @@ class Socket(Response):
         try:
             await send({"type": "http.response.start", "status": 200, "headers": [
                 (b"content-type", b"application/x-ndjson"), (b"cache-control", b"no-store"), (MARK.encode(), b"1")]})
-            with _using(self.session.id, quiet=_quiet("WS", self.asked.path)) as use:
-                if await asyncio.to_thread(_still_allowed, self.session.id):
+            allowed = False
+            with _using(self.session.id, self.permit, quiet=_quiet("WS", self.asked.path)) as use:
+                allowed = await asyncio.to_thread(_still_allowed, self.session.id, self.permit)
+                if allowed:
                     if self.asked.path.startswith("terminals/"):
                         await asyncio.to_thread(_log, self.session, "desk.terminal", path=self.asked.path)
                     async with anyio.create_task_group() as self._tasks:
@@ -639,9 +704,8 @@ class Socket(Response):
                         self._tasks.cancel_scope.cancel()
                 else:
                     _refused_use(use)
-                    await write({"close": 4403, "reason": "lend_not_allowed"})
-            if use.scope.cancelled_caught:
-                await write({"close": 4403, "reason": "lend_not_allowed"})
+            if not allowed or use.scope.cancelled_caught:
+                await write({"close": 4403, "reason": (await asyncio.to_thread(_gone, use)).code})
         finally:
             self._end()
             _sockets.pop(self.id, None)
@@ -702,7 +766,8 @@ async def desk_api(request: Request, session: Borrower) -> Response:
     need_desk(session)
     _need_same_version(request)
     path = unquote(request.headers.get(PLACE, ""))
-    shape, values = find(request.method, path)
+    kind, shape, values = find(request.method, path)
+    permit = await asyncio.to_thread(need_kind, session, kind)
     need_lent(session, values)
     if "transfer-encoding" in request.headers or int(request.headers.get("content-length") or 0) > BODY_LIMIT:
         raise LendError(413, "body_too_large", f"1 回に送れるのは {BODY_LIMIT // 1024 ** 2} MiB までです")
@@ -717,10 +782,11 @@ async def desk_api(request: Request, session: Borrower) -> Response:
             pass
         except RecursionError:                              # 確かめられない物は、中へ渡さない
             raise LendError(422, "invalid_request", "頼みの入れ子が深すぎます") from None
-    await asyncio.to_thread(_guard, shape, values, request.url.query, asked if isinstance(asked, dict) else {})
+    asked = asked if isinstance(asked, dict) else {}
+    await asyncio.to_thread(_guard, shape, values, request.url.query, asked)
     if "job_id" in values and shape.startswith("jobs/"):
         await _see_job(values["job_id"], session)
-    return Relay(session, request.method, path, shape, values, body)
+    return Relay(session, permit, request.method, path, shape, values, body, asked)
 
 
 @router.post("/sockets")
@@ -728,11 +794,12 @@ async def open_socket(request: Request, session: Borrower) -> Response:
     need_desk(session)
     _need_same_version(request)
     body = NewSocket.model_validate_json(await _read(request, 64 * 1024))
-    shape, values = find("WS", body.path)
+    kind, shape, values = find("WS", body.path)
+    permit = await asyncio.to_thread(need_kind, session, kind)
     need_lent(session, values)
     await asyncio.to_thread(_guard, shape, values, body.query, {})
     conversation = await asyncio.to_thread(lambda: _conversation_of(id=values["message_id"])) if "message_id" in values else ""
-    return Socket(session, body, conversation)
+    return Socket(session, permit, body, conversation)
 
 
 @router.post("/sockets/{socket_id}")

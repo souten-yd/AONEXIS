@@ -25,7 +25,7 @@ def _entry_remote(node: dict) -> dict:
     return {
         "id": node["id"], "name": view["name"], "kind": view["kind"], "hand": nodes.is_hand(node),
         "reachable": None if status in ("unknown", "warming", "waking") else status in ("up", "busy"),
-        "status": status, "busy_reason": view.get("busy_reason") or "", "game": bool(view.get("busy_reason")) and status == "busy",
+        "status": status, **nodes.mood(view), "busy_reason": view.get("busy_reason") or "", "game": bool(view.get("busy_reason")) and status == "busy",
         "slots_total": view["slots_total"], "slots_busy": view["slots_busy"], "models": view["models"], "loaded": view.get("loaded"),
         "gpu": view.get("gpu"), "vram": view.get("vram"), "ema_ms": view.get("latency_ms"), "p95_ms": view.get("p95_ms"),
         "last_error": view.get("last_error") or "", "last_checked": checked, "age_s": None if age is None else round(age, 1),

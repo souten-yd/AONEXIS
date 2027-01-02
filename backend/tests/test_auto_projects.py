@@ -135,7 +135,7 @@ class _FakeManager:
     def list_sessions(self):
         return list(self.sessions)
 
-    def create_session(self, *, cwd, command, env=None):
+    def create_session(self, *, cwd, command, env=None, owner=0):
         sid = f"s{len(self.created)}"
         self.created.append({"cwd": cwd})
         self.sessions.append({"id": sid, "cwd": cwd, "commander_cli": "claude", "alive": True})

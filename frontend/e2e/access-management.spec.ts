@@ -1,6 +1,6 @@
 /**
  * 目的: 設定の「ユーザーとロール」で、カスタム役割の作成と利用者の管理が画面から行え、モバイルでもデスクトップで
- *       も崩れない。
+ *       も崩れない。端末の権限が管理者と同じ力であることが、選ぶ所の言葉で分かる。
  * 評価: 役割を作り、利用者を作成・更新して一覧に反映される。横にはみ出さない（モバイル・デスクトップ幅）。
  * 対象: feature:auth-access, file:frontend/e2e/access-management.spec.ts
  */
@@ -42,6 +42,7 @@ test("creates a custom role and manages a user at mobile and desktop widths", as
   await page.getByRole("button", { name: "Customロールを追加" }).click();
   const roleDialog = page.getByRole("dialog", { name: "Customロールを追加" });
   await roleDialog.getByLabel("Customロール名").fill(roleName);
+  await expect(roleDialog.getByText("管理者と同じ力になります")).toBeVisible();
   await roleDialog.getByRole("checkbox", { name: "apps.view" }).check();
   await roleDialog.getByRole("button", { name: "保存" }).click();
   await expect(page.getByText(roleName, { exact: true })).toBeVisible();
@@ -52,8 +53,12 @@ test("creates a custom role and manages a user at mobile and desktop widths", as
   await userDialog.getByLabel("管理ユーザー名").fill(managedUsername);
   await userDialog.getByLabel("管理表示名").fill("E2E Managed User");
   await userDialog.getByLabel("管理パスワード").fill("e2e-managed-password-old");
+  await userDialog.getByLabel("管理ロール").selectOption({ label: "operator（13権限）" });
+  await expect(userDialog.getByText("管理者と同じ力になります")).toBeVisible();
   await userDialog.getByLabel("管理ロール").selectOption({ label: `${roleName}（1権限）` });
   await userDialog.getByRole("button", { name: "保存" }).click();
+  await expect(userDialog).toBeHidden();
+  await expect(page.locator("li").filter({ hasText: "operator" }).first()).toContainText("管理者と同じ力があります");
   const userRow = page.locator("li").filter({ hasText: managedUsername });
   await expect(userRow).toContainText("E2E Managed User");
   await userRow.getByRole("button", { name: "編集" }).click();

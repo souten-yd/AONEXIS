@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -20,6 +21,8 @@ from app.config import data_dir
 from app.features.part_env import part_env
 from app.platforms import host
 from app.web_collector import egress, github_api
+
+logger = logging.getLogger(__name__)
 
 RELEASE_REPO = "Niko1221/Strata"
 INSTALLER_URL = "https://github.com/Niko1221/Strata/releases/latest/download/install.sh"
@@ -180,6 +183,21 @@ async def install_stream(job=None) -> dict:
     return await asyncio.to_thread(_install)
 
 
+_TROUBLE = re.compile(r"\b(?:failed|did not|could not|cannot|refused|error)\b", re.IGNORECASE)
+
+
+def _update_failure(result: subprocess.CompletedProcess) -> str:
+    """更新が通らなかった訳。Strata はエンジンを種類ごとに順に更新し、失敗の行の後にも、うまくいった種類と「既定の整え直し」の覚え書きを続けて出す。
+    出力の終わりだけを見せると、失敗していない行が失敗に見える（2027-01-02 の自動更新）。失敗を言う行を選んで見せる。"""
+    lines = [" ".join(line.split()) for line in f"{result.stderr or ''}\n{result.stdout or ''}".splitlines() if line.strip()]
+    trouble = [line for line in lines if _TROUBLE.search(line) and "auto-refresh defaults" not in line]
+    logger.warning("strata update が終了コード %s で終わりました: %s", result.returncode, " / ".join(lines)[-4000:])
+    why = " / ".join(line[:200] for line in trouble[:3]) or " / ".join(lines)[-300:]
+    # 6 = 新しいエンジンの試し起動などに失敗して、前の版のまま（Strata の update_cmd の終了コード）
+    head = "一部のエンジンを更新できませんでした（前の版のまま使えます）" if result.returncode == 6 else "Strata更新に失敗しました"
+    return f"{head}: {why}"
+
+
 def _update() -> dict:
     if not installed():
         raise StrataError("管理導入済みStrataがありません")
@@ -189,7 +207,7 @@ def _update() -> dict:
         # interrupt existing inference as an implicit side effect of Update.
         if result.returncode == 7:
             raise StrataError("Strataモデルが稼働中です。モデルを停止してから更新してください")
-        raise StrataError(f"Strata更新に失敗しました: {(result.stderr or result.stdout)[-400:]}")
+        raise StrataError(_update_failure(result))
     return runtime_status()
 
 

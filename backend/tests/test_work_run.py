@@ -466,16 +466,29 @@ def test_a_standby_machine_steps_in(farm):
     assert report.passed and farm.boxes == ["u0"] and report.rows[0].tries == 2
 
 
-@pytest.mark.parametrize("wake", [True, False])
-def test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do(farm, monkeypatch, wake):
-    """目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こさない設定なら起こさず、理由を返すこと。
-    評価: 1 つ目を受けた所で落とし、起こす合図で戻す。対象: _settle・_lose。根拠: 途中で電源が切れると、起こし直さずに失敗した（2027-01-02 の通しの試し）。"""
+@pytest.mark.parametrize(("wake", "games", "want", "tried", "asked"), [
+    (True, False, None, 0, 0), (False, False, None, 0, 0),
+    (True, True, None, 0, 0), (True, None, None, 0, 0), (False, True, None, 0, 0),      # 設定を選ぶ前は、前の版のとおり（ゲームをする機械は起こさない）
+    (True, True, "auto", 0, 0), (True, None, "auto", 0, 0),                              # 選んだ後は、そこでしか出来ない仕事が残ったので起こす
+    (True, True, "ask", 0, 1), (True, True, "never", 0, 0), (True, True, "ask", 12, 0),
+    (True, False, "ask", 0, 1), (True, False, "never", 0, 0), (False, False, "auto", 0, 0),
+    (True, False, None, 12, 0),                                             # その日の回数を使い切っている
+])
+def test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do(farm, monkeypatch, tmp_path, wake, games, want, tried, asked):
+    """目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こしてよいかは wake.judge に聞き、だめなら起こさず、理由を返すこと。
+    評価: 1 つ目を受けた所で落とし、起こす合図で戻す。設定・ゲームをする機械・その日の回数を変え、合図の数・数えた回数・残った問いを見る。対象: _settle・_lose。根拠: 途中で電源が切れると、起こし直さずに失敗した（2027-01-02 の通しの試し）。"""
     from app.models_mgmt import node_wake, nodes
-    from app.placement import store
+    from app.placement import asks, store
     from app.placement.store import Setting
 
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    asks.reset_for_tests()
     store.put("run", Setting(wake=wake))
+    if want:
+        store.put_raw("prefs", {"wake": want})
     pc, sent = farm.add("pc", power=WAKE), []
+    nodes.remember("pc", "games", games)
+    nodes.remember("pc", "wake_tries", [{"at": time.time() - 60, "by": ""}] * tried)
     pc.die_at = 1
 
     def send(*args):
@@ -490,10 +503,97 @@ def test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do
     report = farm.run([*units(2, needs=Needs(os="linux")), Unit(id="here", name="here", command="ok")], spread="many")
     linux = [row for row in report.rows if row.unit.id != "here"]
     assert report.rows[2].state == "passed"
-    if wake:
+    woken = not tried and (wake and games is not True if want is None else want == "auto")          # 種類ごとの「起こしてよい」は、設定を選んだ後は見ない
+    assert len(nodes.get("pc")["wake_tries"]) == tried + woken and len(asks.listing(0, manager=True)) == asked
+    assert ("残りの仕事を動かせる機械がほかにありません" in nodes.view(nodes.get("pc"))["wake_why"]) == (woken and games is not False and want is not None)
+    asks.reset_for_tests()
+    if woken:
         assert len(sent) == 1 and [row.state for row in linux] == ["passed", "passed"] and {row.machine for row in linux} == {"pc"}
     else:
         assert not sent and "error" in {row.state for row in linux}
+
+
+@pytest.mark.parametrize("by", ["auto", "hand"])
+def test_work_taken_just_before_the_machine_was_rested_goes_on_after_waking_it(farm, monkeypatch, by):
+    """目的: この AONEXIS が自動で休ませた機械が、仕事を受けたまま眠ったら、つなぎ直しの上限（3 分）まで待たずに起こし、同じ仕事の続きを待つ（2 度は動かさない）。
+      人が眠らせた機械は、今までどおり上限まで待つ。
+    評価: 仕事を受けた所で落とし、起こす合図で戻す。上限は、自動なら 30 秒・人なら 1 秒にして、かかった秒と試した回数を見る。
+    対象: file:backend/app/addons/remote.py（Link.patiently・_resting）, file:backend/app/models_mgmt/node_ops.py（rests_by_us）
+    根拠: 2027-01-02 の通しの試し。眠る直前に受けた 2 秒の仕事に 213 秒かかった。"""
+    from app.addons import remote
+    from app.models_mgmt import node_ops, node_wake, nodes
+
+    pc, sent = farm.add("pc", power=WAKE), []
+    pc.die_at = 1
+    monkeypatch.setattr(remote, "RECONNECT_S", 30 if by == "auto" else 1)
+    monkeypatch.setattr(node_wake, "SETTLE_S", 0.1)
+
+    def send(*args):
+        sent.append(args)
+        pc.die_at, pc.down = 0, False
+
+    async def alive(*_):
+        if pc.down:
+            node_ops.log_power("pc", "sleep", by)
+        return not pc.down
+
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(node_wake, "_send_udp", send)
+    node_ops.log_power("pc", "sleep", by)
+    began = time.monotonic()
+    report = farm.run(units(1, needs=Needs(os="linux")))
+    assert report.passed and len(sent) == 1 and time.monotonic() - began < 15
+    assert report.rows[0].tries == (1 if by == "auto" else 2)
+
+
+@pytest.mark.parametrize(("want", "games", "more", "code"), [
+    ("auto", False, {}, ""), ("auto", True, {}, ""),                       # ゲームをする機械でも、受けた仕事はそこにしか無い
+    ("never", False, {}, "never"), ("ask", False, {}, "ask"), ("ask", True, {}, "ask"),
+    ("auto", False, {"skip": True}, "skip"), ("auto", False, {"tried": 12}, "limit"), ("auto", False, {"kept": True}, "kept"),
+])
+def test_waking_it_again_asks_the_same_table(farm, monkeypatch, tmp_path, want, games, more, code):
+    """目的: 仕事を受けたまま眠った機械の起こし直しも、起こしてよいかの表（wake.judge）が「よい」と言う時だけにすること。だめなら、切れた線として待ち、起こさない訳を利用者に見せること。
+    評価: 設定・「起こさずに」の頼み・その日の回数・機械ごとの切り替えを変え、起こす合図の数・残った問い・待っている間の文と終わりの文を見る。対象: file:backend/app/addons/remote.py（Link.patiently）
+    根拠: 2027-01-02 の別のチームの点検。この道だけが表を通らず、どの設定でも起こした。"""
+    from app.addons import remote
+    from app.models_mgmt import node_ops, node_wake, node_words, nodes
+    from app.placement import asks, prefs, store
+    from app.power import policy
+
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    asks.reset_for_tests()
+    store.put_raw("prefs", {"wake": want})
+    pc, sent, said = farm.add("pc", power={**WAKE, "keep_asleep": more.get("kept", False)}), [], []
+    nodes.remember("pc", "games", games)
+    nodes.remember("pc", "wake_tries", [{"at": time.time() - 60, "by": ""}] * more.get("tried", 0))
+    pc.die_at = 1
+    monkeypatch.setattr(remote, "RECONNECT_S", 30 if not code else 1)
+    monkeypatch.setattr(node_wake, "SETTLE_S", 0.1)
+
+    def send(*args):
+        sent.append(args)
+        pc.die_at, pc.down = 0, False
+
+    async def alive(*_):
+        if pc.down:
+            node_ops.log_power("pc", "sleep", "auto")
+        return not pc.down
+
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(node_wake, "_send_udp", send)
+    node_ops.log_power("pc", "sleep", "auto")
+    token = prefs._skip.set(more.get("skip", False))  # noqa: SLF001
+    try:
+        report = farm.run(units(1, needs=Needs(os="linux")), on_change=lambda now: said.append(now.machines["pc"]["said"]))
+    finally:
+        prefs._skip.reset(token)  # noqa: SLF001
+    questions = asks.listing(0, manager=True)
+    asks.reset_for_tests()
+    assert len(sent) == (not code) and report.passed == (not code)
+    assert bool(questions) == (code in ("ask", "kept"))
+    if code:
+        why = node_words.NO_WAKE[code].format(limit=policy.DAILY_LIMIT, addon=0)
+        assert any(one.startswith(remote.cut("pc")) and why in one for one in said) and why in report.rows[0].result.message, (said, report.rows[0].result.message)
 
 
 @pytest.mark.parametrize(("command", "state", "code", "tries", "machine"), [
@@ -604,8 +704,8 @@ def test_nothing_keeps_running_afterwards(farm):
 # ---- 寝ている機械 ----
 
 def test_a_sleeping_gaming_machine_is_woken_only_by_name(farm, monkeypatch):
-    """目的: ゲームをする機械が寝ていて「自動で起こす」が切なら、たくさんの仕事でも自動では起こさない。人が選んだとき・「自動で起こす」が入のときは起こす。
-    評価: 同じ寝ている機械で、切・名指し・入を比べ、候補に残るかと外した理由を見る。対象: machines._node の by_hand・choose._refusal。根拠: 1 節の wake。"""
+    """目的: ゲームをする機械が寝ていて「自動で起こす」が切で、ほかの機械でも出来る仕事なら、長さの分からない仕事がたくさんあっても自動では起こさない。人が選んだとき・「自動で起こす」が入のときは起こす。
+    評価: 同じ寝ている機械で、切・名指し・入を比べ、候補に残るかと外した理由を見る。対象: machines._node の facts・wake._before（設定を選ぶ前の行）。根拠: 1 節の wake。"""
     from app.models_mgmt import nodes
     from app.placement import choose
     from app.placement.store import Setting
@@ -623,9 +723,9 @@ def test_a_sleeping_gaming_machine_is_woken_only_by_name(farm, monkeypatch):
 
     many = Setting(spread="many")
     assert asked(many, games=False, auto=False) == (True, "")
-    assert asked(many, games=None, auto=False) == (True, "")                     # まだ確かめていない機械は、今までどおり
+    assert asked(many, games=None, auto=False) == (True, "")                     # まだ確かめていない機械は、前の版のとおり起こす
     assert asked(many, games=True, auto=True) == (True, "")
-    assert asked(many, games=True, auto=False) == (False, "寝ています（ゲームをする機械なので、自動では起こしません）")
+    assert asked(many, games=True, auto=False) == (False, "応答がありません（休んでいるか、電源が切れています）。ゲームをする機械なので、起こすのは、人の待つ仕事がほかの機械では足りないときだけです")
     assert asked(Setting(mode="fixed", machines=["pc"]), games=True, auto=False) == (True, "")
 
 
@@ -635,6 +735,7 @@ def test_a_sleeping_machine_is_woken_only_when_used(farm, monkeypatch):
     from app.models_mgmt import node_wake, nodes
 
     pc = farm.add("pc", power=WAKE)
+    nodes.remember("pc", "games", False)
     pc.down = True
     farm.client.portal.call(nodes.probe, nodes.get("pc"))
     shown = farm.client.portal.call(farm.machines)["pc"]

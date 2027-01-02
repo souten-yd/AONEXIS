@@ -24,6 +24,11 @@ interface ManagedRole {
   user_count: number;
 }
 
+/** 端末とチームは、この PC の中で何でもできる。名前だけでは分からないので、選ぶ所で言葉にする。 */
+const SHELL = "terminal.use";
+const SHELL_NOTE = "端末と AI チームを使えます。この PC のファイルと設定を全部読み書きでき、管理者と同じ力になります。";
+const shellOnly = (role?: ManagedRole) => !!role && role.permissions.includes(SHELL) && !role.permissions.includes("settings.manage");
+
 export function AccessManagement() {
   const [newUser, setNewUser] = useState(false);
   const [editingUser, setEditingUser] = useState<ManagedUser | null>(null);
@@ -83,6 +88,7 @@ export function AccessManagement() {
                 <div className="min-w-0 flex-1">
                   <p className="truncate">{role.name}</p>
                   <p className="text-xs text-zinc-400">{role.permissions.length}権限 · {role.user_count}ユーザー{role.preset ? " · preset" : ""}</p>
+                  {shellOnly(role) && <p className="text-xs text-amber-700 dark:text-amber-400">端末を使えるので、管理者と同じ力があります</p>}
                 </div>
                 {!role.preset && (
                   <button type="button" onClick={() => setEditingRole(role)} className="shrink-0 text-xs font-medium text-accent-600 hover:underline dark:text-accent-400">
@@ -157,6 +163,7 @@ function UserForm({ user, roles, onClose }: { user?: ManagedUser; roles: Managed
             {roles.map((role) => <option key={role.id} value={role.id}>{role.name}（{role.permissions.length}権限）</option>)}
           </select>
         </label>
+        {shellOnly(roles.find((role) => role.id === roleId)) && <p className="text-xs text-amber-700 dark:text-amber-400">{SHELL_NOTE}</p>}
         {user && (
           <label className="flex min-h-11 items-center justify-between rounded-xl border border-zinc-200 px-3.5 dark:border-zinc-700">
             <span className="text-sm">アカウントを有効化</span>
@@ -220,7 +227,10 @@ function RoleForm({ role, permissions, onClose }: { role?: ManagedRole; permissi
                 onChange={(event) => setSelected(event.target.checked ? [...selected, permission] : selected.filter((item) => item !== permission))}
                 className="h-4 w-4 accent-current"
               />
-              <span className="font-mono">{permission}</span>
+              <span className="min-w-0">
+                <span className="font-mono">{permission}</span>
+                {permission === SHELL && <span className="block text-amber-700 dark:text-amber-400">{SHELL_NOTE}</span>}
+              </span>
             </label>
           ))}
         </div>

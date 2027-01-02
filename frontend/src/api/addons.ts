@@ -82,7 +82,7 @@ export interface AddonDelegation {
 
 /** 名前だけでは、許すと何が起きるか分からない権限の説明。 */
 export const CAPABILITY_NOTES: Record<string, string> = {
-  "compute.wake": "重い計算のために、眠っている別の機械を起こす（6 時間に 1 回まで。自動で起こす設定が入の機械だけ）",
+  "compute.wake": "重い計算のために、休んでいる別の機械を起こす（6 時間に 1 回まで。自動で起こす設定が入の機械だけ）",
 };
 
 export const delegationKey = (item: AddonDelegation) => `${item.addon}:${item.kind}:${item.contribution}`;

@@ -97,6 +97,7 @@ def check_token(authorization: str | None) -> tuple[str, int]:
         run = team.get("leader_run") if isinstance(team.get("leader_run"), dict) else {}
         if run.get("status") != "running" or int(run.get("n") or 0) != n:
             raise ToolError("このチームリーダーの実行は終わっています（token は今の実行のものではありません）", 403)
+    teams.attend(team)
     return team_id, n
 
 
@@ -1056,6 +1057,14 @@ def _audit_work(team_id: str, job_id: str, ask) -> None:
                      metadata={"where": team_id, "via": "leader_mcp", **ask.record()})
 
 
+def need_fixable(task: dict) -> None:
+    """確認を直してよい状態か。違えば断る。"""
+    reason = task.get("blocked_reason")
+    if not (task.get("status") == "review" or task.get("status") == "blocked" and reason in BLOCKED_NOTES):
+        raise ToolError(f"#{task['id']} の確認は直せません（状態: {task.get('status')}"
+                        f"{'・理由: ' + str(reason) if reason else ''}）。確認の失敗で止まった仕事・確認待ちの仕事だけ", 409)
+
+
 def tool_fix_checks(team_id: str, args: dict) -> dict:
     """確認のコマンドを直して、その場で確かめ直す（確認のコマンドの誤りで止まった仕事・確認待ちの仕事だけ）。
 
@@ -1072,11 +1081,7 @@ def tool_fix_checks(team_id: str, args: dict) -> dict:
 
     def save(t: dict) -> None:
         task_ = next(x for x in t["tasks"] if x["id"] == task_id)
-        reason = task_.get("blocked_reason")
-        ok = task_.get("status") == "review" or (task_.get("status") == "blocked" and reason in BLOCKED_NOTES)
-        if not ok:
-            raise ToolError(f"#{task_id} の確認は直せません（状態: {task_.get('status')}"
-                            f"{'・理由: ' + str(reason) if reason else ''}）。確認の失敗で止まった仕事・確認待ちの仕事だけ", 409)
+        need_fixable(task_)
         task_["checks"] = checks
         for key in ("blocked_reason", "notified", "last_check_fp", "blocked_fps", "checks_result"):
             task_.pop(key, None)

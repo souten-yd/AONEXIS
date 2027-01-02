@@ -62,7 +62,7 @@ for (const width of [1280, 320]) {
       await sheet.getByRole("button", { name: "許可を頼む" }).click();
       await expect(sheet.getByText("123456")).toBeVisible();
       await expect(sheet.getByText(/同じ番号が出ているか見くらべて/)).toBeVisible();
-      await expect(sheet.getByTestId("borrow-where")).toContainText("推論 PC で開く所: Home の「要対応」、または「設定 › AI を動かす場所 › 別の機械」のいちばん上");
+      await expect(sheet.getByTestId("borrow-where")).toContainText("推論 PC で開く所: Home の「要対応」、または「設定 › まかせ方 › くわしく › 別の機械」のいちばん上");
       await page.screenshot({ path: info.outputPath("code.png") });
       await noOverflow(page);
       await sheet.getByRole("button", { name: "使う", exact: true }).click({ timeout: 20_000 });      // 許可は、聞き続けて自分で気づく

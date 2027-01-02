@@ -67,7 +67,8 @@ _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job 
 _upload_locks: dict[str, threading.Lock] = {}
 _upload_hashes: dict[str, tuple[int, Any]] = {}       # 届いた所までの SHA-256（この起動の間だけ。無ければ、終わりに読み直す）
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
-PERMITS = ("teams", "work", "desk", "power")              # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
+PERMITS = ("teams", "work", "desk", "shell", "power")           # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
+FILES_ONLY = 0                                            # 記録の desk の値。画面の許可はあるが、端末は無い（_kept）
 LINK_KEY = ".link"                                        # 6 桁でつないだ相手だけに渡すゲートウェイの鍵の終わり（共通の鍵は「.」を含まないので、取り違えない）
 TRIAL_SECONDS = 120                                       # つなぐ相手が確定するまでの、仮の許可の長さ
 _revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
@@ -105,6 +106,7 @@ class Session:
     teams: bool                                           # Nexarch のチームも任せてよいか（docs/remote-teams.md）
     work: bool                                            # コマンドも箱の中で動かしてよいか（docs/distributed-work.md）
     desk: bool                                            # この機械のファイル・プロジェクト・会話をそのまま使わせてよいか（docs/one-desk.md）
+    shell: bool                                           # この機械の端末も使わせてよいか。desk がある時だけ
     power: bool                                           # この機械を眠らせる・電源を切ってよいか（docs/connect-machines.md）
     owner_user_id: int
     permissions: set[str]
@@ -154,11 +156,34 @@ def _audit(action: str, *, borrower: str, addon: str = "", result: str = "succes
 # ---------------------------------------------------------------- 借り手と許可
 _permits = Permits(lambda: grants.lending_root() / "borrowers.json")
 _LOCK = _permits.lock
-_save_borrowers = _permits.save
+
+
+def _opened(row: dict[str, Any]) -> dict[str, Any]:
+    """記録の行を、使う形にする。desk は画面の許可、shell は端末の許可、carried は「端末を分ける前からの許しで、人がまだ選んでいない」印。
+
+    前の版は、画面の許可（desk: true）に端末を含めていた。その許しは、人が選ぶまで前のまま（端末も使える）にする。"""
+    row = {**dict.fromkeys(PERMITS, False), **row}
+    desk, chosen = row["desk"], row["shell"] is True
+    return {**row, "desk": desk is True or type(desk) is int and desk == FILES_ONLY, "shell": desk is True, "carried": desk is True and not chosen}
+
+
+def _kept(row: dict[str, Any]) -> dict[str, Any]:
+    """使う形の行を、記録の形にする。端末の無い画面の許可は、desk: 0（FILES_ONLY）と書く。
+
+    前の版は 0 を「許していない」と読むので、版を戻しても、端末を許していない相手に端末は開かない（画面の許可も、選び直すまで使えない）。
+    別の名前の印にしないのは、前の版で desk を切った後に、その印だけが残って、また許したことになるのを防ぐため。"""
+    kept = {key: value for key, value in row.items() if key != "carried"}
+    if row["desk"] and not row["shell"]:
+        kept["desk"] = FILES_ONLY
+    return {**kept, "shell": row["shell"] and not row.get("carried", False)}
+
+
+def _save_borrowers(rows: list[dict[str, Any]]) -> None:
+    _permits.save([_kept(row) for row in rows])
 
 
 def _borrowers() -> list[dict[str, Any]]:
-    return [{**dict.fromkeys(PERMITS, False), **row} for row in _permits.rows()]
+    return [_opened(row) for row in _permits.rows()]
 
 
 def _borrower(rows: list[dict[str, Any]], borrower_id: str) -> dict[str, Any]:
@@ -168,12 +193,12 @@ def _borrower(rows: list[dict[str, Any]], borrower_id: str) -> dict[str, Any]:
     return row
 
 
-def ask(name: str, instance_id: str) -> dict[str, Any]:
+def ask(name: str, instance_id: str, key: str = "") -> dict[str, Any]:
     """借りたいという頼みを待ちの行にする。秘密の値を返すのはここだけ。"""
     try:
-        row, secret = _permits.ask(name, instance_id, addons=[], **dict.fromkeys(PERMITS, False))
+        row, secret = _permits.ask(name, instance_id, key=key, addons=[], **dict.fromkeys(PERMITS, False))
     except TooMany:
-        raise LendError(429, "too_many_pending", "許可を待っている頼みが多すぎます。貸す側の画面で片づけてください") from None
+        raise LendError(429, "too_many_pending", f"許可を待っている頼みが、もうあります。貸す側の画面で片づけてから、頼み直してください（待たなくなった頼みは {PENDING_SECONDS // 60} 分で消えます）") from None
     _audit("addon.lend.request", borrower=row["id"], name=name)
     from app.alerts.events import notify_event
 
@@ -186,7 +211,7 @@ def _who(secret: str) -> dict[str, Any]:
     row = _permits.who(secret)
     if row is None:
         raise LendError(403, "lend_not_approved", "この機械への貸し出しは許可されていません")
-    return {**dict.fromkeys(PERMITS, False), **row}
+    return _opened(row)
 
 
 def me(secret: str) -> dict[str, Any]:
@@ -254,7 +279,7 @@ async def approve(borrower_id: str, addons: list[str], user_id: int, **permits: 
             row = _borrower(rows, borrower_id)
             if row["state"] != "pending":
                 raise LendError(409, "already_approved", "もう許可されています")
-            row.update(state="approved", **chosen, approved_by=user_id, approved_at=time.time())
+            row.update(state="approved", **chosen, carried=False, approved_by=user_id, approved_at=time.time())
             older = _replace(rows, row)
             if kept := next((r["key_hash"] for r in older if r.get("key_hash")), ""):
                 row["key_hash"] = kept           # 6 桁でつないだ機械が、許可だけを頼み直した。渡してある鍵はそのまま使える
@@ -262,9 +287,17 @@ async def approve(borrower_id: str, addons: list[str], user_id: int, **permits: 
         return row, older
 
     row, older = await asyncio.to_thread(save)
-    for old in older:
-        await _forget(old)
+    await _taken_over(older, row["id"])
     return row
+
+
+async def _taken_over(older: list[dict[str, Any]], borrower_id: str) -> None:
+    """同じ機械の前の許しを片づける。触った会話の印は、新しい許しに付け替える。"""
+    from app.addons import desk_marks
+
+    for old in older:
+        await asyncio.to_thread(desk_marks.moved, old["id"], borrower_id)
+        await _forget(old)
 
 
 def _replace(rows: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -278,9 +311,9 @@ def link(name: str, instance_id: str, addons: list[str], permits: dict[str, bool
     """つなぐ相手を許可する。(行, 秘密の値, この相手だけのゲートウェイの鍵) を返す。相手が確定する（settle）まで、2 分の仮の許可。"""
     key = f"cdk-{secrets.token_urlsafe(32)}{LINK_KEY}"
     chosen = {"addons": [one for one in addons if one in lendable()], **{name: permits.get(name, False) for name in PERMITS}}
-    row, secret = _permits.grant(name, instance_id, **chosen, key_hash=digest(key), approved_by=user_id, approved_at=time.time(),
+    row, secret = _permits.grant(name, instance_id, **_kept(chosen), key_hash=digest(key), approved_by=user_id, approved_at=time.time(),
                                  trial_until=time.time() + TRIAL_SECONDS)
-    return row, secret, key
+    return _opened(row), secret, key
 
 
 def proof(secret_hash: str, new_secret: str, side: str) -> str:
@@ -324,8 +357,7 @@ async def _moved_in(row: dict[str, Any]) -> None:
             _save_borrowers([r for r in rows if r not in older])
         return older
 
-    for old in await asyncio.to_thread(save):
-        await _forget(old)
+    await _taken_over(await asyncio.to_thread(save), row["id"])
 
 
 async def hello(secret: str) -> dict[str, Any]:
@@ -369,6 +401,7 @@ def key_works(key: str) -> bool:
 
 
 async def change(borrower_id: str, addons: list[str], **permits: bool) -> dict[str, Any]:
+    """貸す物を選び直す。shell が無ければ（更新の前から開いていた画面の保存）、端末の許しは前のまま。"""
     chosen = await asyncio.to_thread(_chosen, addons, permits)
 
     def save() -> tuple[dict[str, Any], list[str]]:
@@ -377,8 +410,10 @@ async def change(borrower_id: str, addons: list[str], **permits: bool) -> dict[s
             row = _borrower(rows, borrower_id)
             if row["state"] != "approved":
                 raise LendError(409, "lend_not_approved", "まだ許可していません")
+            if "shell" not in permits:
+                chosen["shell"] = chosen["desk"] and row["shell"]
             ended = [name for name in PERMITS if row[name] and not chosen[name]]
-            row.update(chosen)
+            row.update(chosen, carried=row["carried"] and chosen["desk"] and "shell" not in permits)
             _save_borrowers(rows)
         return row, ended
 
@@ -417,7 +452,8 @@ def on_sweep(callback: Callable[[], None]) -> None:
 
 
 async def _end(borrower_id: str, permits: list[str]) -> None:
-    for callback in [callback for permit, callback in _revoked if permit in permits]:
+    # 画面の許可（desk）の片づけは、端末の分も済ませる。2 度呼ばない
+    for callback in [callback for permit, callback in _revoked if permit in permits and not (permit == "shell" and "desk" in permits)]:
         try:
             await callback(borrower_id)
         except Exception:  # noqa: BLE001 - 1 つの失敗で、許可の取り消しと残りの片づけを止めない
@@ -482,7 +518,8 @@ def overview() -> dict[str, Any]:
                 "approved_by": user.username if user is not None else "", "owner_ok": working,
                 "last_used_at": row.get("last_used_at"),
                 "active_runs": sum(one["count"] for one in running if one["borrower"] == row["id"]),
-                "desk_open": opened.get(row["id"], {}),
+                "carried": row["carried"],
+                "desk_open": opened.get(row["id"], {}).get("desk", {}), "shell_open": opened.get(row["id"], {}).get("shell", {}),
             })
     return {"pending": pending, "borrowers": approved, "addons": [
         {"id": item["id"], "name": item["name"], "enabled": bool(item["enabled"])}

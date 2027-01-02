@@ -7,9 +7,11 @@ import { type HubDevice, type HubView, type InferenceNode, type NodePower, conne
 import { isRemoteReady, refusedPower } from "./NodeRemote";
 import { SettingRow, SettingRows, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
+import { MOOD, moodOf } from "../machines/mood";
+import { usePrefs } from "../../api/placement";
 const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
 
-/** 寝ている（応答なし・起こせる）ときだけ出る「起こす」ボタン。押すと裏で起こして待つ（状態は「起こしています」になる）。 */
+/** 応答が無く、起こせるときだけ出るボタン。名前は様子の表の 1 手（休んでいる = 起こす・応答が無い = 起こしてみる）。押すと裏で起こして待つ（状態は「起こしています」になる）。 */
 export function WakeButton({ node, onChanged }: { node: InferenceNode; onChanged: () => void }) {
   const show = useToasts((s) => s.show);
   const wake = useMutation({
@@ -18,7 +20,8 @@ export function WakeButton({ node, onChanged }: { node: InferenceNode; onChanged
     onError: (e) => show(e instanceof Error ? e.message : "起こせませんでした", "error"),
   });
   if (node.power.wake === "none" || !["asleep", "down", "cooldown"].includes(node.status)) return null;
-  return <button type="button" className={`${btn} bg-sky-600 text-white`} disabled={wake.isPending} onClick={() => wake.mutate()}>起こす</button>;
+  const mood = moodOf(node.status, node.rest);
+  return <button type="button" className={`${btn} bg-sky-600 text-white`} disabled={wake.isPending} onClick={() => wake.mutate()}>{mood === "unreachable" ? "もう一度起こす" : MOOD[mood].act || MOOD.resting.act}</button>;
 }
 
 /** 直近の起こしが失敗したときの理由（状態の下に出す）。 */
@@ -46,11 +49,13 @@ function SeenAddress({ seen, value, set }: { seen: NonNullable<InferenceNode["wa
 }
 
 /** 起こし方（なし・Wake-on-LAN・家のハブ）と、MAC・送り先・ポート・待つ上限・自動の起こし（エキスパート）。value は部分でよい（空は既定）。 */
-export function WakeFields({ value, onChange, idPrefix, hub, seen }: { value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string; hub?: HubView; seen?: InferenceNode["wake_seen"] }) {
+export function WakeFields({ value, onChange, idPrefix, hub, seen, wakeOn }: { wakeOn?: boolean; value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string; hub?: HubView; seen?: InferenceNode["wake_seen"] }) {
   const method = value.wake ?? "none";
   const set = (patch: Partial<NodePower>) => onChange({ ...value, ...patch });
   const devices = powerDevices(hub);
   const wolFields = method === "wol" || method === "homehub";
+  const chosen = usePrefs().data?.chosen.wake;
+  const [touched, setTouched] = useState(false);      // 押す前は、サーバーの値（wake_on）をそのまま見せる      // 「まかせ方」を選んだ後は、人の頼みを起こすかどうかはそちらが決める
   return (
     <SettingRows>
       <SettingRow label="起こし方" htmlFor={`${idPrefix}-method`} hint="Wake-on-LAN は BIOS と OS の設定が前提で、家の LAN の中だけへ送ります。家のハブは SwitchBot が電源ボタンを押すので、切った状態からも起こせます（Wi-Fi だけの機械向け）">
@@ -99,8 +104,10 @@ export function WakeFields({ value, onChange, idPrefix, hub, seen }: { value: Pa
           <SettingRow label="起きるまで待つ上限（秒）" htmlFor={`${idPrefix}-timeout`}>
             <input id={`${idPrefix}-timeout`} type="number" min={10} max={900} className={settingsInputClass} value={value.wake_timeout_s ?? 120} onChange={(e) => set({ wake_timeout_s: Number(e.target.value) })} />
           </SettingRow>
-          <SwitchRow label="寝ていたら自動で起こす" checked={!!value.auto_wake} onChange={(v) => set({ auto_wake: v })} ariaLabel="寝ていたら自動で起こす"
-            hint={method === "homehub" ? "人がそばにいない時間にも電源が入ります。既定は切です。そのモデルが寝ている機械にしか無いとき、起こして待ってから振ります" : "そのモデルが寝ている機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）"} />
+          {/* 機械ごとに起こしてよいかは、この 1 つ（auto_wake と keep_asleep を一緒に変える。「まかせ方」を選んだ後は、入 = まかせ方のとおり） */}
+          <SwitchRow label="休んでいたら自動で起こす" ariaLabel="休んでいたら自動で起こす" checked={touched || wakeOn === undefined ? !!value.auto_wake : wakeOn} onChange={(v) => { setTouched(true); set({ auto_wake: v, keep_asleep: !v }); }}
+            hint={chosen ? "入の間は、「まかせ方」の「休んでいる機械」のとおりに起こします。切にすると、この機械だけ、人が頼んだ仕事でも起こす前に聞き、Add-on の頼みでは起こしません。予約した仕事と、控えへの写しは、切でも起こします。"
+              : method === "homehub" ? "人がそばにいない時間にも電源が入ります。既定は切です。そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります" : "そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）"} />
         </>
       )}
     </SettingRows>
@@ -164,7 +171,7 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
   const dirty = Object.keys(changed).length > 0;
   return (
     <div className="space-y-2" data-testid={`wake-settings-${node.id}`}>
-      <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} seen={node.wake_seen} />
+      <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} seen={node.wake_seen} wakeOn={node.wake_on} />
       {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && (isRemoteReady(node) || !!node.agent_power || idleAction(node.power) !== "none") && (
         <IdleFields node={node} value={value} onChange={setValue} idPrefix={`wake-${node.id}`} />)}
       {!!node.remote?.idle_wait?.length && <p className={settingsHintClass} data-testid={`idle-wait-${node.id}`}>まだ止めません: {node.remote.idle_wait.join("・")}</p>}
@@ -173,7 +180,7 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
         {node.remote.rest.left_min > 0 && `使われなければ、あと約 ${node.remote.rest.left_min} 分で止めます。`}{node.remote.rest.reason}
       </p>}
       {dirty && <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={save.isPending} onClick={() => save.mutate()}>電源の設定を保存</button>}
-      {node.power.wake === "wol" && <p className={settingsHintClass}>寝ている機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}
+      {node.power.wake === "wol" && <p className={settingsHintClass}>休んでいる機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}
       {node.power.wake === "homehub" && <p className={settingsHintClass}>起きないときは、SwitchBot が押せたか・機械の電源が入ったかを確かめてください。電源ボタンは自動では押し直しません（2 回押すと起きかけた機械を切るおそれがあるため）。</p>}
     </div>
   );

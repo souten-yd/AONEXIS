@@ -974,7 +974,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     fields: [
       { key: "cwd", label: "作業ディレクトリ", type: "text", placeholder: "/home/user/app", hint: "git のフォルダ（許可ルート配下のみ）。中身の写しで動くので、元のファイルは変わりません" },
       { key: "commands", label: "コマンド（1 行に 1 つ）", type: "textarea", placeholder: "python -m pytest -q tests/unit\npython -m pytest -q tests/api", hint: "複数の行は並べて動きます。前の行が作ったファイルは見えません。パイプ・&& は使えません" },
-      { key: "machine", label: "動かす機械", type: "machine", hint: "「設定に従う」は、設定 › 仕事の配り方 の「頼まれたコマンド」の選び方です" },
+      { key: "machine", label: "動かす機械", type: "machine", hint: "「設定に従う」は、設定 › まかせ方 › くわしく › 仕事の配り方 の「頼まれたコマンド」の選び方です" },
       { key: "spread", label: "何台で動かすか", type: "select", options: [{ value: "", label: "設定に従う" }, { value: "one", label: "1 台で" }, { value: "many", label: "使える機械へ並べて" }] },
       { key: "timeout", label: "1 つの最長の時間（秒）", type: "number", placeholder: "900" },
       { key: "stop_on_failure", label: "落ちたら、ここで失敗にする", type: "checkbox", hint: "無効なら先へ進みます。{{ID.ok}} で分けられます" },
@@ -1307,7 +1307,7 @@ export const NODE_DOCS: Record<string, string> = {
   "cmd.cpp_build": "CMake / Make でビルドを実行。Git 操作と組み合わせて更新→ビルド→結果通知を自動化。",
   "cmd.python": "Python コードを実行します（セキュリティ設定 security.allow_arbitrary_commands の許可が必要）。標準ノードで足りない加工処理の最終手段。",
   "work.run":
-    "試験・ビルドなどのコマンドを、この機械や、設定でつないだほかの機械（推論 PC など）で動かします。\n\n■ 使い方\n作業ディレクトリに git のプロジェクトを、コマンドに 1 行 1 つで書きます。何行もあれば、空いている機械へ並べて配ります。行き先は 設定 › 仕事の配り方 で決め、このノードだけ変えることもできます。\n\n■ ヒント\nどのコマンドも、作業場所の写しで、外への通信なしに動きます。venv・node_modules が要る試験は、プロジェクトの .controldeck/work.json に支度を書いてください。",
+    "試験・ビルドなどのコマンドを、この機械や、設定でつないだほかの機械（推論 PC など）で動かします。\n\n■ 使い方\n作業ディレクトリに git のプロジェクトを、コマンドに 1 行 1 つで書きます。何行もあれば、空いている機械へ並べて配ります。行き先は 設定 › まかせ方 › くわしく › 仕事の配り方 で決め、このノードだけ変えることもできます。\n\n■ ヒント\nどのコマンドも、作業場所の写しで、外への通信なしに動きます。venv・node_modules が要る試験は、プロジェクトの .controldeck/work.json に支度を書いてください。",
   "notify.webhook":
     "Discord / Slack / 汎用 JSON の Webhook へ通知します。\n\n■ 使い方\n形式を選んで URL を設定、メッセージにテンプレートで結果を埋め込みます。フローの「完了報告」や条件分岐の true 側の警報として最後に置くのが定番。",
   "flow.return": "ワークフローの終端から型付き結果を明示的に返します。後続ノードは接続できません。Runner、API、履歴で同じ出力形式になります。",

@@ -259,7 +259,7 @@ def test_gives_up_at_timeout_with_reason_and_backs_off(mocks, monkeypatch):  # n
     result = asyncio.run(node_wake.wake(node))
     assert result["ok"] is False and "応答しませんでした" in result["error"] and len(sender.sent) == 1
     assert node_wake.backing_off("pc")
-    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False          # 直後の自動の起こしは控える
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node], "assistant")) is False          # 直後の自動の起こしは控える
     assert len(sender.sent) == 1
     assert nodes.view(nodes.get("pc"))["wake_last"]["ok"] is False
 
@@ -283,7 +283,7 @@ def test_a_machine_seen_awake_is_woken_again_after_an_earlier_failure(mocks, mon
     assert not node_wake.backing_off("pc") and not nodes.get("pc").get("wake_fails")
     node_wake.reset()
     assert not node_wake.backing_off("pc")
-    asyncio.run(node_router.wake_asleep("mock-m", [nodes.get("pc")]))
+    asyncio.run(node_router.wake_asleep("mock-m", [nodes.get("pc")], "assistant"))
     assert len(sender.sent) == 2
 
 
@@ -317,7 +317,7 @@ def test_status_shows_waking_while_waiting(mocks, monkeypatch):  # noqa: F811
 def test_auto_wake_off_does_not_wake(mocks, monkeypatch):  # noqa: F811
     node, revive = _sleeping(mocks, power={**POWER, "auto_wake": False})
     sender = Sender(monkeypatch, revive)
-    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node], "assistant")) is False
     assert sender.sent == []
 
 

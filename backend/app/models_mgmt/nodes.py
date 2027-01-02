@@ -427,9 +427,10 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
     homehub = 家のハブ（QnapHomeHub）経由で SwitchBot が電源ボタンを押す（homehub_device = ハブの機器の id）。電源を切った状態からも起こせる。
     homehub で mac_address もあれば、wake_order（wol_first = 既定 / homehub_first）の順で両方を試す。
     wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
+    keep_asleep（この機械は、自動では起こさない。「まかせ方」を選んだ後だけに効く例外 = placement/wake.py）・
     idle_action（使われていないとき none / suspend / poweroff。既定 none。処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 30。回数で延びる = power/policy.py）。
     can_suspend は idle_action が none でない印（idle_action が無い頃の設定と版のため。true だけ来たら suspend と読む）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
-    base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
+    base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False, "keep_asleep": False,
             "can_suspend": False, "idle_action": None, "idle_suspend_min": 30, "homehub_device": "", "wake_order": "wol_first"}
     base.update(current or {})
     if isinstance(value, dict):
@@ -471,7 +472,7 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
     if not 1 <= port <= 65535:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
-            "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
+            "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]), "keep_asleep": bool(base["keep_asleep"]),
             "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"] or 30, 1, 1440, 30),
             "homehub_device": device, "wake_order": base["wake_order"]}
 
@@ -595,6 +596,10 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         if patch.get("power") is not None:
             before, sent = node.get("power") or {}, _fill_address(node, patch["power"])
             node["power"] = normalize_power(sent, before)
+            if before.get("auto_wake") and not node["power"]["auto_wake"]:
+                node["auto_wake_off"] = True             # 人が入から切に変えた（はじめから切の機械と見分ける）。自動では起こさない
+            elif node["power"]["auto_wake"]:
+                node.pop("auto_wake_off", None)
             _after_hand(node, sent, before, {key for key, value in patch["power"].items() if not value} if isinstance(patch["power"], dict) else set())
             changed.append("power")
         if patch.get("enabled") is not None:
@@ -687,7 +692,7 @@ def auth_headers(node: dict) -> dict[str, str]:
 class State:
     __slots__ = ("stat", "fetch", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
                  "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used",
-                 "in_use", "answered_at", "stood", "turned_at", "system", "game", "busy_since")
+                 "in_use", "answered_at", "stood", "turned_at", "system", "game", "busy_since", "stayed")
 
     def __init__(self) -> None:
         self.stat = Stat()
@@ -717,6 +722,7 @@ class State:
         self.system: dict | None = None         # 相手の AONEXIS が言った CPU・メモリ（古い版と代理は言わない）
         self.game: str | None = None            # 代理が言った、動いているゲームの名前（分からなければ None）
         self.busy_since = 0.0                   # 代理が言った、ゲーム・配信が始まった時刻（言わなければ 0）
+        self.stayed = ""                        # 相手の AONEXIS が、使い始めたので止まるのをやめた頼みの番号
         self.stood = ""                         # いまの様子（答える・答えない・使えない理由）。turned_at が変わり目を知るのに使う
         self.turned_at = 0.0                    # その様子になった時刻（0 = この AONEXIS が始まる前からなので、分からない）
 
@@ -866,6 +872,8 @@ def parse_status(body: Any) -> dict:
                          if isinstance(value := body["system"].get(key), (int, float)) and not isinstance(value, bool) and 0 <= value < 1e9}
     if isinstance(body.get("in_use"), list):
         out["in_use"] = [str(one)[:200] for one in body["in_use"][:20]]
+    if isinstance(body.get("stayed"), str):
+        out["stayed"] = body["stayed"][:64]
     if "fetch" in body:
         f = body["fetch"]
         out["fetch"] = ({k: f.get(k) for k in ("queued", "running", "state", "target", "bytes_done", "bytes_total", "speed_bps", "eta_s", "paused_reason", "message")}
@@ -1301,7 +1309,7 @@ async def probe(node: dict) -> dict:
             st.loaded = parsed.get("loaded")
             st.fetch = parsed.get("fetch")
             st.in_use, st.answered_at = parsed.get("in_use") or [], time.time()
-            st.system, st.game, st.busy_since = parsed.get("system"), None, 0.0
+            st.system, st.game, st.busy_since, st.stayed = parsed.get("system"), None, 0.0, parsed.get("stayed") or ""
             st.turn()
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
@@ -1556,6 +1564,11 @@ def slots_busy(node: dict) -> int:
     return min(slots_total(node), max(st.inflight, st.slots_busy_remote))
 
 
+def mood(view: dict) -> dict[str, Any]:
+    """応答しない機械の様子（言葉の表は node_words.py）。機械の様子を出す口は、どれもこの値を足す。"""
+    return {key: view[key] for key in ("rest", "rest_text", "seen_at", "wake_s")}
+
+
 def view(node: dict) -> dict:
     """画面・API へ返す形。鍵の値は出さない（has_key だけ）。"""
     st = state(node["id"])
@@ -1583,7 +1596,12 @@ def view(node: dict) -> dict:
         warming, status = True, "waking"       # 起こして待っている間は、RunPod の「起動中」と同じ見せ方
     if not node.get("enabled", True):
         status = "disabled"
-    return {"provider": provider, "warming": warming, "wake_last": node_wake.last_result(node["id"]), "block_reason": (runpod.block_reason() if provider else ""),
+    from app.models_mgmt import node_words
+    from app.placement import wake
+
+    rest = node_words.rest(node, st.answered_at) if status in ("asleep", "down") and not provider else ""
+    return {"provider": provider, "rest": rest, "rest_text": node_words.REST.get(rest, ""), "seen_at": max(st.answered_at, float(node.get("seen_at") or 0)) or None,
+        "warming": warming, "wake_last": node_wake.last_result(node["id"]), "wake_s": node.get("wake_seconds") or None, "wake_on": wake.on(node), "wake_why": str(((node.get("wake_tries") or [{}])[-1] or {}).get("why") or ""), "block_reason": (runpod.block_reason() if provider else ""),
         "id": node["id"], "name": node["name"], "base_url": node["base_url"], "kind": node["kind"],
         "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
         "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),

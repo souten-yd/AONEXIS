@@ -32,6 +32,7 @@ _audit_log = logging.getLogger("control_deck.audit")
 
 POWER_ACTIONS = ("suspend", "poweroff", "reboot")
 DOWN_WAIT_S = 180.0            # 止めるよう頼んでから、応答が切れるのを待つ長さ（健康確認は 30 秒ごと・外すのは 2 回続けて失敗したとき）
+SEEN_KEEP_S = 3600.0           # 起きている機械の「最後に見た時刻」を書き直す間隔（応答が切れたときは、すぐ書く）
 IDLE_ASK_TIMEOUT_S = 5.0       # 使用中かを聞く上限。健康確認の中で聞くので、返事の遅い機械を長く待たない
 LOG_SOURCES = ("agent", "server", "audit", "events", "starts")
 NODE_REPO_DEFAULT = "/data1tb/ControlDeck/ControlDeckNode"
@@ -156,6 +157,14 @@ def going_down(node_id: str, within: float) -> bool:
     return min(since(_asked(node_id).get("at"), _clock()), since(last.get("at"), _clock())) <= within
 
 
+def rests_by_us(node_id: str) -> bool:
+    """この AONEXIS が自動で止めて、その後に起きたのをまだ見ていないか（人が止めた機械は数えない）。"""
+    if asked := _asked(node_id):
+        return asked.get("by") == "auto"
+    log = (nodes.get(node_id) or {}).get("power_log") or []
+    return bool(log) and log[-1].get("what") == "sleep" and log[-1].get("by") == "auto"
+
+
 def went_down(node_id: str) -> None:
     """応答が切れたのを見た。頼んでいたなら「眠った」と数える（頼みが受け付けられただけでは数えない。眠れない機械が、眠った回数の上限に達するため）。"""
     if asked := _asked(node_id):
@@ -164,8 +173,13 @@ def went_down(node_id: str) -> None:
 
 
 def _still_up(node_id: str) -> None:
-    """応答が続いている。頼んでから DOWN_WAIT_S たっていたら、止まらなかったとして理由を画面に残す。"""
+    """応答が続いている。相手がやめたと知らせてきたら、そう出す。知らせが無いまま DOWN_WAIT_S たっていたら、止まらなかったとして理由を画面に残す。"""
     asked = _asked(node_id)
+    if asked.get("ask") and asked["ask"] == nodes.state(node_id).stayed:
+        nodes.remember(node_id, "sleep_asked", None)
+        _idle_refused[node_id] = ["使い始めたので、休むのをやめました"]
+        _audit_log.warning("audit action=inference_node.power node=%s result=stayed", node_id)
+        return
     if asked and not since(asked.get("at"), _clock()) < DOWN_WAIT_S:
         nodes.remember(node_id, "sleep_asked", None)
         _idle_refused[node_id] = ["止めるよう頼みましたが、動いたままです（その機械の OS が止めている物がないか確かめてください）"]
@@ -189,7 +203,7 @@ async def power(node: dict, action: str, force: bool = False, by: str = "hand") 
 
     node_board.emit(node, f"power_{action}", {"force": bool(force)})
     _idle_since.pop(node["id"], None)
-    asked = {"at": round(_clock(), 1), "by": by} if action != "reboot" else None
+    asked = {"at": round(_clock(), 1), "by": by, "ask": str(body.get("ask") or "")[:64]} if action != "reboot" else None
     await asyncio.to_thread(nodes.remember, node["id"], "sleep_asked", asked)      # 「眠った」と数えるのは、応答が切れてから（went_down）
     return body
 
@@ -417,6 +431,13 @@ def rest_view(node_id: str) -> dict | None:
     return rest and {"count": rest.count, "limit": policy.DAILY_LIMIT, "wait_min": rest.wait_min, "left_min": -(-int(rest.left_s) // 60), "reason": rest.reason}
 
 
+def _seen(node: dict, every: float) -> None:
+    """最後に答えた時刻を機械の覚えに残す（再起動の後も「最後に見た時刻」を言うため）。起きている間は every 秒に 1 回だけ書く。"""
+    at = nodes.state(node["id"]).answered_at
+    if at - float(node.get("seen_at") or 0) >= every:
+        nodes.remember(node["id"], "seen_at", round(at, 1))
+
+
 def _note_up() -> None:
     """健康確認の結果から、頼んだとおりに止まったかを確かめ、起きている機械を見つけた時刻を持つ。この機械が起こしたのでなければ「起きていた」と記録する（人が電源を入れた回）。"""
     from app.models_mgmt import node_wake
@@ -428,14 +449,16 @@ def _note_up() -> None:
             _up_since.pop(node_id, None)
             if st.healthy is False:                         # None は、まだ確かめ終わっていない
                 went_down(node_id)
+                _seen(node, 1.0)
             continue
         _still_up(node_id)
+        _seen(node, SEEN_KEEP_S)
         if node.get("wake_fails"):                          # 起きているのを見た。前に起こせなかったことは、次に眠ったときに起こさない理由にしない
             node_wake.forget_failures(node_id)
         if node_id not in _up_since:
             _up_since[node_id] = now
             log = node.get("power_log") or []
-            if (node.get("power") or {}).get("idle_action") in ("suspend", "poweroff") and (not log or log[-1].get("what") == "sleep"):
+            if log and log[-1].get("what") == "sleep" or not log and (node.get("power") or {}).get("idle_action") in ("suspend", "poweroff"):
                 log_power(node_id, "up", "other")
 
 

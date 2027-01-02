@@ -10,6 +10,7 @@ import {
   type StandbyCopy, type StandbyOverview, type StandbyWork, approveStandby, askStandby, cancelReverse, copyToStandby, dropKept, fetchLeft, fetchStandby, forgetStandby, lookStandby, removePermit,
   resumeActive, reverseStandby, saveStandbySettings, standbyKey, takeBack, takeLeft, takeOver,
 } from "../../api/standby";
+import { useWorkPlacement } from "../../api/placement";
 import { agoText } from "../settings/NodeCache";
 import { AttentionMark, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "../settings/primitives";
 
@@ -129,7 +130,7 @@ function Waiting({ data, act }: { data: StandbyOverview; act: Act }) {
     <div className={warn} data-testid="standby-waiting">
       <AttentionMark label="許可を待っています" />
       <p className="mt-2 font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${peer.code}`}>{peer.code}</p>
-      <p className={`mt-1 ${settingsHintClass}`}>{peer.name} の AONEXIS で「設定 › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。</p>
+      <p className={`mt-1 ${settingsHintClass}`}>{peer.name} の AONEXIS で「設定 › まかせ方 › くわしく › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。</p>
       <button type="button" className={`${plain} mt-3`} disabled={act.isPending} onClick={() => act.mutate({ run: forgetStandby })}>やめる</button>
     </div>
   );
@@ -141,12 +142,15 @@ function Commander({ data, act }: { data: StandbyOverview; act: Act }) {
   const [leaving, setLeaving] = useState(false);
   const { last_copy: last, work, seen } = data.commander;
   const name = data.commander.peer!.name;
+  // ゲームをする機械は、写しのためには起こさない（その組み合わせの時だけ、一言）
+  const games = useWorkPlacement().data?.machines.find((m) => m.id === data.commander.peer!.node)?.facts?.games === true;
   return (
     <div className="space-y-3" data-testid="standby-commander">
       <div>
         <p className="text-sm font-medium">{name} が控えです</p>
         <p className={settingsHintClass}>{last ? `最後に写した時刻: ${when(last.made_at)}（${agoText(last.made_at)}）・全部で ${formatBytes(last.bytes)}` : "まだ写していません。「いま写す」を押してください。"}</p>
         {expert && last && <p className={settingsHintClass}>{last.files.toLocaleString()} 件・送った量 {formatBytes(last.sent)}・表の番号 {data.epoch}・相手の版 {seen.version || "不明"}</p>}
+        {games && <p className={settingsHintClass} data-standby-games>{name} はゲームをする機械なので、写しのためには起こしません。休んでいる間は、写しが止まります。</p>}
         <Notes copy={seen.copy} />
       </div>
       <Progress work={work} />
@@ -192,7 +196,7 @@ function Rules({ data, act }: { data: StandbyOverview; act: Act }) {
         <SwitchRow label="仕事が終わったとき" checked={rules.after_work} onChange={(after_work) => save({ after_work })} />
         <SwitchRow label="自動で眠らせる前" hint="写せなくても、眠るのは止めません" checked={rules.before_sleep} onChange={(before_sleep) => save({ before_sleep })} />
         <label className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 text-sm">
-          <span>決めた時刻<span className={`block ${settingsHintClass}`}>寝ていれば起こして写します。空なら使いません</span></span>
+          <span>決めた時刻<span className={`block ${settingsHintClass}`}>休んでいれば起こして写します。空なら使いません</span></span>
           <span className="w-32"><input type="time" className={settingsInputClass} value={rules.daily} onChange={(e) => save({ daily: e.target.value })} /></span>
         </label>
         <SwitchRow label="プロジェクトも写す" checked={rules.projects && !data.projects_at} disabled={Boolean(data.projects_at)} onChange={(projects) => save({ projects })}
@@ -331,12 +335,12 @@ function Leading({ data, act }: { data: StandbyOverview; act: Act }) {
     <div className={`${warn} space-y-3`} data-testid="standby-leading">
       <div>
         <p className="font-medium">{name} の代わりに、この機械が表です</p>
-        <p className={`mt-1 ${settingsHintClass}`}>いま、ここで書いた物の写しはどこにもありません。この機械は自動で眠りません。どちらかを選んでください。</p>
+        <p className={`mt-1 ${settingsHintClass}`}>いま、ここで書いた物の写しはどこにもありません。この機械は自動では休みません。どちらかを選んでください。</p>
         {data.projects_at && <p className={`mt-1 ${settingsHintClass}`}>プロジェクトは {data.projects_at} にあります（写していません）。</p>}
       </div>
       <div>
         <p className="text-sm font-medium">元へ戻す</p>
-        <p className={settingsHintClass}>{name} の画面の「設定 › 別の機械」で「こちらを表に戻す」を押します。ここで書いた物は {name} が受け取ります。</p>
+        <p className={settingsHintClass}>{name} の画面の「設定 › まかせ方 › くわしく › 別の機械」で「こちらを表に戻す」を押します。ここで書いた物は {name} が受け取ります。</p>
       </div>
       <div className="space-y-2" data-testid="standby-reverse">
         <p className="text-sm font-medium">このまま、この機械を表にし続ける</p>
@@ -344,7 +348,7 @@ function Leading({ data, act }: { data: StandbyOverview; act: Act }) {
           <>
             <AttentionMark label={`${reverse.name} の許可を待っています`} />
             <p className="font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${reverse.code}`}>{reverse.code}</p>
-            <p className={settingsHintClass}>{reverse.name} の AONEXIS で「設定 › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。許可されるまで、何も変わりません。</p>
+            <p className={settingsHintClass}>{reverse.name} の AONEXIS で「設定 › まかせ方 › くわしく › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。許可されるまで、何も変わりません。</p>
             {reverse.message && <p role="alert" className="break-words text-sm text-red-600 dark:text-red-400" data-testid="standby-reverse-stuck">{reverse.message}。この画面を開いている間、続きを確かめ直します。{reverse.name} でもう許可されていれば、「やめる」を押しても向きを替え終えます。</p>}
             <button type="button" className={plain} disabled={act.isPending} onClick={() => act.mutate({ run: cancelReverse, done: "頼みを取り下げました" })}>やめる</button>
           </>

@@ -1521,7 +1521,7 @@ export default function AssistantChat() {
     // 作業場は作業ツリーのパスで送る（サーバーが箱の中で OpenCode を動かす。持ち主だけ）
     const codeFolder = workspace ? workspace.repo_path : codeProject === "__folder__" ? codeFolderPath.trim() : "";
     if (selectedMode === "code" && newHere && sleepingPlace) {
-      show(`${sleepingPlace.name} は寝ています。「起こして作る」を押してください`, "error");
+      show(`${sleepingPlace.name} は、まだ起きていません。「起こして作る」を押してください`, "error");
       return;
     }
     if (selectedMode === "code" && codeOnlyAway) {

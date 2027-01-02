@@ -13,17 +13,21 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
 
 DIFF_MAX = 256 * 1024
 FILES_MAX = 300
 
 
-def _team_of(path: Path) -> dict | None:
+def _team_of(path: Path, sees: Callable[[object], bool] | None = None) -> dict | None:
+    """この場所で動くチーム。sees（security/deps.py の sight）を渡すと、見せてよい物だけ。"""
     from app.commander import teams
 
     real = os.path.realpath(path)
     for team in teams.list_teams():
+        if sees is not None and not sees(team.get("owner_user_id")):
+            continue
         workdir = str(team.get("workdir") or "")
         if workdir and os.path.realpath(workdir) == real:
             return team
@@ -47,9 +51,9 @@ def _outputs_of(team_id: str) -> list[dict]:
     return teams.list_outputs(str(team_id))
 
 
-def team_summary(project_path: Path) -> dict | None:
+def team_summary(project_path: Path, sees: Callable[[object], bool]) -> dict | None:
     """このプロジェクトがチームの作業場所なら、チームの状態・仕事・変更ファイル。違えば None。"""
-    team = _team_of(project_path)
+    team = _team_of(project_path, sees)
     if team is None:
         return None
     return summary_of(team)
@@ -83,11 +87,11 @@ def summary_of(team: dict) -> dict:
     }
 
 
-def output_file(project_path: Path, rel: str) -> Path:
+def output_file(project_path: Path, rel: str, sees: Callable[[object], bool]) -> Path:
     """チームの保管（箱の成果物。絵など）の 1 ファイルの実体。保管の一覧にあるものだけ（利用者の入力の道をそのまま開かない）。"""
     from app.commander import teams
 
-    team = _team_of(project_path)
+    team = _team_of(project_path, sees)
     if team is None:
         raise KeyError("チームの作業場所ではありません")
     if rel not in {row["path"] for row in teams.list_outputs(str(team["id"]), limit=10_000)}:
@@ -98,9 +102,9 @@ def output_file(project_path: Path, rel: str) -> Path:
     return path
 
 
-def team_file_diff(project_path: Path, file_path: str) -> dict:
+def team_file_diff(project_path: Path, file_path: str, sees: Callable[[object], bool]) -> dict:
     """チームのブランチの 1 ファイルの差分（元のブランチから）。ファイルは変更ファイルの一覧にあるものだけ。"""
-    team = _team_of(project_path)
+    team = _team_of(project_path, sees)
     if team is None:
         raise KeyError("チームの作業場所ではありません")
     return file_diff_of(team, file_path)

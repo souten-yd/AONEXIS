@@ -289,7 +289,7 @@ def test_answer_here_leaves_the_wait_and_the_wake_goes_on(mac, peers, admin_clie
     _sleep(peer)
     state = {"started": 0, "finished": 0}
 
-    async def wake(node):
+    async def wake(node, **_):
         state["started"] += 1
         await asyncio.shield(asyncio.sleep(0.6))            # 本物と同じく、待つ側が抜けても続く
         state["finished"] += 1
@@ -407,7 +407,7 @@ def busy_mac(mac, monkeypatch, peers):
     port = peer.port
     _sleep(peer)
     started: list[str] = []
-    monkeypatch.setattr(node_wake, "start", lambda node: started.append(node["id"]))
+    monkeypatch.setattr(node_wake, "start", lambda node, **_: started.append(node["id"]))
     return free, started, lambda: peers(port)
 
 
@@ -477,22 +477,25 @@ def test_a_woken_machine_is_used_even_before_its_model_is_loaded(busy_mac):
 # ---- 設定 ----
 
 def test_the_setting_is_one_value_and_survives_other_changes(mac, admin_client):
-    """評価: 設定 › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。"""
+    """評価: 設定 › まかせ方 › くわしく › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。"""
     def llm():
         return next(k for k in admin_client.get("/api/v1/placement").json()["kinds"] if k["kind"] == "llm")
 
+    def written() -> int:            # 監査の記録。同じ DB の別の試験の分が混ざるので、増えた数で見る
+        from app.database import SessionLocal
+        from app.models import AuditLog
+
+        with SessionLocal() as db:
+            return db.query(AuditLog).filter(AuditLog.action == "placement.change", AuditLog.resource_id == "llm").count()
+
+    before = written()
     assert llm()["setting"]["unavailable"] == "here" and llm()["unavailables"] == ["here", "here_api", "refuse"]
     changed = admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "auto", "unavailable": "refuse"})
     assert changed.status_code == 200 and llm()["setting"]["unavailable"] == "refuse" and not node_router.stands_in("assistant")
     admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "one", "unavailable": "refuse"})
     assert store.get("llm") == store.Setting(spread="one", unavailable="refuse")
     assert admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "unavailable": "sometimes"}).status_code == 422
-    from app.database import SessionLocal
-    from app.models import AuditLog
-
-    with SessionLocal() as db:      # 監査の記録を数える別の試験（test_placement）へ、この試験の行を残さない
-        assert db.query(AuditLog).filter(AuditLog.action == "placement.change", AuditLog.resource_id == "llm").delete() == 2
-        db.commit()
+    assert written() == before + 2
 
 
 # ---- 別の組の評価（2027-01-01）で見つかった穴 ----
@@ -513,7 +516,7 @@ def test_old_screen_put_keeps_refuse(mac, admin_client):
 def _slow_wake(monkeypatch, seconds=3.0):
     state = {"waits": 0}
 
-    async def wake(node):
+    async def wake(node, **_):
         state["waits"] += 1
         await asyncio.shield(asyncio.sleep(seconds))
         return {"ok": False, "error": "起きません", "waited_s": seconds}
@@ -581,7 +584,7 @@ def test_heavy_wake_ignores_game_machine_flag(mac, peers, monkeypatch):
     _sleep(peer, "game")
     nodes.remember("game", "games", True)
     found = auto_spread._asleep({"model": "auto", "messages": []})  # noqa: SLF001
-    assert found is None, f"起こす候補: {found and found['id']}"
+    assert found is None, f"起こす候補: {found and found[0]['id']}"
 
 
 def test_count_presses_with_a_placement_chain(mac, peers, monkeypatch):
@@ -785,13 +788,14 @@ def test_a_long_chat_is_folded_for_the_window_of_the_stand_in(mac, peers):
 
 
 def test_heavy_wakes_stop_at_the_daily_limit(mac, peers, monkeypatch):
-    """評価: 重い仕事の裏起こしは、Add-on の印で起こすときと同じ 1 日の回数（wants.PER_DAY）まで。起こしている最中は数えない。"""
-    from app.addons import wants
+    """評価: 重い仕事の裏起こしは、その機械を起こす 1 日の回数（どの道の頼みも数える 1 本）まで。"""
+    from app.placement import wake
+    from app.power import policy
 
-    peer = peers()
-    node = _join(peer, power=AUTO_WAKE)
-    nodes.put_raw_setting(wants.KEPT, None)
-    try:
-        assert [wants.spend("llm", node) for _ in range(wants.PER_DAY + 1)] == [True] * wants.PER_DAY + [False]
-    finally:
-        nodes.put_raw_setting(wants.KEPT, None)
+    node = _join(peers(), power=AUTO_WAKE)
+
+    def may(tried):
+        nodes.remember(node["id"], "wake_tries", [{"at": time.time() - 60.0, "by": ""}] * tried)
+        return wake.ask(nodes.get(node["id"]), wake.PERSON, wake.HEAVY)
+
+    assert may(policy.DAILY_LIMIT - 1).ok and may(policy.DAILY_LIMIT).code == "limit"

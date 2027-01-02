@@ -87,7 +87,7 @@ class Lender:
             sent, secret = self.seen[-1][2]["known"], self.given["secret"]
             known = [lending.proof(old, secret, "lender") for old in self.knows if lending.proof(old, secret, "borrower") in sent]
             self.knows.append(digest(secret))
-        me = {"known": known, "state": "approved", "code": "", "addons": ["media-forge"], "teams": True, "work": True, "desk": True, "power": True, "lender": {"name": "pc", "version": "0.468.0"}}
+        me = {"known": known, "state": "approved", "code": "", "addons": ["media-forge"], "teams": True, "work": True, "desk": True, "shell": True, "power": True, "lender": {"name": "pc", "version": "0.468.0"}}
         return {("GET", "/link/info"): (200, {"schema": "aonexis-link/1", "name": "推論 PC", "os": "linux", "version": "0.468.0", "instance": self.mark, "open": True}),
                 ("POST", "/link/pair"): (200, self.given), ("PUT", "/llm/v1/lend/borrowers/me"): (200, me), ("GET", "/llm/v1/lend/borrowers/me"): (200, me),
                 ("DELETE", "/llm/v1/lend/borrowers/me"): (204, None), ("GET", "/llm/v1/models"): (200, {"object": "list", "data": [{"id": "big-model"}]}),
@@ -138,7 +138,7 @@ def test_one_number_does_everything(pc):
     [node] = nodes.list_nodes()
     assert nodes.api_key_of(node) == KEY
     row = remote.permission(node)
-    assert (row["state"], row["allows"]) == ("approved", {"teams": True, "work": True, "desk": True, "power": True}) and remote.keystore.unseal(row["secret"]) == SECRET
+    assert (row["state"], row["allows"]) == ("approved", {"teams": True, "work": True, "desk": True, "shell": True, "power": True}) and remote.keystore.unseal(row["secret"]) == SECRET
 
     [(_, _, sent, headers)] = [one for one in pc.seen if one[1] == "/link/pair"]
     assert sent == {"code": CODE, "name": sent["name"], "instance_id": remote._instance_id(), "back": False} and sent["name"]
@@ -624,6 +624,24 @@ def test_without_the_permission_the_power_is_not_offered(pc):
     assert press(pc).json()["remote"]["lent_power"] is False
     assert power(pc, "suspend").status_code == 404                       # 代理でも、任せてくれた相手でもない
     assert "/llm/v1/lend/power" not in str(pc.seen)
+
+
+@pytest.mark.parametrize("told", ["a1", "", "older"])
+def test_a_machine_that_changed_its_mind_about_sleeping_is_said_so(pc, told):
+    """目的: 眠る頼みを受けた機械が、使い始めたのでやめたと知らせてきたら、次の健康確認でその 1 文を出す。「動いたまま」と出すのを 3 分待たず、眠った回数にも数えない。
+    評価: 受けた答えの番号と、機械の状態の stayed を比べる。知らせが無い（古い版）・別の頼みの番号なら、今までどおり待つ。
+    対象: file:backend/app/models_mgmt/node_ops.py（_still_up・power）, file:backend/app/models_mgmt/nodes.py（parse_status）。根拠: 2027-01-02 の通しの試し。"""
+    press(pc)
+    node = nodes.list_nodes()[0]
+    pc.answer["POST", "/llm/v1/lend/power"] = [(202, {"accepted": True, "ask": "a1"})]
+    asyncio.run(node_ops.power(node, "suspend", by="auto"))
+    pc.node["stayed"] = told
+    asyncio.run(nodes.probe(node))
+    node_ops._note_up()
+    kept = nodes.get(node["id"])
+    assert node_ops.idle_wait(node["id"]) == (["使い始めたので、休むのをやめました"] if told == "a1" else [])
+    assert bool(kept.get("sleep_asked")) is (told != "a1") and "sleep" not in {row["what"] for row in kept.get("power_log") or []}
+    node_ops.reset()
 
 
 def test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not(pc, monkeypatch):

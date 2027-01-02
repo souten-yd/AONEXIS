@@ -633,7 +633,7 @@ def test_resumable_job_saves_only_resume_params_privately(client, monkeypatch, t
         assert isinstance(created_at, float)
         assert doc == {
             "kind": "test.resume", "params": params, "owner_user_id": None,
-            "title": "続きの試験", "attempts": 0,
+            "title": "続きの試験", "attempts": 0, "unattended": False, "no_wake": False,
         }
         gate.set()
         while job.status in ("queued", "running"):

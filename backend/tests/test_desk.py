@@ -57,7 +57,7 @@ def served(client):
 
 @pytest.fixture()
 def two(served, admin_client, monkeypatch, tmp_path):
-    """手元と相手（どちらもこのアプリ）。desk を許可したところから始まる。"""
+    """手元と相手（どちらもこのアプリ）。desk と shell（端末）を許可したところから始まる。"""
     from app.addon_runtime import grants
     from app.addons import at, desk, lending, registry, remote
     from app.config import get_config
@@ -87,7 +87,7 @@ def two(served, admin_client, monkeypatch, tmp_path):
         response = http.put(f"/api/v1/addon-lending/{row['id']}", json={"addons": [], **allows})
         assert response.status_code == 200, response.text
 
-    assert http.post(f"/api/v1/addon-lending/{row['id']}/approve", json={"addons": [], "desk": True}).status_code == 200
+    assert http.post(f"/api/v1/addon-lending/{row['id']}/approve", json={"addons": [], "desk": True, "shell": True}).status_code == 200
     secret = lambda: remote.keystore.unseal(remote.permission(nodes.get("pc"))["secret"])          # noqa: E731
     yield SimpleNamespace(http=http, folder=folder, id=row["id"], allow=allow, url=served, ask=lambda method, path="", **kw: http.request(method, f"{AT}/{path}", **kw),
                           lend=lambda version=None: {"Authorization": f"Bearer {key}", "X-Control-Deck-Lend": secret(), desk.VERSION: version or at._version()[desk.VERSION]})
@@ -130,11 +130,30 @@ def test_the_table_names_real_entries_and_catches_no_others():
     with_opencode.include_router(opencode, prefix="/api/v1")           # 機能を入れた機械にだけある入口
     real = {(method, route.path.removeprefix("/api/v1").removeprefix("/")) for routes in (app.routes, with_opencode.routes)
             for route in routes_of(routes) for method in (getattr(route, "methods", None) or {"WS"})}
-    table = {(method, shape) for method, shape, _pattern in desk._TABLE}
+    table = {(method, shape) for _kind, method, shape, _pattern in desk._TABLE}
     assert len(real) > 800 and not table - real
-    caught = [(method, path, shape) for method, path in real - table for allowed, shape, pattern in desk._TABLE
+    caught = [(method, path, shape) for method, path in real - table for _kind, allowed, shape, pattern in desk._TABLE
               if allowed == method and pattern.fullmatch(re.sub(r"\{[^}]+\}", "x1", path))]
     assert not caught
+
+
+def test_a_request_not_to_wake_reaches_the_other_machine(two, monkeypatch):
+    """目的: ほかの機械の画面から「起こさずに」と頼んだ事が、その機械の中でも効く。付けなければ、付けない頼みのまま。評価: 見出しを付けた・付けない頼みを中継し、中の API で見える設定を比べる。対象: desk.PASSED・prefs.ReadSkip"""
+    from app.addons import desk
+    from app.placement import prefs
+
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(prefs.wanted() == prefs.SKIP)
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    monkeypatch.setattr(desk, "_app", prefs.ReadSkip(app))
+    for more in ({"headers": {prefs.NO_WAKE_HEADER: "no"}}, {}):
+        assert two.ask("GET", "chat/conversations", **more).status_code == 200
+        assert two.ask("POST", "chat/conversations", json={}, **more).status_code == 200
+    assert seen == [True, True, False, False]
 
 
 CLOSED = ("users", "settings", "inference-nodes", "addon-lending", "addon-borrow", "audit", "power/shutdown", "updates", "standby", "models", "llm/v1/models", "at", "at/pc/files/roots",
@@ -609,7 +628,7 @@ def test_a_revocation_between_the_checks_is_not_missed(two, monkeypatch):
     assert code(two.ask("GET", "files/roots")) == "desk_not_allowed"
     until(lambda: not desk._uses)
     assert not desk.in_use()                                  # 断った頼みは、使ったことにしない
-    two.allow(desk=True)
+    two.allow(desk=True, shell=True)
     with two.http.stream("POST", f"{LEND}/sockets", json={"path": "terminals/x1/connect"}, headers=two.lend()) as r:
         assert json.loads("".join(r.iter_lines())) == {"close": 4403, "reason": "lend_not_allowed"}
     until(lambda: not desk._uses)

@@ -178,6 +178,23 @@ def job_reasons(*, titles: bool = True) -> list[str]:
     return []
 
 
+LENT_MAX_S = 3600.0       # ほかの機械から頼まれた推論を待つ上限。頼みが切れ目なく続いても、更新が止まり続けないように
+_lent_since: float | None = None
+
+
+def lent_reasons(now: float) -> list[str]:
+    """ほかの機械から頼まれた推論の途中か（強制の更新でも待つ）。推論のほかに待つ物が無くなってから数えて LENT_MAX_S まで。"""
+    global _lent_since
+    from app.models_mgmt import gateway
+
+    count = gateway.lending()
+    if not count:
+        _lent_since = None
+        return []
+    _lent_since = now if _lent_since is None else _lent_since
+    return [f"ほかの機械から頼まれた推論 {count} 件（長くても {_span(LENT_MAX_S)}で更新します）"] if now - _lent_since < LENT_MAX_S else []
+
+
 def stalled_chat_jobs(now: float | None = None, min_silent: float = STALLED_IDLE_SECONDS) -> list[tuple[str, str, str]]:
     """止まったように見える chat.completion（Job の ID・名前・経過の説明）。診断と画面が使う。
     イベントが min_silent 秒以上無い running の chat.completion（相手の状態は問わない。閉じてよいかは reap_stalled_chat_jobs が決める）。"""
@@ -346,9 +363,9 @@ async def tick(idle_since: float | None, now: float) -> float | None:
     await reap_stalled_chat_jobs()      # 止まった chat.completion だけ閉じる（条件は reap_stalled_chat_jobs）
     if settings["force"]:
         # 強制でも Job が動いている間は待つ（2026-12-04 本の取り込みが更新の再起動で中断された）
-        waiting = await asyncio.to_thread(job_reasons)
+        waiting = await asyncio.to_thread(job_reasons) or lent_reasons(now)
         if waiting:
-            logger.info("更新 %s を待っています（強制の設定でも Job は待ちます）: %s", current.get("release_tag"), "、".join(waiting))
+            logger.info("更新 %s を待っています（強制の設定でも Job と、頼まれた推論は待ちます）: %s", current.get("release_tag"), "、".join(waiting))
             _checked(f"{release} を待っています: {'、'.join(waiting)}")
             return None
         target = str(current["remote_sha"])

@@ -41,7 +41,7 @@ def _fake_opencode(monkeypatch, tmp_path, resolved: list):
         resolved.append((name, path))
         return tmp_path
 
-    async def fake_ensure(project, owner):
+    async def fake_ensure(project, owner, *, conversation):
         return server
 
     async def fake_exists(srv, sid):

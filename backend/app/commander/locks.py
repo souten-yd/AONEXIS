@@ -142,7 +142,7 @@ def lock_console(row: dict, *, user, now: float | None = None) -> None:
                 "model": str(row.get("commander_model") or ""),
                 "effort": str(row.get("commander_effort") or ""),
                 "owner": str(row.get("commander_created_by") or getattr(user, "username", "")),
-                "owner_id": getattr(user, "id", None), "locked_at": now,
+                "owner_id": row.get("owner") or getattr(user, "id", None), "locked_at": now,
                 "state": "locking", "attempts": [], "restored_count": 0, "gave_up_at": 0.0,
             }
             _write(data)
@@ -413,9 +413,14 @@ def _notify(entry: dict, title: str, *, tag: str, cooldown: float = 0) -> None:
     """通知はタイトルだけ（種類: console_vanish。本文・パス・鍵は載せない）。"""
     from app.alerts.events import notify_event
 
+    from app.security import permits
+
     try:
-        notify_event("console_vanish", title=title, body="", url="/commander",
-                     permission="terminal.use", tag=tag, cooldown=cooldown)
+        said = {"title": title, "body": "", "url": "/commander", "cooldown": cooldown}
+        notify_event("console_vanish", permission="settings.manage", tag=tag, **said)
+        owner = entry.get("owner_id")
+        if isinstance(owner, int) and not permits.manager(owner):          # 管理者でない持ち主にも。ほかの人へは送らない
+            notify_event("console_vanish", user_ids=[owner], tag=f"{tag}:owner", **said)
     except Exception:  # noqa: BLE001 - 通知の失敗で止めない
         logger.exception("コンソールの鍵の通知を送れませんでした")
 

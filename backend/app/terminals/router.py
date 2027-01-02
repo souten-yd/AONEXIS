@@ -17,7 +17,7 @@ from app.platforms import host
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User
-from app.security.deps import authenticate_websocket, require_permission
+from app.security.deps import authenticate_websocket, require_permission, sight
 from app.terminals import attachments
 from app.terminals.manager import HISTORY_LINES, SessionLockedError, SessionStateError, manager, tmux_available
 from app.terminals.stream import JournalEntry, TerminalClientStream, TerminalStreamRegistry
@@ -40,7 +40,9 @@ MAX_PRESENTATION_BYTES = 64 * 1024
 
 @router.get("")
 def list_terminals(user: User = Depends(require_permission("terminal.use"))):
-    return {"tmux": tmux_available(), "tmux_install": host.install_command("tmux"), "sessions": manager.list_sessions()}
+    sees = sight(user)
+    return {"tmux": tmux_available(), "tmux_install": host.install_command("tmux"),
+            "sessions": [row for row in manager.list_sessions() if sees(row.get("owner"))]}
 
 
 class TerminalCreateBody(BaseModel):
@@ -78,7 +80,7 @@ def create_terminal(
     「実在するディレクトリ」まで）。"""
     cwd = resolve_session_cwd(body.cwd if body is not None else "")
     try:
-        session = manager.create_session(cwd=cwd, engine=engine)
+        session = manager.create_session(cwd=cwd, engine=engine, owner=user.id)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     except RuntimeError as e:
@@ -105,7 +107,7 @@ async def upload_attachment(
     """
     data = await file.read()
     try:
-        stored = attachments.store.put(data, file.content_type or "")
+        stored = attachments.store.put(data, file.content_type or "", user.id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     audit.record(
@@ -122,13 +124,13 @@ async def upload_attachment(
 
 @router.get("/attachments")
 def list_attachments(user: User = Depends(require_permission("terminal.use"))):
-    del user
+    sees = sight(user)
     return {
         "root": str(attachments.store.root),
         "ttl_seconds": attachments.TTL_SECONDS,
         "items": [
             {"id": item.id, "path": str(item.path), "size": item.size, "expires_at": item.expires_at}
-            for item in attachments.store.list()
+            for item in attachments.store.list() if sees(attachments.store.owner(item.path.name))
         ],
     }
 
@@ -142,6 +144,8 @@ def delete_terminal(
 ):
     # subprocess は threadpool、stream の操作は registry が所有 loop へ渡す。
     try:
+        if not (sees := sight(user))(0) and not sees(manager.session_owner(session_id)):
+            raise KeyError(session_id)
         manager.kill_session(session_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="セッションが見つかりません") from exc
@@ -176,6 +180,7 @@ async def terminal_ws(
         user = await authenticate_websocket(websocket, db, "terminal.use")
         if user is None:
             return
+        sees = sight(user)
     finally:
         db.close()
 
@@ -187,6 +192,16 @@ async def terminal_ws(
         await websocket.close(code=4400)
         return
 
+    try:
+        if not sees(0) and not sees(await asyncio.to_thread(manager.session_owner, session_id)):
+            raise KeyError(session_id)
+    except KeyError:
+        await websocket.close(code=4404)
+        return
+    except SessionStateError as exc:
+        logger.warning("terminal state unavailable: %s", exc)
+        await websocket.close(code=4500)
+        return
     try:
         stored_engine = manager.session_engine(session_id)
     except KeyError:

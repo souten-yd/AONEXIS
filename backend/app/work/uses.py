@@ -293,8 +293,9 @@ def check(base: Path, commands: Sequence[tuple[str, str]], *, local_only: bool, 
 
 async def _check(top: Path, units: list[Unit], places: list[str], supplies: dict[str, list[Prepare]], local_only: bool, here_too: bool) -> Checked | None:
     if here_too:
-        choice, _rows = await pick.pick("check", units, local_only=local_only)
+        choice, rows = await pick.pick("check", units, local_only=local_only)
         if not set(choice.machines) - {LOCAL_ID}:
+            await pick.questions(choice, rows)               # 手元で続ける。起こしてよければ、次の確認から使う
             return None
     report = await run.run(top, units, prepare=supplies, kind="check", local_only=local_only, fail_fast=True)
     rows, messages = [], []

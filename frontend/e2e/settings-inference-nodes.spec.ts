@@ -31,7 +31,7 @@ for (const width of [1280, 320]) {
     const row = page.locator("li", { hasText: `E2E-${width}` });
     await expect(row).toBeVisible();
     await page.getByRole("switch", { name: "エキスパート" }).first().click();     // 普段の画面へ戻す
-    await expect(row.getByText("応答なし")).toBeVisible();          // 外れている状態は切のままでも見える
+    await expect(row.getByText("応答がありません").first()).toBeVisible();          // 外れている状態は切のままでも見える
     await expect(page.getByText(secret)).toHaveCount(0);             // 鍵は出ない
     await expect(row.getByText("http://127.0.0.1")).toHaveCount(0);   // 宛先はエキスパートの中
     await page.screenshot({ path: `test-results/settings-nodes-off-${width}.png`, fullPage: true });
@@ -48,7 +48,7 @@ for (const width of [1280, 320]) {
 }
 
 /** 推論の機械の Wake-on-LAN（2026-12-04 利用者「寝ている場合も想定して WoL などの機能を」）。
- *  応答の無い宛先で WoL つきに登録し、「寝ています」の状態と「起こす」ボタン・エキスパートの項目・登録時の検査を見る。
+ *  応答の無い宛先で WoL つきに登録し、「応答がありません」の状態と「起こしてみる」ボタン・エキスパートの項目・登録時の検査を見る。
  *  本物のパケットを LAN へ送らないよう、「起こす」は押さない（送る処理は backend の試験が模擬で確かめている）。 */
 for (const width of [1280, 320]) {
   test(`Settings: 推論の機械の Wake-on-LAN（${width}px）`, async ({ page, context }) => {
@@ -69,12 +69,12 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "登録して確かめる" }).click();
     await expect(page.getByText("外のネットワークへは送りません").first()).toBeVisible();
     await page.getByLabel("送り先（broadcast）").fill("192.168.1.255");
-    await page.getByRole("checkbox", { name: "寝ていたら自動で起こす" }).click();
+    await page.getByRole("checkbox", { name: "休んでいたら自動で起こす" }).click();
     await page.screenshot({ path: `test-results/settings-nodes-wol-form-${width}.png`, fullPage: true });
     await page.getByRole("button", { name: "登録して確かめる" }).click();
     const row = page.locator("li", { hasText: name });
-    await expect(row.getByText("寝ています")).toBeVisible();
-    await expect(row.getByRole("button", { name: "起こす" })).toBeVisible();
+    await expect(row.locator("[data-node-state]")).toHaveText("応答がありません");      // 休ませた記録が無いので「休んでいます」と言い切らない
+    await expect(row.getByRole("button", { name: "起こしてみる" })).toBeVisible();
     await expect(row.locator("[data-testid^=wake-settings-]")).toBeVisible();
     await page.screenshot({ path: `test-results/settings-nodes-wol-${width}.png`, fullPage: true });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

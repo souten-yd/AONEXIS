@@ -76,7 +76,9 @@ def test_each_task_action_calls_the_existing_function(board, monkeypatch):
     task = lambda action, **kw: _run(agent_mcp.NEXARCH_TASK_TOOL, {"team_id": board, "action": action, **kw})  # noqa: E731
 
     assert task("drop", task_id=1, reason="不要")["dropped"] == [1]
-    assert task("fix_checks", task_id=1, checks=["deck.sh test x"])["status"] == "done"
+    asked = task("fix_checks", task_id=1, checks=["deck.sh test x", "a && b"])
+    assert asked["needs_confirmation"] is True and asked["checks"] == ["deck.sh test x"] and len(asked["dropped"]) == 1 and len(calls) == 1, "確認が無ければ、動く物を見せるだけ"
+    assert task("fix_checks", task_id=1, checks=["deck.sh test x"], confirmed_by_user=True)["status"] == "done"
     assert task("redo", task_id=1, note="直して")["redone"] is True
     assert task("stop", task_id=3)["ok"]
     assert task("candidates")["candidates"][0]["choice_id"] == "opencode:default:m"
@@ -195,3 +197,22 @@ def test_close_stops_running_worker_and_leader_runs(board, monkeypatch):
         _run(agent_mcp.NEXARCH_FINISH_TOOL, {"team_id": board, "action": "close", "confirmed_by_user": True})
     assert exc.value.status_code == 409
     team_runner._active.pop((board, 3), None)  # noqa: SLF001
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_a_team_on_another_machine_asks_before_running_checks_too(monkeypatch, trusted):
+    """ほかの機械のチームでも、確認のコマンドは見せてから動かす。確認を省けるのは司令塔の鍵だけ。"""
+    from app.commander import remote_teams
+
+    sent = []
+
+    async def tell(_team, body):
+        sent.append(body["arguments"])
+        return {"needs_confirmation": True}
+
+    monkeypatch.setattr(remote_teams, "_tell", tell)
+    monkeypatch.setattr(remote_teams, "kick", lambda _id: None)
+    team = {"id": "t0123abcd", "remote": {"team": "t1", "name": "x"}}
+    for action in ("fix_checks", "redo"):
+        remote_teams.tool(team, agent_mcp.NEXARCH_TASK_TOOL, {"team_id": "t0123abcd", "action": action, "task_id": 1}, trusted=trusted)
+    assert [one.get("confirmed_by_user") for one in sent] == [True if trusted else None, None]

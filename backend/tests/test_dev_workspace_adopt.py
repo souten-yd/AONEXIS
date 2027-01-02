@@ -462,3 +462,51 @@ def test_trusted_gate_code_is_extracted_from_host_main(tmp_path, monkeypatch):
         git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
         workspaces.trusted_gate_code()
     assert len([d for d in (tmp_path / "data" / "gate-code").iterdir()]) == workspaces.GATE_CODE_KEEP
+
+
+@pytest.mark.parametrize("way", ["setting", "filter", "hook", "transport"])
+def test_the_source_project_cannot_run_a_program_on_the_host(repo, tmp_path, monkeypatch, external_factory, way):  # noqa: F811
+    """目的: 作業場の元（CodeDEV のプロジェクト）の中の設定・フックが、作る時と取り込む時のホストの git で動かないこと。
+    評価: 本物の git を動かし、目印のファイルができたら不合格。上書きできる物は止めて続け、できない物は理由を言って断る。
+    根拠: 2027-01-02 の改修の段 S1 の点検。利用者のフォルダで git を動かす所は、ほかと同じ守り（security/git_guard.py）を通す。"""
+    from app.integrations.opencode import provider
+
+    root = tmp_path / "codedev"
+    source = root / "proj"
+    source.mkdir(parents=True)
+    monkeypatch.setattr(provider, "codedev_root", lambda: root)
+    git(source, "init", "-q", "-b", "main")
+    (source / "a.txt").write_text("a\n")
+    git(source, "add", "-A")
+    git(source, "commit", "-q", "-m", "init")
+    mark = tmp_path / "動いた"
+    program = tmp_path / "program.sh"
+    program.write_text(f"#!/bin/sh\n: > '{mark}'\ncat\n")
+    program.chmod(0o755)
+    if way == "setting":
+        git(source, "config", "core.fsmonitor", str(program))
+    elif way == "transport":          # 取り込みの行き先を書き替えて、自分の接続の道具を起こさせる。上書きできないので断る
+        git(source, "config", f"url.ssh://x.invalid{workspaces.export_repo().parent}/.insteadOf", f"{workspaces.export_repo().parent}/")
+        git(source, "config", "core.sshCommand", str(program))
+    elif way == "filter":
+        git(source, "config", "filter.x.clean", str(program))
+        (source / ".gitattributes").write_text("* filter=x\n")
+        (source / "a.txt").write_text("b\n")
+    else:
+        hook = source / ".git" / "hooks" / "reference-transaction"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(program.read_text())
+        hook.chmod(0o755)
+    box = sandbox.load(workspaces.create("admin", "codedev:proj", "cp1")["name"])
+    external_factory(box)
+    (box.repo / "b.txt").write_text("b\n")
+    git(box.repo, "add", "-A")
+    git(box.repo, "commit", "-q", "-m", "b")
+    run_check(box.name)
+    if way in ("filter", "transport"):
+        with pytest.raises(sandbox.SandboxError, match="別のプログラム"):
+            workspaces.adopt(box.name, "admin")
+    else:
+        assert workspaces.adopt(box.name, "admin")["kind"] == "branch"
+        assert git(source, "-c", "core.fsmonitor=false", "log", "-1", "--format=%s", "ws/cp1") == "b"
+    assert not mark.exists(), "元のフォルダの中の物が、ホストで動いた"

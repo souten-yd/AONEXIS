@@ -13,17 +13,19 @@ from typing import Any
 
 from app.models_mgmt import nodes
 from app.models_mgmt.nodes import LOCAL_ID
+from app.placement import prefs, wake
 
 logger = logging.getLogger("control_deck.models_mgmt.ai_map")
 
 AUTO = "auto"
 UNREAD = "設定を読めませんでした"
+NO_MOOD = {"rest": "", "rest_text": "", "seen_at": None, "wake_s": None}      # 応答しない機械の様子（nodes.mood）の、機械でない物と、この機械の値
 # 用途（usage_placement）→ それを見せる行。「従う」の先を引くのに使う
 ROWS = {"assistant": "assistant", "opencode": "opencode", "subagent": "opencode:child", "nexarch": "nexarch", "noesis": "noesis", "news": "news", "research": "research",
         "addon": "addons", "workflow": "workflow", "other": "gateway"}
 # 変える面（frontend/src/features/settings/registry.ts の面の id → 場所の名前。tests/test_ai_map.py が食い違いを落とす）
 FACES = {"aitasks": "AI の使い方 › 入り切り", "usage": "AI の使い方 › チャットと記憶", "research": "AI の使い方 › 調査", "library": "AI の使い方 › 資料", "dev": "AI の使い方 › 開発",
-         "team": "AI の使い方 › AI チーム", "models": "AI を動かす場所 › この機械", "placement": "AI を動かす場所 › 仕事の配り方", "runpod": "AI を動かす場所 › 外部の GPU",
+         "team": "AI の使い方 › AI チーム", "models": "AI を動かす場所 › この機械", "placement": "まかせ方 › くわしく › 仕事の配り方", "runpod": "AI を動かす場所 › 外部の GPU",
          "cloud": "AI を動かす場所 › クラウドの AI", "news": "ニュースと Noesis", "extensions": "機能と拡張 › 拡張機能"}
 CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}
 THINK = {"off": "考えない", "low": "低", "medium": "中", "high": "高", "xhigh": "最高", "minimal": "最小", "max": "最大"}
@@ -113,16 +115,16 @@ class _Look:
         self.runpod_stop = held(runpod.block_reason, "外部の GPU", UNREAD)
         self.zen = held(zen.configured, "OpenCode Zen", False)
         parts = held(machines.roles, "機械の役", {})
-        self.machines = {LOCAL_ID: {"id": LOCAL_ID, "name": machines.name_here(), "type": "machine", "role": parts.get(LOCAL_ID, "command"), "state": "ready", "note": "", "can_wake": False}}
+        self.machines = {LOCAL_ID: {"id": LOCAL_ID, "name": machines.name_here(), "type": "machine", "role": parts.get(LOCAL_ID, "command"), "state": "ready", "note": "", "can_wake": False, **NO_MOOD}}
         self.playing: set[str] = set()            # ゲーム・配信で空けている機械。終われば戻るので、困りごとに数えない
         self.unsure: set[str] = set()             # 起動の直後で、健康確認がまだの機械
         for node in held(machines.others, "登録した機械", []):
-            said = held(lambda node=node: machines.brief(node), f"機械 {node['name']}", {"state": "unreachable", "reason": UNREAD, "can_wake": False})
+            said = held(lambda node=node: machines.brief(node), f"機械 {node['name']}", {"state": "unreachable", "reason": UNREAD, "can_wake": False, **NO_MOOD})
             if said["state"] == "gaming":
                 self.playing.add(node["id"])
             elif node.get("enabled", True) and nodes.state(node["id"]).healthy is None and not nodes.state(node["id"]).busy:
                 self.unsure.add(node["id"])
-            self.machines[node["id"]] = {"id": node["id"], "name": node["name"], "type": "machine", "role": parts.get(node["id"], "node"), "can_wake": said["can_wake"], "note": said["reason"],
+            self.machines[node["id"]] = {"id": node["id"], "name": node["name"], "type": "machine", "role": parts.get(node["id"], "node"), "can_wake": said["can_wake"], "note": said["reason"], **{key: said[key] for key in NO_MOOD},
                                          "state": {"ready": "ready", "working": "ready", "asleep": "asleep", "waking": "asleep", "off": "off"}.get(said["state"], "unreachable")}
         self.clis: dict[str, bool] = {}
         self._seen: dict[tuple[str, str, bool, bool], Any] = {}
@@ -243,7 +245,7 @@ class _Look:
         who = self.machine(place)
         sure = bool(seen.node.get("provider")) or nodes.state(seen.node["id"]).healthy is not None
         if seen.how == "wake":
-            reason = f"{who} は眠っています。頼むと起こして使います"
+            reason = f"{who}: {wake.note(seen.node)}"
         elif why:
             reason = f"{why}、{who} が代わりに答えます" if seen.how == "stand" else f"{why}、次の候補です"
         elif name == AUTO and item is None:
@@ -274,7 +276,7 @@ class _Look:
                 return "", f"{who} は、選んだ条件（{when}）に合っていません", f"{who} が条件（{when}）に合わないので"
             return "other", said, f"{who} を使えないので"
         if background and state.get("state") == "asleep":
-            return "asleep", said, f"{who} は眠っていて、人の待っていない仕事では起こさないので"
+            return "asleep", said, f"{who} は応答がなく、人の待っていない仕事では起こさないので"
         return self.trouble(ident), said, self.because(ident)
 
     def _here(self, alias: str) -> Aim:
@@ -329,7 +331,7 @@ class _Look:
             node = nodes.get(item["node"])
             if node is not None:
                 unsure = not node.get("provider") and nodes.state(node["id"]).healthy is None
-                ready = None if unsure else node_router.takes(item, named or AUTO, background=quiet)
+                ready = None if unsure else node_router.takes(item, named or AUTO, usage, background=quiet)
                 out.append({"model": self.name(item["model"]), "place": self.place_of(node), "usable": ready})
         here = next((at for at, one in enumerate(out) if one["place"] == aim.place), None)
         out = out[here + 1:] if here is not None else []
@@ -380,7 +382,7 @@ class _Look:
 
 
 def _place(ident: str, name: str, kind: str, state: str, note: str) -> dict[str, Any]:
-    return {"id": ident, "name": name, "type": kind, "role": None, "state": state, "note": note, "can_wake": False}
+    return {"id": ident, "name": name, "type": kind, "role": None, "state": state, "note": note, "can_wake": False, **NO_MOOD}
 
 
 def _accounts(cli: str) -> list[str]:
@@ -591,9 +593,11 @@ def _team(look: _Look) -> list[dict[str, Any]]:
         names = [one for one in how.machines if one in look.machines]
         fixed = how.mode == "fixed"
         top = look.machines.get(names[0]) if names else None
-        ready = top is not None and (top["state"] == "ready" or top["state"] == "asleep" and top["can_wake"] and how.wake)
+        rouse = wake.judge(wake.facts(nodes.get(top["id"]) or {"id": top["id"]}), wake.PERSON, prefs.wake(), named=fixed, allowed=how.wake,
+                           need=wake.CHOSEN) if top and top["state"] == "asleep" else None
+        ready = top is not None and (top["state"] == "ready" or rouse is not None and (rouse.ok or rouse.code == "ask"))
         said = f"{top['name']}：{top['note'] or '使えません'}" if top and not ready else "選んだ機械の登録がありません" if fixed and not top else ""
-        reason = said or ("眠っています。頼むと起こして使います" if top and top["state"] == "asleep" else "") if fixed else "頼むたびに、空いている機械を選びます"
+        reason = said or (top["note"] if top and top["state"] == "asleep" else "") if fixed else "頼むたびに、空いている機械を選びます"
         calm = top is not None and (top["id"] in look.playing or top["id"] in look.unsure)          # ゲーム中・まだ確かめていないは、困りごとに数えない
         return _row(f"nexarch:{kind}", label, edit("placement", "[data-testid='placement-kinds']"), mode="fixed" if fixed else AUTO, chosen={"model": None, "place": top["id"]} if top else None,
                     now={"model": None, "place": top["id"] if top else None, "reason": reason, "ok": look.runs(top["id"]) if top and said else not said},

@@ -437,9 +437,9 @@ ROUTES: tuple[Route, ...] = (
           "借りている Add-on の画面（/addon-frame/<Add-on>/…。addons/screen.py）も同じ道で出す: 入口と確かめ（cookie・bridge の印）は手元のままで、上流だけを相手の同じ口に替える。答えには必ず sandbox を足し、転送は同じ Add-on の画面の下だけ。"
           "8 MiB を超える本文（16 MiB まで）と、画面で選んだ手元のファイルは、今ある預かり（/lend/uploads）で送る（ファイルは、手元の機械とみなした相手だけ）。書き出しは、相手の箱（/lend/desk/grants）から取り、大きさと SHA-256 を確かめて、選んだフォルダへ上書きせずに置く"),
     Route("ui-placement", "frontend", "backend", "api",
-          "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
-          _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py"), "ui",
-          "見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。様子を見るだけでは、寝ている機械を起こさない"),
+          "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）。まかせ方の設定 2 つ（/prefs。休んでいる機械・家の外の AI）、自分で決めた物の一覧（/pins）、聞いてからの問いと答え（/asks）", ("auth", "audit", "no_secrets"),
+          _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py", "placement/prefs.py", "placement/pins.py", "placement/asks.py", "placement/wake.py"), "ui",
+          "見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。家の外の AI も、RunPod の「お任せ」と上限・クラウドの「外部への送信」と上限が正本で、前に許した所より広げず、上限が無ければ「上限まで自動」を断る。問いに答えられるのは、設定が「聞いてから」なら頼んだ人だけ、機械ごとの決まりを越える物とだれの頼みか分からない物は settings.manage だけ。答えた時にも今の決まりと上限で見直し、「はい」は 1 回だけ通す。頼みの見出し X-Placement-Wake: no は、起こさない側にだけ効く。様子を見るだけでは、寝ている機械を起こさない"),
     Route("addon-delegation", "addons", "addons", "api",
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",
@@ -471,8 +471,8 @@ ROUTES: tuple[Route, ...] = (
     Route("desk-lend", "inference_nodes", "backend", "gateway",
           "ほかの機械の画面から、この機械のファイル・プロジェクト・会話・端末を使われる: 許可した別の AONEXIS が、この機械の画面の API を、書いてある道だけそのまま呼ぶ（/llm/v1/lend/desk…。約束は docs/one-desk.md）",
           ("auth", "approval", "audit", "path_check", "no_secrets", "confidential"),
-          _o("addons/desk.py", "addons/desk_started.py", "addons/desk_grants.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
-          "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「画面をそのまま使わせる」（desk。既定は切）を選んだ相手だけ。通す道は desk.ROUTES の表が全部で、設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデルは入れない。"
+          _o("addons/desk.py", "addons/desk_started.py", "addons/desk_marks.py", "addons/desk_grants.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
+          "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「画面をそのまま使わせる」（desk。既定は切）を選んだ相手だけ。端末と CLI は、別に選ぶ許可（shell。既定は切）も要る。通す道と、行ごとの許可の種類は desk.ROUTES の表が全部で、設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデルは入れない。"
           "同じプロセスのアプリを、許可した管理者として呼ぶ。だれとして動くかは scope の印だけで渡し、外からの要求では作れない。ファイルの置き場と見せない場所は、この機械の Files の決まりのまま。鍵つきの会話・守る資料のチームは、一覧から除き、id で呼ばれても断る。"
           "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。変更は、本文が届き終わってから許可を確かめ直して渡す。取り消すと、流れている答えと WebSocket を切り、相手が始めた端末・実行・返事・送信待ちの発言・仕事も止める（監査 desk.stop）。返事は頼まれた返事の番号で覚え、持ち主が同じ会話で待っている返事と、持ち主がもう動かしている物（already_running）は止めない。使っている間と、その後 10 分は、自動で眠らない。"
           "貸している Add-on の画面（addon-frame/…）も道の 1 つで、貸した Add-on だけ。借りている物の画面は出さない（又貸しをしない）。画面で選んだファイルと書き出し先は、この機械が決めた箱（data/addon-lending/screens/<借り手>/<箱>。/llm/v1/lend/desk/grants）にだけ作り、"
@@ -483,7 +483,7 @@ ROUTES: tuple[Route, ...] = (
           "Linux は rootless podman、macOS は sandbox-exec。書けるのは写しと箱の /tmp だけで、data・ホーム・元のリポジトリは見えないか読むだけ。通信は無し。network: packages のときだけ、部品の配布元の許可リスト（egress_proxy の packages）を、"
           "その箱のために起こした関所で通す。時間・メモリ・プロセスの上限つき。終わった後の写しは信じず、差分は箱から見えない git で取り、拾う物はリンクを辿らない。箱が使えない機械では動かさない"),
     Route("addon-lending-admin", "frontend", "addons", "api",
-          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）・「画面をそのまま使わせる」（desk。既定は切。docs/one-desk.md）・「電源」（power。既定は切。docs/connect-machines.md）を許可・変更・取り消す",
+          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）・「画面をそのまま使わせる」（desk。既定は切。docs/one-desk.md）・「端末と CLI」（shell。desk と一緒のときだけ。既定は切）・「電源」（power。既定は切。docs/connect-machines.md）を許可・変更・取り消す",
           ("auth", "approval", "audit", "no_secrets"), _o("addons/lending_router.py", "addons/lending.py"), "ui",
           "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンド・画面の許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
     Route("link-window", "frontend", "backend", "api",
@@ -605,7 +605,7 @@ ROUTES: tuple[Route, ...] = (
           "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ。"
           "用途の割り当て: 「機械だけ」は使えなければ待つか 503 + Retry-After（この PC へ落とさない）、「優先」は次の候補へ。外部の機械は鍵の会話・守る資料では「優先」なら飛ばし「だけ」なら 403。"
           "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す。"
-          "眠っている機械は、用途の割り当てが指す時か名指しの時だけ起こす（「自動」では起こさない）。手元のノードへの中継には機密の印・用途・優先度・資料の区分と x-control-deck-relay を付け、"
+          "休んでいる機械は、用途の割り当てが指す時か名指しの時だけ起こす（「自動」では起こさない）。手元のノードへの中継には機密の印・用途・優先度・資料の区分と x-control-deck-relay を付け、"
           "受けた側はその機械の中だけで動かす（外部モデル・別の機械へは回さず、無いモデルは 404）。外の機械へは鍵のほかは送らない"),
     Route("llm-gw-infer", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。"
@@ -645,11 +645,11 @@ ROUTES: tuple[Route, ...] = (
           "根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・AONEXIS の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す"),
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こしと、許した Add-on の「重い計算をする機械を起こしてほしい」）",
-          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py", "addons/wants.py"), "llm",
+          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py", "addons/wants.py", "placement/wake.py"), "llm",
           "送り先は家の LAN（プライベートの IPv4 の broadcast・既定は同じ LAN につながる自分の口の値。Tailscale の住所のノードは 255.255.255.255）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
-          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
+          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。起こしてよいかは、だれの頼みか・「休んでいる機械」の設定・ゲームをする機械か（人が待っている仕事で、ほかの機械では足りない訳があるときだけ）・直近 24 時間の回数（機械ごとに 12 回の 1 本。起きなかった回は別に 12 回。人の「はい」でも越えない）の表 1 つ（placement/wake.py）が決める。設定を選ぶまでは、自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す。"
-          "Add-on の頼みは、compute.wake を許した有効な Add-on の /health の見出しだけを読む。起こす機械は Add-on に選ばせず（配り方の「頼まれたコマンド」）、ゲームをする機械と power.auto_wake が切の機械は除き、1 つの頼みで 6 時間に 1 回・Add-on 1 つで 1 日 4 回まで"),
+          "Add-on の頼みは、compute.wake を許した有効な Add-on の /health の見出しだけを読む。起こす機械は Add-on に選ばせず（配り方の「頼まれたコマンド」）、ゲームをする機械と power.auto_wake が切の機械は除き、1 つの頼みで 6 時間に 1 回"),
     Route("llm-node-homehub", "backend", "home_hub", "egress",
           "別の機械を家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19）。ハブの設定は Settings の「別の機械」で 1 回: 保存の前に GET /api/devices で鍵と機器の一覧を確かめる。起こすときは POST /api/devices/{id}/power を 1 本だけ（電源ボタンの短押し）",
           ("approval", "audit", "auth", "no_secrets", "ssrf_guard"), _o("models_mgmt/homehub.py", "models_mgmt/node_wake.py", "models_mgmt/nodes_api.py"), "llm",
@@ -763,7 +763,7 @@ ROUTES: tuple[Route, ...] = (
     Route("asst-zen-key", "secret_store", "sandbox_box", "file", "OpenCode Zen（無料モデル）の鍵。箱の OpenCode が opencode.ai へ直接つなぐときだけ環境変数で渡す",
           ("no_secrets",), _o("integrations/opencode/zen.py"), "assistant", "Zen はゲートウェイを通らない（外部へ直結）。値は返さず末尾 4 文字だけ"),
     # ------------------------------------------------------------ mcp
-    Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末と Claude Code・Codex は ./deck.sh addon（addons/tool_cli.py）から", ("auth", "approval", "audit"),
+    Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末を許していない機械が使った会話の鍵からは、箱の外で動く道具を外す（agent_mcp._permissions・addons/desk_marks.py）。端末と Claude Code・Codex は ./deck.sh addon（addons/tool_cli.py）から", ("auth", "approval", "audit"),
           _o("addons/agent_mcp.py", "addons/tokens.py", "addons/tool_cli.py"), "mcp"),
     Route("mcp-lab", "mcp", "workflows", "mcp", "Project Lab の実行の開始・状態・ログ・停止", ("auth", "audit", "approval"),
           _o("addons/agent_mcp.py", "project_lab/runs.py", "project_lab/run_box.py"), "mcp",
@@ -1016,7 +1016,7 @@ ROUTES: tuple[Route, ...] = (
           "保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。"
           "この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。"
           "仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。"
-          "取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。"
+          "取り込み・チームを閉じるは nexarch_team_finish、確認の直しは nexarch_team_task の fix_checks: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。"
           "設定（2026-12-20）: nexarch_team_settings（自走度・並列と上限・通知・local_only・data_class など・リーダーのモデル・メンバー）と nexarch_team_roles（役割の担い手）は"
           "画面と同じ関数（teams.update_team・set_leader・set_members・team_roles.change_roles）を呼び、会話の鍵は confirmed_by_user の 2 段（無ければ検証して「今の値→新しい値」を返すだけ）。"
           "守りの検査（OpenCode をリーダーにしない・守る資料を付けたチームの local_only・RunPod の区分・読むだけの役を書ける役にしない）は同じ関数が効く。チームの担い手の鍵は 404。runpod の費用の設定は画面だけ。"

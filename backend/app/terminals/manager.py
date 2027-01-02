@@ -51,6 +51,8 @@ ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 ENV_VALUE_MAX = 4096
 # list-sessions の形式文字列へ足す AI Commander の印の部分。
 COMMANDER_MARK_FORMAT = "".join(f"\t#{{@cd-commander-{key}}}" for key in COMMANDER_MARK_KEYS)
+# 端末の持ち主（利用者の id）。tmux の側に付くので、本体を起動し直しても残る。見せてよいかは security/deps.py の sight
+OWNER_OPTION = "@control-deck-owner"
 HISTORY_LINES = 100_000
 # tmux側の全履歴は保持しつつ、Web初期表示は最新部分だけを取得する。
 # 4 MiBの一括解析ではxterm parser/rendererがモバイルのメインスレッドを
@@ -234,6 +236,7 @@ class PtySession:
     buffer_truncated: bool = False
     attached: bool = False
     engine: str = "v1"
+    owner: int = 0
     # AI Commander の印（tmux user option と同じ内容。fallback でも一覧へ出す）
     marks: dict[str, str] = field(default_factory=dict)
 
@@ -265,7 +268,7 @@ class TerminalManager:
                     ["tmux", "list-sessions", "-F",
                      "#{session_name}\t#{session_created}\t#{session_attached}\t#{session_activity}"
                      "\t#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t#{pane_dead}"
-                     "\t#{@control-deck-engine}" + COMMANDER_MARK_FORMAT],
+                     "\t#{@control-deck-engine}" + COMMANDER_MARK_FORMAT + f"\t#{{{OWNER_OPTION}}}"],
                     capture_output=True, text=True, timeout=10,
                 )
             except (OSError, subprocess.TimeoutExpired) as exc:
@@ -298,6 +301,8 @@ class TerminalManager:
                         ),
                     }
                     _apply_commander_marks(session, parts[9:])
+                    owner = parts[9 + len(COMMANDER_MARK_KEYS)] if len(parts) > 9 + len(COMMANDER_MARK_KEYS) else ""
+                    session["owner"] = int(owner) if owner.isdecimal() else 0
                     sessions.append(session)
             return sessions
         # フォールバック
@@ -313,6 +318,7 @@ class TerminalManager:
                 "attached": s.attached,
                 "persistent": False,
                 "engine": s.engine,
+                "owner": s.owner,
                 **self._fallback_metadata(s),
             }
             _apply_commander_marks(entry, [s.marks.get(key, "") for key in COMMANDER_MARK_KEYS])
@@ -329,9 +335,9 @@ class TerminalManager:
 
     def create_session(
         self, cwd: str | None = None, command: str | None = None, *, engine: str = "v1",
-        env: dict[str, str] | None = None, session_id: str | None = None,
+        env: dict[str, str] | None = None, session_id: str | None = None, owner: int = 0,
     ) -> dict:
-        """セッションを作成する。command 指定時はシェルでそのコマンドを実行する
+        """セッションを作成する。owner は持ち主の利用者の id（0 は記録なし＝管理者の物）。command 指定時はシェルでそのコマンドを実行する
         （例: gh auth login。継続利用するコマンド側で exec bash 等を付ける）。
 
         env 指定時はその環境変数をセッションへ渡す（tmux の new-session -e、
@@ -386,7 +392,8 @@ class TerminalManager:
                 raise RuntimeError(f"tmux セッション作成に失敗: {r.stderr.strip()}")
             _apply_session_options(name)
             tagged = subprocess.run(
-                ["tmux", "set-option", "-t", name, "@control-deck-engine", engine],
+                ["tmux", "set-option", "-t", name, "@control-deck-engine", engine, ";",
+                 "set-option", "-t", name, OWNER_OPTION, str(owner)],
                 capture_output=True, timeout=10,
             )
             if tagged.returncode != 0:
@@ -410,9 +417,16 @@ class TerminalManager:
         )
         os.close(slave)
         os.set_blocking(master, False)
-        session = PtySession(id=sid, name=f"pty-{sid}", master_fd=master, pid=proc.pid, engine=engine)
+        session = PtySession(id=sid, name=f"pty-{sid}", master_fd=master, pid=proc.pid, engine=engine, owner=owner)
         self._fallback[sid] = session
         return {"id": sid, "name": session.name, "persistent": False, "engine": engine}
+
+    def session_owner(self, sid: str) -> int:
+        """持ち主の利用者の id（記録が無ければ 0）。無いセッションは KeyError。"""
+        session = next((item for item in self.list_sessions() if item.get("id") == sid), None)
+        if session is None:
+            raise KeyError("セッションが見つかりません")
+        return int(session.get("owner") or 0)
 
     def session_engine(self, sid: str) -> str:
         """Sessionへ永続化した描画engineを返す。未知Sessionはfail-closed。"""

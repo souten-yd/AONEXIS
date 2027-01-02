@@ -105,7 +105,7 @@ class _Watch:
         if self.job.status not in ("queued", "running"):
             raise RemoteError("canceled", "Job が取り消されました", 409)
         if self._writes and self.job.resource_broker is None:
-            self.job.set_progress(*self._shown, machine=self.machine, lost=self._shown[0] == remote.cut(self.machine))
+            self.job.set_progress(*self._shown, machine=self.machine, lost=self._shown[0].startswith(remote.cut(self.machine)))
 
     def log(self, message: str, code: str) -> None:
         """理由を Job に残す。書ける Job が無ければ、符号だけをサーバーのログへ（ファイルの名前や Add-on の文は書かない）。"""
@@ -376,11 +376,11 @@ async def _yielded(machine: str, exc: RemoteError) -> str:
 
 async def _other_lender(addon_id: str, tried: list[str], local_only: bool) -> dict[str, Any] | None:
     """同じ Add-on を貸してくれる、まだ試していない別の機械（仕事の配り方の候補と同じ見方。起きている機械が先）。"""
-    from app.placement import choose, machines as places
+    from app.placement import choose, machines as places, pick
     from app.placement.store import Setting
 
     rows = await places.listing()
-    refused = choose.choose(rows, [choose.Task()], Setting(), kind=f"addon:{addon_id}", local_only=local_only).refused
+    refused = choose.choose(rows, [choose.Task()], Setting(), kind=f"addon:{addon_id}", local_only=local_only, by=await asyncio.to_thread(pick.asker)).refused
     able = [row for row in rows if not row["here"] and row["id"] not in tried and row["id"] not in refused and (row["awake"] or row["wakeable"])]
     return min(able, key=lambda row: not row["awake"], default=None)
 
@@ -418,7 +418,7 @@ async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, 
         run = _Run(link, watch)
 
         async def work() -> dict[str, Any]:
-            await remote.ready(link, watch.say)
+            await remote.ready(link, watch.say, owner=actor_user_id, need=f"この拡張機能は、{node['name']} から借りています")
             uploads = {ref: await _send(link, papers, ref, str(value["name"]), watch) for ref, value in reads.items()}
             await run.start({"addon": addon_id, "kind": kind, "contribution": contribution_id, "payload": payload, "key": watch.key(),
                              "uploads": uploads, "exports": list(exports), "local_only": local_only})
@@ -686,7 +686,7 @@ async def asset(machine: str, addon_id: str, asset_id: str, *, subject: str, act
     why: dict[str, Exception] = {}
     watch = _Watch("")                     # 作った Job はもう終わっていることが多い。段は書かない
     async with Link(node) as link:
-        await remote.ready(link, watch.say)
+        await remote.ready(link, watch.say, owner=actor_user_id, need=f"受け取る物が、{node['name']} にしかありません")
         if row is None:
             # 控えが無い（受け取り箱から消えた）物は、守る資料から作ったか分からない。守る側で受け取る
             await _receive_asset(link, {"addon": addon_id, "owner": actor_user_id, "job_id": _job_of(subject), "local_only": True}, asset_id)

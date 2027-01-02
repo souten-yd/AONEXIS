@@ -185,6 +185,43 @@ def test_from_chat_auto_save_modes(monkeypatch):
         research.set_settings("x")
 
 
+def test_the_excerpt_comes_from_this_conversation_only(admin_client):
+    """目的: 会話で読んだ Web ページの抜き書き（会話の文献の控え）が、調査の根拠に入ること。ほかの人の会話・秘密の会話の控えと、URL の無い手元の資料は混ざらないこと。
+      秘密の会話の調査は、根拠の Web ページごと手元の LLM だけにとどまり、外の AI へは返らないこと。
+    評価: 同じ番号（R1）の控えを 3 つの会話に置いて 1 つずつ保存し、根拠・引用・根拠の文書の決定・MCP の読み返しを見る。対象: research._reference_excerpts・from_chat
+    根拠: 2027-01-02 の別のチームの点検（無い部品を読む誤りが握りつぶされ、抜き書きがいつも空だった）。"""
+    import uuid
+
+    from app.database import SessionLocal
+    from app.knowledge import documents
+    from app.models import ChatReference, Conversation, User, utcnow
+
+    marks = {"mine": "自分の会話の抜き書き", "other": "ほかの人の会話の抜き書き", "secret": "秘密の会話の抜き書き"}
+    ids = {name: uuid.uuid4().hex for name in marks}
+    with SessionLocal() as db:
+        owner = db.query(User).filter(User.username == "admin").one().id
+        for name, mark in marks.items():
+            db.add(Conversation(id=ids[name], owner_user_id=None if name == "other" else owner, confidential_at=utcnow() if name == "secret" else None))
+            db.flush()
+            for n, (url, text) in enumerate((("https://example.com/same", f"{mark}。{PAGE}"), ("", "手元の守る資料の文")), 1):
+                db.add(ChatReference(conversation_id=ids[name], sequence=n, short_id=f"R{n}", canonical_key=f"{n}", title="給電", url=url, excerpt=text))
+        db.commit()
+    sources = [{"reference_id": "R1", "title": "給電", "url": "https://example.com/same", "excerpt_preview": "短い"}, {"reference_id": "R2", "title": "手元", "url": ""}]
+    answer = ANSWER + "手元の資料による [R2]。" + "。" * 80
+    for name, mark in marks.items():
+        done = research.from_chat(conversation_id=ids[name], question="給電は？", answer=answer, web_sources=sources, tool_log=[], confidential=name == "secret", kind="deep")
+        got = research.get(done["ref"])
+        [found] = got["evidence"]
+        text = documents.get_document(found["doc_ref"])
+        whole = f"{got} {text}"
+        assert found["excerpt"].startswith(mark) and any(link["quote"] for claim in got["claims"] for link in claim["evidence"])
+        assert not any(one in whole for other, one in marks.items() if other != name) and "守る資料の文" not in whole
+        assert ps.read(text)["protected"] == (name == "secret") and research.run_mcp(research.MCP_GET, {"ref": done["ref"]})["is_error"]
+        if name == "secret":
+            assert ps.read(text)["cloud_llm"] == "no"
+    assert research._reference_excerpts("", ["R1"]) == {} == research._reference_excerpts(uuid.uuid4().hex, ["R1"])
+
+
 def test_legacy_auto_save_setting_is_migrated():
     """目的: 古い設定 auto_save の真偽を読み替える（入→deep・切→off）。根拠: 今入の人は deep になるのが利用者の決定。"""
     path = research._settings_path()

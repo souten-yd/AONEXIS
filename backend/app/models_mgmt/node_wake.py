@@ -7,7 +7,7 @@
 - 送った後は、ノードの健康確認（nodes.probe = /v1/models と /health）が通るまで待つ。上限（power.wake_timeout_s）を過ぎたら理由つきで失敗。
   待つ間にパケットを一定間隔で送り直す（取りこぼし対策）。
 - 同じノードを同時に何度も起こさない（実行中の 1 本へ合流）。失敗した直後は自動の起こしを一定時間やめる（要求のたびに待たせない）。手動は常に可。
-- 振り分けから起こすのは power.auto_wake が入のときだけ（node_router.wake_asleep）。
+- ここは起こすだけ。起こしてよいか（だれの頼みか・設定・1 日の回数・直前の失敗）は、placement/wake.py の表 1 つが決める。
 
 ## 家のハブ（wake=homehub。2026-12-19）
 - QnapHomeHub の SwitchBot が電源ボタンを押して起こす（切った状態・眠った状態から。Wi-Fi だけの機械向け）。通信は homehub.py。
@@ -40,6 +40,7 @@ import psutil
 
 from app.elapsed import since
 from app.models_mgmt import node_ops, nodes
+from app.power import policy
 
 _audit_log = logging.getLogger("control_deck.audit")
 logger = logging.getLogger(__name__)
@@ -213,9 +214,12 @@ def backing_off(node_id: str) -> bool:
 
 
 def forget_failures(node_id: str) -> None:
-    """起こせなかった覚え（回数と、次に試すまでの間）を消す。"""
+    """起こせなかった覚え（続いた回数・次に試すまでの間・1 日の起きなかった回）を消す。"""
     _failed_until[node_id] = 0.0
     nodes.remember(node_id, "wake_fails", 0)
+    rows = (nodes.get(node_id) or {}).get("wake_tries") or []
+    if any(row.get("missed") for row in rows):              # 行は残す（Add-on ごとの回数は、起きなかった回も数える）
+        nodes.remember(node_id, "wake_tries", [{**row, "missed": False} if row.get("missed") else row for row in rows])
 
 
 def _backoff(fails: int) -> float:
@@ -240,11 +244,6 @@ async def _settle(node_id: str, node: dict) -> None:
     await asyncio.sleep(SETTLE_S)
 
 
-def wakes_on_use(node: dict) -> bool:
-    """使おうとしたら自動で起こす機械か（自動で起こす設定が入で、直前に失敗していない）。"""
-    return bool(nodes.normalize_power(None, node.get("power"))["auto_wake"]) and not backing_off(node["id"])
-
-
 def seconds_text(node: dict) -> str:
     """起きるまでの目安。前に起こした時の秒数があればそれ、無ければ待つ上限。"""
     seen = int(node.get("wake_seconds") or 0)
@@ -252,13 +251,6 @@ def seconds_text(node: dict) -> str:
         left = seen - (time.monotonic() - _started.get(node["id"], time.monotonic()))
         return f"あと約 {max(10, -(-int(left) // 10) * 10)} 秒"
     return f"約 {seen} 秒" if seen else f"最大 {nodes.normalize_power(None, node.get('power'))['wake_timeout_s']} 秒"
-
-
-def sleep_note(node: dict) -> str:
-    """眠っている機械のモデルに添える一言。"""
-    if wakes_on_use(node) or is_waking(node["id"]):
-        return f"眠っています。使うと起こします（{seconds_text(node)}）"
-    return "眠っています。起こせませんでした（しばらくして、もう一度試します）" if backing_off(node["id"]) else "眠っています。自動で起こす設定が切です（設定 → モデル → 別の機械 で起こせます）"
 
 
 async def _alive(node: dict) -> bool:
@@ -287,20 +279,30 @@ async def _wait_up(result: dict[str, Any], node: dict, deadline: float, started:
                 logger.info("Wake-on-LAN を送り直せませんでした（%s）: %s", node_id, exc)
 
 
+def _tried(node_id: str, by: str = "", why: str = "") -> None:
+    """起こす回を 1 回数える。どの道で頼まれた回も、合図を送る・ボタンを押す直前に、ここで 1 回だけ（途中で AONEXIS が止まっても残る）。by は頼んだ Add-on、why はゲームをする機械が要った訳。"""
+    nodes.remember(node_id, "wake_tries", [*policy.today((nodes.get(node_id) or {}).get("wake_tries"), time.time()), {"at": round(time.time(), 1), "by": by, **({"why": why} if why else {})}])
+    if why:
+        _audit_log.warning("audit action=inference_node.wake node=%s result=needed why=%s", node_id, why)
+
+
 def _finish(node: dict, result: dict[str, Any]) -> None:
     """起こした結果を機械の覚えに残し、人に知らせる。"""
     node_id, at_once = node["id"], result.pop("at_once", False)
-    fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
+    held = nodes.get(node_id) or {}
+    fails = 0 if result["ok"] else int(held.get("wake_fails") or 0) + 1
     if fails:
         _failed_until[node_id] = time.monotonic() + _backoff(fails)
         nodes.remember(node_id, "wake_failed_at", round(time.time(), 1))
+        nodes.remember(node_id, "wake_fails", fails)
+        if result["method"] not in ("", "none") and (rows := held.get("wake_tries")):          # この回に _tried が足した行
+            nodes.remember(node_id, "wake_tries", [*rows[:-1], {**rows[-1], "missed": True}])
     else:
-        _failed_until[node_id] = 0.0
+        forget_failures(node_id)
         if result["method"] not in ("", "none"):
             if not at_once:                          # 最初の確認で起きていたなら、起きるのにかかった秒ではない（短い秒を覚えると、WoL を早く見切って起きかけの機械を押す）
                 nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」と、WoL の見切りに使う
             node_ops.log_power(node_id, "wake", "here")                            # この機械が起こした回（使い終わったら、この機械が眠らせる）
-    nodes.remember(node_id, "wake_fails", fails)
     _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
     if fails <= 1:                                   # 続けて失敗している間、人への知らせは最初の 1 回だけ
         from app.models_mgmt import node_board
@@ -310,7 +312,7 @@ def _finish(node: dict, result: dict[str, Any]) -> None:
             node_ops._alert(node, "wake_failed", {"reason": str(result.get("error") or "")[:160]})  # noqa: SLF001 - 機械の異常の知らせは 1 か所
 
 
-async def _run(node: dict) -> dict:
+async def _run(node: dict, by: str = "", why: str = "") -> dict:
     node_id = node["id"]
     power = nodes.normalize_power(None, node.get("power"))
     timeout = float(power["wake_timeout_s"])
@@ -349,6 +351,8 @@ async def _run(node: dict) -> dict:
                         result.update(error="さっき電源ボタンを押しましたが、まだ応答しません。押し直しません（起きかけた機械を切るおそれがあるため）",
                                       waited_s=round(time.monotonic() - started, 1))
                     break
+                if not result["method"]:
+                    await asyncio.to_thread(_tried, node_id, by, why)
                 result["method"] = "homehub"
                 await asyncio.to_thread(nodes.remember, node_id, "hub_pressed_at", round(time.time(), 1))      # 押す前に残す（押した直後に落ちても、押し直さない）
                 try:
@@ -362,6 +366,8 @@ async def _run(node: dict) -> dict:
                                    "sent" if answered else "sent_no_reply")
                 up = await _wait_up(result, node, max(deadline, time.monotonic() + share), started)      # 起きるまでの時間は、ハブの返事を待ち終えてから数える
             else:
+                if not result["method"]:
+                    await asyncio.to_thread(_tried, node_id, by, why)
                 result["method"] = "wol"
                 try:
                     info = await send(node)
@@ -403,21 +409,21 @@ async def _run(node: dict) -> dict:
     return result
 
 
-def start(node: dict) -> asyncio.Task:
-    """起こしを始める（実行中なら同じ 1 本を返す）。呼び出しは実行中のイベントループの中から。"""
+def start(node: dict, *, by: str = "", why: str = "") -> asyncio.Task:
+    """起こしを始める（実行中なら同じ 1 本を返す）。by は頼んだ Add-on（Add-on ごとの回数に数える）、why はゲームをする機械が要った訳。呼び出しは実行中のイベントループの中から。"""
     node_id = node["id"]
     task = _tasks.get(node_id)
     if task is not None and not task.done():
         return task
-    task = asyncio.get_running_loop().create_task(_run(node))
+    task = asyncio.get_running_loop().create_task(_run(node, by, " ".join(why.split())[:200]))
     _tasks[node_id] = task
     _started[node_id] = time.monotonic()
     return task
 
 
-async def wake(node: dict) -> dict:
+async def wake(node: dict, *, by: str = "", why: str = "") -> dict:
     """起こして、起きるまで（または上限まで）待つ。同時に呼ばれても実行は 1 本。結果 {ok, error, waited_s}。"""
-    return dict(await asyncio.shield(start(node)))
+    return dict(await asyncio.shield(start(node, by=by, why=why)))
 
 
 def reset() -> None:

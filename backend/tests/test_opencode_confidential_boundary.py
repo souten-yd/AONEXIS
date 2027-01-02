@@ -31,13 +31,13 @@ def test_unsupported_network_rejected_before_existing_server_lookup(network, mon
     monkeypatch.setattr(server, "server_key", _unexpected)
     monkeypatch.setattr(server, "load", _unexpected)
     with pytest.raises(server.ChatServerError, match="network"):
-        asyncio.run(server.ensure(Path("/synthetic/project"), 1, network=network))
+        asyncio.run(server.ensure(Path("/synthetic/project"), 1, conversation="c", network=network))
 
 
 def test_confidential_ensure_checks_before_workspace_lookup(monkeypatch):
     monkeypatch.setattr(server, "workspace_box", _unexpected)
     with offline.confidential_scope(), pytest.raises(server.ChatServerError, match="秘密"):
-        asyncio.run(server.ensure(Path("/synthetic/project"), 1))
+        asyncio.run(server.ensure(Path("/synthetic/project"), 1, conversation="c"))
 
 
 @pytest.mark.parametrize("operation", ["session", "steer", "turn", "events"])

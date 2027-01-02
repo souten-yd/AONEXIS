@@ -150,9 +150,9 @@ def _aonexis_tools(cli_id: str) -> str:
 def create_consoles(
     *, cli: CliDef, account: str, cwd: str, count: int, label: str, created_by: str,
     user_id: int | None = None, model: str = "", effort: str = "", resume: bool = False,
-    session_id: str | None = None,
+    session_id: str | None = None, owner: int | None = None,
 ) -> dict:
-    """コンソールを count 個開く。
+    """コンソールを count 個開く。owner は持ち主（省けば user_id）。
 
     Terminal の上限（config.terminal.max_sessions）に当たったら、
     開けた分と開けなかった数と理由を返す（例外にはしない）。
@@ -183,7 +183,7 @@ def create_consoles(
         if session_id is not None and count != 1:
             raise ValueError("復旧先 ID は 1 件の作成にだけ使えます")
         session = manager.create_session(cwd=str(work), command=command, env=env,
-                                         **({"session_id": session_id} if session_id else {}))
+                                         owner=owner or user_id or 0, **({"session_id": session_id} if session_id else {}))
         marks = {"cli": cli.id, "account": account, "created_by": created_by}
         if label:
             marks["label"] = label

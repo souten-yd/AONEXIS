@@ -59,7 +59,8 @@ async def _ask(node: dict) -> dict[str, Any] | None:
 
 
 async def _view(node: dict, held: dict[str, Any]) -> dict[str, Any] | None:
-    status = nodes.view(node)["status"]
+    view = nodes.view(node)
+    status = view["status"]
     row = held if held.get("node_created_at") == node.get("created_at") else {}
     asleep = status not in ("up", "unknown", "cooldown", "busy")
     at = float(row.get("at") or 0)
@@ -75,7 +76,7 @@ async def _view(node: dict, held: dict[str, Any]) -> dict[str, Any] | None:
     elif asleep and not nodes.can_wake(nodes.normalize_power(None, node.get("power"))):
         reason = "応答しません（この機械から起こす設定はありません）"
     return {"id": node["id"], "name": node["name"], "ready": not reason, "reason": reason, "closed_reason": reason or str(row.get("closed_reason") or ""),
-            "asleep": asleep, "busy": status == "busy"}
+            "asleep": asleep, **nodes.mood(view), "busy": status == "busy"}
 
 
 def _opencode_runs() -> bool:
