@@ -69,6 +69,7 @@ class Row:
     result: Result = field(default_factory=lambda: Result(state="canceled"))
     lost: set[str] = field(default_factory=set)          # この仕事の途中で落ちた機械
     since: float = 0                     # いまの機械に渡した時刻（monotonic）
+    began: float | None = None           # 動き始めた時刻（画面に出す）
 
     @property
     def done(self) -> bool:
@@ -76,7 +77,7 @@ class Row:
 
     def view(self) -> dict[str, Any]:
         result = self.result if self.done else Result(state="canceled")
-        return {"id": self.unit.id, "name": self.unit.name, "state": self.state, "machine": self.machine, "tries": self.tries, "seconds": round(result.seconds, 1),
+        return {"id": self.unit.id, "name": self.unit.name, "state": self.state, "machine": self.machine, "tries": self.tries, "seconds": round(result.seconds, 1), "started_at": self.began,
                 "exit_code": result.exit_code, "tail": result.tail, "code": result.code, "message": result.message,
                 "files": [f"{self.unit.id}/{name}" for name in result.files]}
 
@@ -392,6 +393,7 @@ class _Run:
             if state in ("preparing", "running") and not row.done and row.state != state:
                 row.state = state
                 if state == "running":
+                    row.began = time.time()
                     place.started(row)
                 self.changed.set()
 

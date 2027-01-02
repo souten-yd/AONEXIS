@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 624 ファイル、7872 テスト（目的の未記入 7 ファイル）
+- backend: 624 ファイル、7876 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
@@ -3933,6 +3933,8 @@
 - `test_health_answer_keeps_the_uses` — /node の in_use は、健康確認の答えから読む（新しく聞きに行かない）。形の違う物は捨て、長さを切る。
 - `test_standing_reasons_match_the_real_words` — 「仕事ではない」理由の見分けは、node_status が本当に言う文に当たる（文が変わったら、ここで気づく）。
 - `test_section_needs_system_view` — API から読め、区画は system.view が要る。この機械の使用中の理由の元（machine_uses）は、応答に出さない。
+- `test_since_tells_when_the_state_began` — 「いつから」は、見ていた変わり目の時刻。この AONEXIS が始まる前からの様子は、電源の記録があるときだけ分かる。頼みに失敗を返しただけの間は、起きた時刻を出さない。
+- `test_local_speed_is_the_models_own` — tps は、そのモデルが直前に書いた速さ。同じ口で前に動いた別のモデルの値は出さない。
 
 ### backend/tests/test_home_notice.py
 
@@ -3980,6 +3982,8 @@
 - `test_git_is_reused_and_bounded` — git は 60 秒使い回し、1 回の時間切れは 2 秒。時間を使い切ったら、残りは読まない。
 - `test_one_broken_source_keeps_the_rest` — 1 つの元が壊れていても、ほかの作業は出る。形の壊れた会話の記録は、題を伏せて残す。
 - `test_outside_model_is_told` — 機械の外で動くモデルは、機械を偽らず、どこの物か（via）を添える。
+- `test_ask_times_and_links` — 質問・許可で止まっている会話は、何を待っているかを ask に出す（命令の中身は出さない。秘密の会話は決まり文句だけ）。分かれた仕事は、始まりと終わりの時刻と、開く画面を持つ。
+- `test_finished_work_reaches_back_a_day_only_when_idle` — 終わった物は、動いている物があれば 30 分以内の 3 件、無ければ 24 時間以内の 6 件。
 
 ### backend/tests/test_hub_expand.py
 
@@ -13166,7 +13170,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 895・試験 8679・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 895・試験 8683・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 464 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

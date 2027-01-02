@@ -45,9 +45,33 @@ def _gpu(raw: Any) -> dict[str, Any] | None:
     return out if any(value is not None for value in out.values()) else None
 
 
-def _models(rows: Any) -> list[dict[str, Any]]:
-    return [{"id": str(row["id"]), "kind": str(row.get("kind") or "chat"), "runtime": str(row.get("runtime") or "") or None}
+def _models(rows: Any, speeds: dict[str, float] | None = None) -> list[dict[str, Any]]:
+    return [{"id": str(row["id"]), "kind": str(row.get("kind") or "chat"), "runtime": str(row.get("runtime") or "") or None, "tps": rounded((speeds or {}).get(str(row["id"])), 1)}
             for row in rows or [] if isinstance(row, dict) and row.get("id") and row.get("loaded")]
+
+
+def _speeds() -> dict[str, float]:
+    """この機械のモデルが、直前の 1 件を書いた速さ。ほかの機械の速さは、だれも覚えていない。"""
+    from app.models_mgmt import live_stats, local_llm
+
+    rows = [(str(row["alias"]), live_stats.last_speed(int(row["port"]), str(row["alias"]))) for row in local_llm.list_instances() if row.get("alias") and row.get("port")]
+    return {alias: speed for alias, speed in rows if speed}
+
+
+def _since(node: dict[str, Any], state: str) -> int | None:
+    """いまの様子になった時刻。働いている・空いている機械は、起きた時刻。見ていなければ None。"""
+    from app.models_mgmt import node_wake
+
+    kept, log = nodes.state(node["id"]), node.get("power_log") or []
+    if state == "waking":
+        at = node_wake.waking_since(node["id"])
+    elif state == "off" and not node.get("enabled", True) or state == "unreachable" and nodes.refused(node):
+        at = None
+    else:
+        last = log[-1] if log and isinstance(log[-1], dict) else {}          # 電源の記録は、この AONEXIS が再起動しても残る
+        known = last.get("at") if last.get("what") == "sleep" and state == "asleep" or last.get("what") in ("wake", "up") and state in ("ready", "working") else None
+        at = kept.turned_at or known
+    return int(at) if at else None
 
 
 def name_here() -> str:
@@ -65,10 +89,10 @@ def _here(uses: list[str], *, standby: bool) -> dict[str, Any]:
     latest = collector.latest or {}
     memory, mine = latest.get("memory") or {}, current(uses)
     return {"id": nodes.LOCAL_ID, "name": name_here(), "here": True, "role": "standby" if standby else "command", "kind": host.node_kind,
-            "state": "working" if slots["in_use"] or _works(mine) else "ready", "reason": "", "can_wake": False,
+            "state": "working" if slots["in_use"] or _works(mine) else "ready", "since": None, "reason": "", "can_wake": False,
             "gpu": _gpu(node_status.gpu_section()), "cpu": rounded((latest.get("cpu") or {}).get("percent")),
             "memory": {"used_mb": rounded(memory["used"] / node_status.MB, MEMORY_STEP_MB), "total_mb": int(memory["total"] // node_status.MB)} if memory.get("total") else None,
-            "models": _models(models), "slots": {"total": slots["total"], "busy": slots["in_use"]}, "uses": mine, "game": None, "seen_at": None}
+            "models": _models(models, _speeds()), "slots": {"total": slots["total"], "busy": slots["in_use"]}, "uses": mine, "game": None, "seen_at": None}
 
 
 def _state(node: dict[str, Any], view: dict[str, Any], uses: list[str]) -> tuple[str, str]:
@@ -107,7 +131,7 @@ def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
     up = view["status"] == "up"
     loaded = view["model_info"] if isinstance(view["model_info"], list) else [{"id": one} for one in view["loaded"] or []]
     return {"id": node["id"], "name": node["name"], "here": False, "role": "standby" if standby else "gaming" if nodes.games(node) else "node",
-            "kind": "mac" if node["kind"] == "mac" else "linux", "state": state, "reason": reason, "can_wake": nodes.can_wake(view["power"]),
+            "kind": "mac" if node["kind"] == "mac" else "linux", "state": state, "since": _since(node, state), "reason": reason, "can_wake": nodes.can_wake(view["power"]),
             "gpu": _gpu(view["gpu"]) if up else None, "cpu": None, "memory": None,           # CPU と RAM は、相手の答えに無い
             "models": _models([{"loaded": nodes.has_loaded(node, str(row.get("id") or "")), **row} for row in loaded if isinstance(row, dict)]) if up else [],
             "slots": {"total": view["slots_total"], "busy": view["slots_busy"] if up else 0},

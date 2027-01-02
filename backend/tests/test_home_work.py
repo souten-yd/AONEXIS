@@ -237,3 +237,28 @@ def test_outside_model_is_told(me):
     _chat(me, {}, model="cloud:openrouter/vendor/model")
     [item] = _items(me)
     assert (item["machine"], item["via"]) == ("local", "OpenRouter")
+
+
+def test_ask_times_and_links(me):
+    """質問・許可で止まっている会話は、何を待っているかを ask に出す（命令の中身は出さない。秘密の会話は決まり文句だけ）。分かれた仕事は、始まりと終わりの時刻と、開く画面を持つ。"""
+    now = time.time()
+    _chat(me, {"mode": "code", "permissions": [{"status": "pending", "action": "bash", "resources": ["rm -rf /private/x"]}]})
+    _chat(me, {"mode": "code", "tools": [{"id": "q", "name": "question", "status": "running", "input": {"questions": [{"question": "色はどれにしますか"}]}},
+                                         {"id": "t", "name": "task", "status": "completed", "input": {"description": "調べる"}, "started_at": now - 60, "ended_at": now - 30}]})
+    _chat(me, {"mode": "code", "tools": [{"id": "q", "name": "question", "status": "running", "input": {"questions": [{"question": SAID}]}}]}, secret=True)
+    found = _items(me)
+    assert {item["ask"] for item in found} == {"bash の許可を待っています", "色はどれにしますか", "答えを待っています"}
+    assert "rm -rf" not in json.dumps(found) and SAID not in json.dumps(found, ensure_ascii=False)
+    item = next(item for item in found if item["parts"])
+    assert (item["parts"][0]["started_at"], item["parts"][0]["finished_at"], item["parts"][0]["to"], item["parts"][0]["ask"]) == (int(now - 60), int(now - 30), item["to"], None)
+
+
+def test_finished_work_reaches_back_a_day_only_when_idle(me):
+    """終わった物は、動いている物があれば 30 分以内の 3 件、無ければ 24 時間以内の 6 件。"""
+    now = time.time()
+    for index in range(8):
+        _job("model.download", me, f"終わり {index}", status="succeeded", created_at=now - 9000, finished_at=now - 60 - index * 600)
+    _job("model.download", me, "おととい", status="succeeded", created_at=now - 200_000, finished_at=now - 90_000)
+    assert [item["title"] for item in _items(me)] == [f"終わり {index}" for index in range(6)]
+    _job("model.download", me, "いま")
+    assert [item["title"] for item in _items(me)] == ["いま", "終わり 0", "終わり 1", "終わり 2"]

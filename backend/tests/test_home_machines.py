@@ -75,7 +75,7 @@ def test_working_models_and_uses(world):
         gpu={"name": "GPU X", "busy_percent": 43, "vram_used_mb": 10_001, "vram_total_mb": 24_000, "temperature_c": 61.4},
         in_use=["常駐の Add-on: 何か", "実行中の Job 2 件", "この機械の画面で使っている人がいる（画面をロックすれば数えません）"])
     row = _rows()["infer"]
-    assert row["state"] == "working" and row["models"] == [{"id": "m-chat", "kind": "chat", "runtime": "llama.cpp"}]
+    assert row["state"] == "working" and row["models"] == [{"id": "m-chat", "kind": "chat", "runtime": "llama.cpp", "tps": None}]
     assert row["uses"] == ["実行中の Job 2 件", "推論機の画面で使っている人がいる"]
     assert row["gpu"] == {"name": "GPU X", "busy": 45, "vram_used_mb": 9984, "vram_total_mb": 24_000, "temp": 60}
     nodes.state("infer").in_use = ["常駐の Add-on: 何か", "OS が眠りを止められている: x", "使用中かを確かめられない物がある", "SSH で使っている人がいる"]
@@ -149,3 +149,34 @@ def test_section_needs_system_view(admin_client, world):
     body = admin_client.get("/api/v1/home/summary").json()["sections"]
     assert {row["id"] for row in body["machines"]["items"]} == {"local", "infer", "game"} and "machine_uses" not in body
     assert summary.SECTIONS["machines"].perm == "system.view" and summary.SECTIONS["work"].perm == "workflows.run" and summary.SECTIONS["work"].per_user
+
+
+def test_since_tells_when_the_state_began(world):
+    """「いつから」は、見ていた変わり目の時刻。この AONEXIS が始まる前からの様子は、電源の記録があるときだけ分かる。頼みに失敗を返しただけの間は、起きた時刻を出さない。"""
+    infer, game = world[0], world[1]
+    nodes.report_success(infer, 10)
+    nodes.report_busy(game)
+    assert (_rows()["infer"]["since"], _rows()["game"]["since"]) == (None, None)
+    infer["power_log"] = [{"at": 1000.0, "what": "wake", "by": "here"}]
+    assert _rows()["infer"]["since"] == 1000
+    nodes.report_failure(infer, "HTTP 503")
+    assert (_rows()["infer"]["state"], _rows()["infer"]["since"]) == ("unreachable", None)
+    nodes.report_failure(infer), nodes.report_failure(infer)
+    nodes.state("game").busy, nodes.state("game").busy_reason = False, ""          # busy を戻すのは健康確認だけ
+    nodes.report_success(game, 10)
+    rows, now = _rows(), time.time()
+    assert (rows["infer"]["state"], rows["game"]["state"]) == ("asleep", "ready") and all(now - 5 <= rows[ident]["since"] <= now for ident in ("infer", "game"))
+    began = nodes.state("infer").turned_at
+    nodes.report_failure(infer)
+    assert nodes.state("infer").turned_at == began
+
+
+def test_local_speed_is_the_models_own(world, monkeypatch):
+    """tps は、そのモデルが直前に書いた速さ。同じ口で前に動いた別のモデルの値は出さない。"""
+    from app.models_mgmt import live_stats, local_llm
+
+    monkeypatch.setattr(live_stats, "_last", {})
+    monkeypatch.setattr(local_llm, "list_instances", lambda: [{"alias": "m-a", "port": 9101}, {"alias": "m-b", "port": 9101}])
+    monkeypatch.setattr(node_status, "models_section", lambda: [{"id": "m-a", "loaded": True}, {"id": "m-b", "loaded": True}])
+    live_stats.end(live_stats.begin(9101, caller="t", kind="direct", model="m-a"), {"completion_tokens": 50}, {"predicted_per_second": 31.4})
+    assert {row["id"]: row["tps"] for row in _rows()["local"]["models"]} == {"m-a": 31, "m-b": None}

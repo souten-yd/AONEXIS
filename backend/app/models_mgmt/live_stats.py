@@ -34,6 +34,7 @@ class _Last:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     at: float = 0.0
+    model: str = ""          # この速さを出したモデル（記録を頼まれた要求だけ）
 
 
 _active: dict[int, list[_Request]] = {}
@@ -116,6 +117,7 @@ def end(request: _Request, usage: dict | None = None, timings: dict | None = Non
             if completion > 1:
                 last.decode_tps = (completion - 1) / gen_time
         last.prompt_tokens, last.completion_tokens, last.at = prompt, completion, now
+        last.model = request.trace[2] if request.trace else ""
     if request.trace is not None:
         from app.models_mgmt import llm_trace
 
@@ -143,6 +145,13 @@ def reading(model: str) -> tuple[int, int] | None:
     with _lock:
         rows = [r for rows in _active.values() for r in rows if r.trace and r.trace[2] == model]
         return rows[0].prefill if len(rows) == 1 and rows[0].first_at is None else None
+
+
+def last_speed(port: int, model: str) -> float | None:
+    """このモデルが、直前の 1 件を書いた速さ（tok/s）。まだ測れていない・別のモデルの値なら None。"""
+    with _lock:
+        last = _last.get(int(port))
+        return last.decode_tps if last and last.model == model and last.decode_tps > 0 else None
 
 
 def snapshot(port: int) -> dict:

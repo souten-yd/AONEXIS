@@ -20,11 +20,14 @@ from app.models_mgmt.nodes import LOCAL_ID
 
 logger = logging.getLogger("control_deck.home.work")
 
-RECENT_S, RECENT_MAX = 30 * 60, 3          # 直前に終わった物
+RECENT_S, RECENT_MAX = 30 * 60, 3          # 直前に終わった物（動いている物があるとき）
+DAY_S, DAY_MAX = 24 * 3600, 6              # 動いている物が無いときに見せる、終わった物
 ITEMS_MAX, PARTS_MAX = 30, 24              # 超えた分は数だけ返す
 QUIET_S = 60                               # 開いたままの対話のコマンド（AI の CLI・エディタ）は、画面が動いている間だけ「作業」に数える
 TITLE_MAX, TEXT_MAX = 120, 120
+NO_HANDS = "引き継ぐ担い手がありません"
 SECRET = "秘密の会話"
+ASKS = ("許可を待っています", "答えを待っています")
 ORDER = {"running": 0, "waiting": 1, "queued": 2, "failed": 3, "done": 4}
 JOB_STATUS = {"running": "running", "queued": "queued", "succeeded": "done", "failed": "failed", "interrupted": "failed"}          # 取り消した物は出さない
 TASK_STATUS = {"doing": "running", "todo": "queued", "rejected": "queued", "review": "waiting", "blocked": "waiting", "done": "done"}
@@ -60,16 +63,17 @@ def _progress(done: Any, total: Any, text: Any = "") -> dict[str, Any] | None:
 
 
 def _item(ident: str, kind: str, title: Any, status: str, to: str, *, machine: str = LOCAL_ID, model: str | None = None, via: str | None = None, started: Any = None,
-          finished: Any = None, progress: dict | None = None, branch: dict | None = None, parts: Iterable[dict] = ()) -> dict[str, Any]:
+          finished: Any = None, progress: dict | None = None, branch: dict | None = None, ask: str | None = None, parts: Iterable[dict] = ()) -> dict[str, Any]:
     rows = sorted(parts, key=lambda part: ORDER[part["status"]])
     return {"id": ident, "kind": kind, "title": _text(title) or "作業", "status": status, "machine": machine, "model": model or None, "via": via,
-            "started_at": _whole(started) or None, "finished_at": _whole(finished) or None, "progress": progress, "branch": branch, "to": to,
+            "started_at": _whole(started) or None, "finished_at": _whole(finished) or None, "progress": progress, "branch": branch, "ask": ask, "to": to,
             "parts": rows[:PARTS_MAX], "parts_total": len(rows)}
 
 
-def _part(ident: Any, title: Any, status: str, *, machine: str = LOCAL_ID, model: str | None = None, via: str | None = None, branch: dict | None = None,
-          progress: dict | None = None) -> dict[str, Any]:
-    return {"id": str(ident), "title": _text(title) or "仕事", "status": status, "machine": machine, "model": model or None, "via": via, "branch": branch, "progress": progress}
+def _part(ident: Any, title: Any, status: str, to: str, *, machine: str = LOCAL_ID, model: str | None = None, via: str | None = None, started: Any = None, finished: Any = None,
+          branch: dict | None = None, progress: dict | None = None, ask: str | None = None) -> dict[str, Any]:
+    return {"id": str(ident), "title": _text(title) or "仕事", "status": status, "machine": machine, "model": model or None, "via": via, "started_at": _whole(started) or None,
+            "finished_at": (_whole(finished) or None) if status in ("done", "failed") else None, "branch": branch, "progress": progress, "ask": ask, "to": to}
 
 
 def placed(model: str, usage: str) -> tuple[str, str | None]:
@@ -98,7 +102,7 @@ class _Look:
         return owner == self.user_id or owner is None and self.admin
 
     def recent(self, finished: Any) -> bool:
-        return bool(finished) and self.now - float(finished) <= RECENT_S
+        return bool(finished) and self.now - float(finished) <= DAY_S
 
 
 # ---------------------------------------------------------------- Job（会話・道具・コマンド）
@@ -147,15 +151,16 @@ def _jobs(look: _Look) -> list[tuple[dict[str, Any], Callable[[], dict[str, Any]
             base.update(kind="chat", to="/assistant")
             found.append((base, lambda job=job, base=base: _chat(look, job, base)))
         elif view := runs.get(job.id):
-            found.append((base, lambda base=base, view=view: {**base, **_run_detail(look, view)}))
+            found.append((base, lambda base=base, view=view: {**base, **_run_detail(look, view, base["to"])}))
         else:
             found.append((base, None))
     return found
 
 
-def _run_detail(look: _Look, view: dict[str, Any]) -> dict[str, Any]:
+def _run_detail(look: _Look, view: dict[str, Any], to: str) -> dict[str, Any]:
     units = [unit for unit in view.get("units") or [] if unit.get("state") in UNIT_STATUS]
-    parts = [_part(unit["id"], unit.get("name"), UNIT_STATUS[unit["state"]], machine=str(unit.get("machine") or "")) for unit in units]
+    parts = [_part(unit["id"], unit.get("name"), UNIT_STATUS[unit["state"]], to, machine=str(unit.get("machine") or ""), started=unit.get("started_at"),
+                   finished=unit["started_at"] + (unit.get("seconds") or 0) if unit.get("started_at") else None) for unit in units]
     parts.sort(key=lambda part: ORDER[part["status"]])
     return {"branch": look.git.of(str(view.get("project") or "")) if view.get("state") == "running" else None, "parts": parts[:PARTS_MAX], "parts_total": len(parts)}
 
@@ -190,20 +195,33 @@ def _chat(look: _Look, job: Any, base: dict[str, Any]) -> dict[str, Any]:
     else:
         machine, via = placed(ref, usage)
     tools = [tool for tool in meta.get("tools") or [] if isinstance(tool, dict)]
-    asks = running and any(isinstance(ask, dict) and ask.get("status") == "pending" for ask in meta.get("permissions") or [])
-    question = running and any(tool.get("name") == "question" and tool.get("status") in ("running", "pending") for tool in tools)
+    asks = next((one for one in meta.get("permissions") or [] if isinstance(one, dict) and one.get("status") == "pending"), None) if running else None
+    question = next((tool for tool in tools if tool.get("name") == "question" and tool.get("status") in ("running", "pending")), None) if running else None
     todos = [todo for todo in meta.get("todos") or [] if isinstance(todo, dict)]
     doing = next((str(todo.get("content") or "") for todo in todos if todo.get("status") == "in_progress"), "")
     stage = next((str(step.get("label") or "") for step in reversed(meta.get("progress") or []) if isinstance(step, dict)), "")
-    said = "許可を待っています" if asks else "答えを待っています" if question else "" if secret or not running else doing or stage
-    return {**base, "kind": "code" if code else "chat", "title": SECRET if secret else _text(title), "to": f"/assistant?conversation={conversation}",
+    said = ASKS[0] if asks else ASKS[1] if question else "" if secret or not running else doing or stage
+    to = f"/assistant?conversation={conversation}"
+    return {**base, "kind": "code" if code else "chat", "title": SECRET if secret else _text(title), "to": to, "ask": _ask(asks, question, secret=bool(secret)),
             "status": "waiting" if asks or question else base["status"], "machine": machine, "via": via, "model": None if ref == "auto" else ref or None,
             "progress": _progress(sum(todo.get("status") == "completed" for todo in todos), len(todos), said),
             "branch": look.git.of(str(meta.get("project_path") or "")) if running and code else None,
-            **_children(tools, running=running, secret=bool(secret), parent=ref)}
+            **_children(tools, to, running=running, secret=bool(secret), parent=ref)}
 
 
-def _children(tools: list[dict[str, Any]], *, running: bool, secret: bool, parent: str) -> dict[str, Any]:
+def _ask(permission: dict[str, Any] | None, question: dict[str, Any] | None, *, secret: bool) -> str | None:
+    """人を待っている中身の短い文。許可は操作の名前だけ（命令や道は出さない）。"""
+    if permission:
+        action = _text(permission.get("action"), 40)
+        return f"{action} の許可を待っています" if action and not secret else ASKS[0]
+    if question is None:
+        return None
+    asked = (question.get("input") or {}).get("questions") if isinstance(question.get("input"), dict) else None
+    first = asked[0] if isinstance(asked, list) and asked and isinstance(asked[0], dict) else {}
+    return ASKS[1] if secret else _text(first.get("question"), TEXT_MAX) or ASKS[1]
+
+
+def _children(tools: list[dict[str, Any]], to: str, *, running: bool, secret: bool, parent: str) -> dict[str, Any]:
     """OpenCode が起こした子エージェント。"""
     from app.integrations.opencode.child_steps import SUBAGENT_TOOLS
 
@@ -220,7 +238,8 @@ def _children(tools: list[dict[str, Any]], *, running: bool, secret: bool, paren
         machine, via = placed(model, "subagent")
         todos = [todo for todo in child.get("todos") or [] if isinstance(todo, dict)]
         step = next((f"{one.get('name') or ''} {one.get('title') or ''}" for one in reversed(child.get("steps") or []) if one.get("status") == "running"), "")
-        parts.append(_part(tool.get("id"), role if secret else spec.get("description") or role, status, machine=machine, via=via, model=model,
+        parts.append(_part(tool.get("id"), role if secret else spec.get("description") or role, status, to, machine=machine, via=via, model=model,
+                           started=tool.get("started_at"), finished=tool.get("ended_at"),
                            progress=_progress(sum(todo.get("status") == "completed" for todo in todos), len(todos), "" if secret or status != "running" else step)))
     parts.sort(key=lambda part: ORDER[part["status"]])
     return {"parts": parts[:PARTS_MAX], "parts_total": len(parts)}
@@ -260,6 +279,10 @@ def _team_status(team: dict[str, Any], look: _Look) -> tuple[str, float | None] 
     return "failed" if run.get("status") in ("failed", "blocked") or result.get("outcome") == "failed" else "done", ended
 
 
+def _team_to(team: dict[str, Any]) -> str:
+    return f"/commander?view=team&team={team['id']}"
+
+
 def _task_part(look: _Look, team: dict[str, Any], task: dict[str, Any], *, machine: str, secret: bool) -> dict[str, Any]:
     from app.commander import team_summary
 
@@ -269,7 +292,8 @@ def _task_part(look: _Look, team: dict[str, Any], task: dict[str, Any], *, machi
     branch = look.git.of(str(task.get("cwd") or ""), str(git.get("team_branch") or "")) if name and status == "running" and machine == LOCAL_ID else None
     if name and branch is None:
         branch = {"repo": str(team.get("workdir_name") or ""), "name": name, "base": str(git.get("team_branch") or "") or None, "changes": None}
-    return _part(task.get("id"), f"仕事 {task.get('id')}" if secret else task.get("title"), status, machine=machine, model=str(last.get("model_label") or "") or None,
+    return _part(task.get("id"), f"仕事 {task.get('id')}" if secret else task.get("title"), status, _team_to(team), machine=machine, started=(runs[0] if runs else {}).get("started_at"),
+                 finished=last.get("ended_at"), ask=NO_HANDS if task.get("blocked_reason") == "no_handoff" else None, model=str(last.get("model_label") or "") or None,
                  via=_via(last), branch=branch)
 
 
@@ -292,7 +316,7 @@ def _teams(look: _Look) -> list[tuple[dict[str, Any], Callable[[], dict[str, Any
         status, ended = seen
         run, step = team.get("leader_run") or {}, team_summary.progress(team)
         machine = str(team.get("machine") or LOCAL_ID)
-        base = _item(f"team:{team['id']}", "lent" if lent else "team", team.get("name"), status, f"/commander?view=team&team={team['id']}", machine=machine,
+        base = _item(f"team:{team['id']}", "lent" if lent else "team", team.get("name"), status, _team_to(team), machine=machine,
                      model=str(run.get("model_label") or "") or None, started=run.get("started_at") or team.get("created_at"), finished=ended,
                      progress=_progress(step["done"], step["total"], team_summary.latest_activity(team) if ended is None else ""))
 
@@ -305,6 +329,9 @@ def _teams(look: _Look) -> list[tuple[dict[str, Any], Callable[[], dict[str, Any
             branch = look.git.of(str(git.get("team_wt") or ""), str(git.get("base_branch") or "")) if live and machine == LOCAL_ID else None
             if branch is None and git.get("team_branch"):
                 branch = {"repo": str(team.get("workdir_name") or ""), "name": str(git["team_branch"]), "base": str(git.get("base_branch") or "") or None, "changes": None}
+            asked = next((one for one in team_summary.attention(team) if one["kind"] in ("question", "stuck")), None) if base["status"] == "waiting" else None
+            base["ask"] = (None if asked is None else NO_HANDS if asked.get("reason") == "no_handoff" else "止まっている仕事があります" if asked["kind"] == "stuck"
+                           else ASKS[1] if secret else _text(asked["text"], TEXT_MAX) or ASKS[1])
             if secret:
                 base.update(title=f"{SECRET}のチーム", progress=base["progress"] and {**base["progress"], "text": ""})
             return {**base, "branch": branch, "parts": parts[:PARTS_MAX], "parts_total": len(parts)}
@@ -322,7 +349,7 @@ def _runs(look: _Look) -> list[tuple[dict[str, Any], None]]:
 
     views = {view["id"]: view for view in run.going()} if look.admin else {}
     return [(_item(f"work:{row['id']}", "command", row["title"], "running", "/terminal", started=row["created_at"],
-                   progress=_progress(row["progress"]["completed"], row["progress"]["total"], row["progress"]["status"])) | _run_detail(look, views[row["id"]]), None)
+                   progress=_progress(row["progress"]["completed"], row["progress"]["total"], row["progress"]["status"])) | _run_detail(look, views[row["id"]], "/terminal"), None)
             for row in (uses.going() if look.admin else []) if row["id"] in views]
 
 
@@ -338,7 +365,7 @@ def _workflows(look: _Look) -> list[tuple[dict[str, Any], None]]:
     from sqlalchemy import select
 
     from app.database import SessionLocal
-    from app.models import Workflow
+    from app.models import Workflow, WorkflowPause
     from app.models import WorkflowExecution as Run
 
     if not look.admin:
@@ -346,11 +373,14 @@ def _workflows(look: _Look) -> list[tuple[dict[str, Any], None]]:
     with SessionLocal() as db:
         rows = db.execute(select(Run.id, Run.status, Run.started_at, Run.context_json, Run.workflow_id, Workflow.name, Workflow.definition_json)
                           .join(Workflow, Workflow.id == Run.workflow_id).where(Run.status.in_(("QUEUED", "RUNNING", "WAITING"))).order_by(Run.id.desc()).limit(ITEMS_MAX)).all()
+        held = {row[0]: _text(row[1], TEXT_MAX) or ASKS[1] for row in db.execute(
+            select(WorkflowPause.execution_id, WorkflowPause.message).where(WorkflowPause.execution_id.in_([row[0] for row in rows]), WorkflowPause.status == "PENDING",
+                                                                            WorkflowPause.pause_type.in_(("approval", "form"))))} if rows else {}          # 時間を待つだけの物は、人を待っていない
     out = []
     for ident, status, started, context, workflow, name, definition in rows:
         steps = [step for step in _loads(context).values() if isinstance(step, dict) and step.get("status")]
         done = sum(str(step["status"]).upper() in ("SUCCEEDED", "SKIPPED") for step in steps)
-        out.append((_item(f"workflow:{ident}", "workflow", name, RUN_STATUS[status], f"/workflows/{workflow}", started=_at(started),
+        out.append((_item(f"workflow:{ident}", "workflow", name, RUN_STATUS[status], f"/workflows/{workflow}", started=_at(started), ask=held.get(ident),
                           progress=_progress(done, max(len(_loads(definition).get("nodes") or []), done))), None))
     return out
 
@@ -397,7 +427,8 @@ def collect(user_id: int, *, admin: bool) -> dict[str, Any]:
         except Exception:  # noqa: BLE001 - 1 つの元が読めなくても、ほかの作業は見せる
             logger.warning("作業の一覧の元を読めません: %s", source.__name__, exc_info=True)
     going = [pair for pair in found if pair[0]["status"] not in ("done", "failed")]
-    ended = sorted((pair for pair in found if pair[0]["status"] in ("done", "failed")), key=lambda pair: -(pair[0]["finished_at"] or 0))[:RECENT_MAX]
+    ended = sorted((pair for pair in found if pair[0]["status"] in ("done", "failed")), key=lambda pair: -(pair[0]["finished_at"] or 0))
+    ended = [pair for pair in ended if look.now - (pair[0]["finished_at"] or 0) <= RECENT_S][:RECENT_MAX] if going else ended[:DAY_MAX]
     going.sort(key=lambda pair: (ORDER[pair[0]["status"]], -(pair[0]["started_at"] or 0)))
     rows = []
     for base, detail in [*going[:ITEMS_MAX], *ended]:
