@@ -147,7 +147,7 @@ test("順番待ちだけ・外の AI だけの時に「静かです」と言わ�
   assert.notEqual(a.tone, "calm");
   assert.doesNotMatch(`${a.title}${a.sub}`, /静かです|待っていることはありません|動いている作業はありません/);
   const b = say(idle(), [work("r", "local", NOW - 60), q("a", "pc")]);
-  assert.equal(b.title, "1 つの作業が 1 台で進行中");
+  assert.equal(b.title, "1 件の作業が 1 台で進行中");
   assert.equal(b.sub, "1 件が順番待ち");
   const c = say(idle(), [], { cloud: 2 });
   assert.equal(c.title, "外の AI で 2 件が実行中");
@@ -155,10 +155,10 @@ test("順番待ちだけ・外の AI だけの時に「静かです」と言わ�
 });
 
 test("台数: 実行中で、機械の中で動き、どの機械か分かる物だけ数える", () => {
-  assert.equal(say(idle(), [work("a", "local", NOW - 60, [], null, { via: "OpenRouter" })]).title, "1 つの作業が外の AI で進行中");
-  assert.equal(say(idle(), [work("a", "", NOW - 60)]).title, "1 つの作業が進行中");
-  assert.equal(say(idle(), [work("a", "gone", NOW - 60)]).title, "1 つの作業が進行中");
-  assert.equal(say(idle(), [work("a", "local", NOW - 60), work("b", "pc", NOW - 50, [], null, { via: "OpenRouter" }), q("c", "game")]).title, "2 つの作業が 1 台と外の AI で進行中");
+  assert.equal(say(idle(), [work("a", "local", NOW - 60, [], null, { via: "OpenRouter" })]).title, "1 件の作業が外の AI で進行中");
+  assert.equal(say(idle(), [work("a", "", NOW - 60)]).title, "1 件の作業が進行中");
+  assert.equal(say(idle(), [work("a", "gone", NOW - 60)]).title, "1 件の作業が進行中");
+  assert.equal(say(idle(), [work("a", "local", NOW - 60), work("b", "pc", NOW - 50, [], null, { via: "OpenRouter" }), q("c", "game")]).title, "2 件の作業が 1 台と外の AI で進行中");
   // 心配の判断の集合は別: 未定の作業は手元の列に寄せたまま
   assert.deepEqual([...M.busyMachines(buildBoard(idle(), [work("a", "", NOW - 60)], {}, NOW))], ["local"]);
   assert.equal(M.runningMachines(buildBoard(idle(), [work("a", "", NOW - 60)], {}, NOW)).size, 0);

@@ -257,7 +257,7 @@ export function leadOf(o: LeadInput): LeadView {
   const cloud = o.cloud ?? 0;
   if (o.running > 0) {
     const on = runningMachines(o.board).size, out = tracks.some((t) => t.status === "running" && t.via);
-    bits.push(ms.length > 1 && on > 0 ? `${o.running} つの作業が ${on} 台${out ? "と外の AI " : ""}で進行中` : out && on === 0 ? `${o.running} つの作業が外の AI で進行中` : `${o.running} つの作業が進行中`);
+    bits.push(ms.length > 1 && on > 0 ? `${o.running} 件の作業が ${on} 台${out ? "と外の AI " : ""}で進行中` : out && on === 0 ? `${o.running} 件の作業が外の AI で進行中` : `${o.running} 件の作業が進行中`);
   }
   if (queued > 0) bits.push(`${queued} 件が順番待ち`);
   if (o.running === 0 && cloud > 0) bits.push(`外の AI で ${cloud} 件が実行中`);

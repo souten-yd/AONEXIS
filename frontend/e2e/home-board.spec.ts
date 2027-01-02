@@ -36,7 +36,7 @@ const small = (page: Page) => page.evaluate(() => [...document.querySelectorAll<
 }).map((el) => `${el.textContent?.trim().slice(0, 14)} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`));
 
 type Full = "busy" | "quiet" | "down" | "single";
-const HEAD: Record<Full, string> = { busy: "質問が 1 件、待っています", quiet: "静かです", down: "推論 PC につながりません", single: "2 つの作業が進行中" };
+const HEAD: Record<Full, string> = { busy: "質問が 1 件、待っています", quiet: "静かです", down: "推論 PC につながりません", single: "2 件の作業が進行中" };
 const TRACKS: Record<Full, number> = { busy: 7, quiet: 5, down: 4, single: 4 };
 const VIEWS = [[1440, 900], [390, 844], [320, 568]] as const;
 
@@ -234,7 +234,7 @@ test("盤: 作業が 1 件だけの時は、盤の高さを中身に合わせ、
   await establishSession(page, context);
   for (const [w, h] of [[1440, 900], [390, 844]] as const) {
     await open(page, w, h, "dark", { board: "one" }, { motion: "calm" });
-    await expect(page.getByTestId("home-status-head")).toHaveText("1 つの作業が 1 台で進行中");
+    await expect(page.getByTestId("home-status-head")).toHaveText("1 件の作業が 1 台で進行中");
     await expect(page.getByTestId("home-track")).toHaveCount(1);
     await expect(page.getByTestId("home-uses")).toContainText("端末で動いている作業 2 件");
     await expect(page.getByTestId("home-graph").locator("path, line").first()).toBeAttached();      // 作業と一緒に初めて出た盤でも、枝が描かれる
@@ -402,13 +402,13 @@ test("ひとこと: 台数は、実行中で機械の中で動き、どの機械
     f(s.work.items); s.work.running = 2; s.work.waiting = 0;
   });
   await openWith(page, 1440, 900, mk((it) => { it[0].via = "OpenRouter"; it[1].via = "OpenRouter"; }));
-  await expect(head(page)).toHaveText("2 つの作業が外の AI で進行中");
+  await expect(head(page)).toHaveText("2 件の作業が外の AI で進行中");
   await openWith(page, 1440, 900, mk((it) => { it[0].via = "OpenRouter"; it[1].machine = "pc"; }));
-  await expect(head(page)).toHaveText("2 つの作業が 1 台と外の AI で進行中");
+  await expect(head(page)).toHaveText("2 件の作業が 1 台と外の AI で進行中");
   await openWith(page, 1440, 900, mk((it) => { it[0].machine = ""; it[1].machine = "gone"; }));
-  await expect(head(page)).toHaveText("2 つの作業が進行中");
+  await expect(head(page)).toHaveText("2 件の作業が進行中");
   await openWith(page, 390, 844, mk((it) => { it[0].machine = "pc"; it[1].machine = "game"; }));
-  await expect(head(page)).toHaveText("2 つの作業が 2 台で進行中");
+  await expect(head(page)).toHaveText("2 件の作業が 2 台で進行中");
 });
 
 test("ひとこと: 要対応があっても質問は消えない（件数に足し、質問を先に、ボタンは「答える」）。1 件だけの要対応は × で閉じられる", async ({ page, context }) => {
