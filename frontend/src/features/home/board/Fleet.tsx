@@ -95,14 +95,19 @@ function Card({ m, slot, worry, standby, now, open, onOpen }: { m: HomeMachine; 
   );
 }
 
-/** 作業を始める入口（今ある画面へ）。静かな時と、作業が少なくて下が空く時に出す。 */
-export function Starts() {
+/** 作業を始める入口（今ある画面へ）。静かな時と、作業が少なくて下が空く時に出す。dense = スマホの 1 画面（絵と短い名前の 1 段。全部の入口）。 */
+export function Starts({ dense }: { dense?: boolean } = {}) {
   const can = useAuth((s) => s.can);
-  const rows: { to: string; icon: HomeIconName; title: string; sub: string }[] = [{ to: "/assistant", icon: "chat", title: "AI に聞く", sub: "対話・検索・調査" }];
-  if (can("application_builder.view")) rows.push({ to: "/applications", icon: "code", title: "開発を始める", sub: "アプリを作る・直す" });
-  if (can("terminal.use")) rows.push({ to: "/commander", icon: "team", title: "チームに頼む", sub: "分けて進める" });
-  if (can("workflows.run")) rows.push({ to: "/knowledge", icon: "book", title: "資料を探す", sub: "手元の資料から" });
-  if (can("terminal.use")) rows.push({ to: "/terminal", icon: "term", title: "ターミナル", sub: "シェルを開く" });
+  const rows: { to: string; icon: HomeIconName; title: string; short: string; sub: string }[] = [{ to: "/assistant", icon: "chat", title: "AI に聞く", short: "AI に聞く", sub: "対話・検索・調査" }];
+  if (can("application_builder.view")) rows.push({ to: "/applications", icon: "code", title: "開発を始める", short: "開発", sub: "アプリを作る・直す" });
+  if (can("terminal.use")) rows.push({ to: "/commander", icon: "team", title: "チームに頼む", short: "チーム", sub: "分けて進める" });
+  if (can("workflows.run")) rows.push({ to: "/knowledge", icon: "book", title: "資料を探す", short: "資料", sub: "手元の資料から" });
+  if (can("terminal.use")) rows.push({ to: "/terminal", icon: "term", title: "ターミナル", short: "端末", sub: "シェルを開く" });
+  if (dense) return (
+    <nav className="hd-starts" aria-label="作業を始める" data-testid="home-starts" style={{ "--n": rows.length } as CSSProperties}>
+      {rows.map((r) => <Link key={r.to} to={r.to} className="hd-start" aria-label={r.title}><HomeIcon name={r.icon} /><b>{r.short}</b></Link>)}
+    </nav>
+  );
   return (
     <nav className="hf-starts" aria-label="作業を始める" data-testid="home-starts">
       {rows.slice(0, 4).map((r) => <Link key={r.to} to={r.to} className="hf-start"><span className="hf-start-ico"><HomeIcon name={r.icon} /></span><span className="hf-start-t"><b>{r.title}</b><span>{r.sub}</span></span><HomeIcon name="chev" className="hf-start-go" /></Link>)}

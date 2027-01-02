@@ -1,6 +1,7 @@
 /** ホーム（docs/design-home-three-machines.md・見本 docs/ui-mock-home-machines/）。
  *  上から: ひとこと（待っている事）→ 盤（機械が列・作業が枝）→ 帯（AI・常駐・ニュース）。ここまでが、PC ではスクロールなしの 1 画面。
  *  細かい計器（GPU とモデル・システム・流れ・動いているもの・次の一手）は、ふだんは出さず、機械を開いた時かエキスパートで下に出す。
+ *  スマホ（幅 639px まで）は、スクロールせずに全部が見える 1 画面（board/Dense.tsx）。帯とニュースのカードは、下の 1 行に畳む。
  *  データは要約 1 本（useHomeSummary）とメトリクスの WebSocket だけ。新しい取得は増やさない。 */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHomeApprovalsSync } from "../../api/homeSummary";
@@ -12,6 +13,7 @@ import { useMetrics } from "../../stores";
 import { ActivityCard } from "./ActivityCard";
 import { AttentionCard } from "./AttentionCard";
 import { MobileBoard, PcBoard } from "./board/Board";
+import { Dense, DenseTodo } from "./board/Dense";
 import { Fleet, Starts } from "./board/Fleet";
 import { Lead, useLead } from "./board/Lead";
 import { Strip } from "./board/Strip";
@@ -25,9 +27,12 @@ import { SystemCard } from "./SystemCard";
 import { usePauseWhenHidden } from "./useHomeLive";
 import "./home.css";
 import "./board/board.css";
+import "./board/dense.css";
 
 /** PC の盤（機械が横の列）にする幅。それより狭い画面は、縦の枝。 */
 export const BOARD_QUERY = "(min-width: 1024px)";
+/** スマホの 1 画面（スクロールせずに全部が見える形。board/Dense.tsx）にする幅。 */
+export const DENSE_QUERY = "(max-width: 639px)";
 
 function LiveState() {
   const status = useMetrics((s) => s.status);
@@ -43,6 +48,7 @@ export default function NewHomePage() {
   const root = useRef<HTMLDivElement>(null);
   usePauseWhenHidden(root);         // 画面が隠れたら CSS の動きを全部止める
   const pc = useMediaQuery(BOARD_QUERY);
+  const phone = useMediaQuery(DENSE_QUERY);
   const narrow = useMediaQuery("(max-width: 359px)");
   const expert = useExpert();
   const now = useMinute();
@@ -64,25 +70,27 @@ export default function NewHomePage() {
   const [listOpen, setListOpen] = useState(false);
   const here = board.lanes.find((l) => l.machine.here)?.machine.id ?? null;
   const showList = total > 0 && (expert || listOpen);      // 一覧は、待っている物がある時だけ（エキスパートはいつも開く）
-  const showHere = expert || (openId !== null && openId === here);
+  const showHere = expert || (!phone && openId !== null && openId === here);      // スマホの 1 画面では、開いた機械の計器はシートの中
   return (
     <div className="hm" ref={root} data-testid="new-home">
       <PageHeader title="Home" className="mb-0" actions={<><LiveState /><ExpertSwitch /></>} />
-      <div className="hb" data-view={pc ? "pc" : "mobile"} data-tone={lead.tone} data-machines={board.lanes.length} data-active={board.active ? "1" : "0"} data-empty={empty ? "1" : undefined} data-testid="home-grid">
+      <div className="hb" data-view={pc ? "pc" : phone ? "dense" : "mobile"} data-tone={lead.tone} data-machines={board.lanes.length} data-active={board.active ? "1" : "0"} data-empty={empty ? "1" : undefined} data-testid="home-grid">
         <Lead lead={lead} total={total} loaded={loaded} board={board} listOpen={listOpen} onToggleList={() => setListOpen((v) => !v)} />
         {notes.length > 0 && <p className="hb-health" data-testid="home-health">{notes.map((n) => <span key={n.t} data-kind={n.k}>{n.t}</span>)}</p>}
+        {phone && !showList && loaded && <DenseTodo lead={lead} onToggleList={() => setListOpen((v) => !v)} />}
         {showList && <div className="hm-home hb-detail hb-list" data-state="attention" data-testid="home-attention-wrap"><AttentionCard /></div>}
         {!ready ? <section className="hb-skel" aria-hidden data-testid="home-skeleton"><i /><i /><i /></section>
+          : phone ? <Dense board={board} standby={standby} now={now} running={running} expert={expert} openId={openId} onOpen={setOpenId} />
           : empty ? <Fleet board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
           : pc ? <PcBoard board={capped.board} standby={standby} now={now} openId={openId} onOpen={setOpenId} {...moreProps} />
           : <MobileBoard board={capped.board} standby={standby} now={now} openId={openId} onOpen={setOpenId} narrow={narrow} {...moreProps} />}
         {ready && pc && !empty && count <= 3 && <Starts />}
-        {ready && <Strip board={board} pc={pc} stale={health.stale} />}
-        {(showHere || expert || !pc) && (
+        {ready && (!phone || expert) && <Strip board={board} pc={pc} stale={health.stale} />}
+        {(showHere || expert || (!pc && !phone)) && (
           <div className="hm-home hb-detail" data-state="attention" data-testid="home-detail">
             {showHere && <><GpuCard /><SystemCard /></>}
             {expert && <FlowCard />}
-            {(!pc || expert) && <NewsCard />}
+            {((!pc && !phone) || expert) && <NewsCard />}
             {expert && <ActivityCard />}
             {expert && <NextCard />}
           </div>

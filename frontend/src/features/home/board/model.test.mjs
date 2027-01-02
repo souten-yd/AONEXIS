@@ -272,3 +272,15 @@ test("寝ている機械に順番待ちだけの時は「動いている作業�
   assert.match(a.sub, /1 件が順番待ち/);
   assert.match(say(ms, [work("r", "pc", NOW - 60)]).sub, /動いている作業が残っています/);
 });
+
+// ---- スマホの 1 画面（Dense.tsx） ----
+test("スマホの 1 画面: 行を n 本に絞る時、質問待ち → 失敗 → 進行中の幹 → 枝 → 順番待ち → 終わった物の順に残し、並びは盤のまま", () => {
+  const w = [work("t", "pc", NOW - 900, [part("p0", "pc", NOW - 800), part("p1", "local", NOW - 700, null, { status: "waiting", ask: "?" })]),
+    work("d", "local", NOW - 600, [], NOW - 60), work("q", "pc", NOW - 500, [], null, { status: "queued" }), work("f", "local", NOW - 400, [], NOW - 30, { status: "failed" }), work("r", "game", NOW - 300)];
+  const b = buildBoard(three, w, {}, NOW);
+  assert.deepEqual(M.pickRows(b, 9), { ids: ["t", "p0", "p1", "d", "q", "f", "r"], hidden: 0, failed: 0 });      // 入るなら全部
+  assert.deepEqual(M.pickRows(b, 4), { ids: ["t", "p1", "f", "r"], hidden: 3, failed: 0 });
+  assert.deepEqual(M.pickRows(b, 1), { ids: ["p1"], hidden: 6, failed: 1 });      // 失敗が隠れたら、その数を言う
+  assert.equal(M.pickRows(b, 5).ids.join(), "t,p0,p1,f,r");
+  assert.equal(Object.keys(b.tracks).length, 7, "元の盤は変えない");
+});
