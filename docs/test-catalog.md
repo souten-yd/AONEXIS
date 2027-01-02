@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7946 テスト（目的の未記入 7 ファイル）
+- backend: 626 ファイル、7949 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -5178,6 +5178,14 @@
 - `test_two_hosts_are_not_local` — 目的: Host が 2 つある要求で、都合のよい方だけを見ない。
 - `test_relay_headers_spelled_with_other_marks_are_seen` — 目的: 下線で書いた中継の header も見る（下線とハイフンを同じ名前として渡す中継がある）。
 - `test_the_client_header_given_twice_is_not_local`
+
+### backend/tests/test_log_keys.py
+
+目的: アクセスログに、URL に入る鍵を残さない。 目的: 道そのものが鍵の口（Webhook・下見・画面の配信）の鍵が、ログのファイルや journal に残らない。鍵の入る口を足した人が、消す所を足し忘れない。 評価: 組み上がった本体のルートから鍵の入る道を全部数え、本番と同じ書き方のログに鍵の字が出ない。ふつうの道・番号・状態は読めるまま残る。 対象: file:backend/app/security/log_keys.py, file:backend/app/server.py, api:POST /hooks/{token} 根拠: 2027-01-02 の守りの見直し
+
+- `test_every_route_with_a_key_in_its_path_is_covered` — 本体のルートから数える。守りが「道に入る鍵」だけの口は、鍵の所の名前も token などにする（名前で数えるため）。
+- `test_ordinary_lines_stay_readable`
+- `test_the_real_log_lines_do_not_hold_the_keys` — 本番と同じ書き方（server.log_config）の uvicorn を別のプロセスで起こし、HTTP と WebSocket の行を読む。
 
 ### backend/tests/test_logs_redaction.py
 
@@ -13288,8 +13296,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8786・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 467 件
+- 試験ファイル 899・試験 8789・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 468 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13450,6 +13458,7 @@
   - `backend/tests/test_llama_runtime.py`: `POST・PUT /models/llama/instances の RuntimeError。`（ファイルが無い）
   - `backend/tests/test_llama_runtime.py`: `llama.start_instance の起動直後の見張り。`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_log_keys.py`: `api:POST /hooks/{token}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
@@ -13769,7 +13778,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 8 | 68 |
-| `auth-access` | 15 | 81 |
+| `auth-access` | 15 | 82 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |

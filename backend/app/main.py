@@ -20,6 +20,7 @@ from app import parts
 from app.bootstrap import init_db, seed_roles
 from app.config import REPO_ROOT, get_config
 from app.database import SessionLocal, get_db
+from app.security.log_keys import hide
 from app.security.rate_limit import api_rate_limiter
 
 logging.basicConfig(
@@ -263,7 +264,7 @@ async def _log_validation_error(request: Request, exc: RequestValidationError):
         {"loc": ".".join(str(part) for part in error.get("loc", ())), "msg": error.get("msg")}
         for error in exc.errors()[:10]
     ]
-    logger.warning("422 %s %s: %s", request.method, request.url.path, reasons)
+    logger.warning("422 %s %s: %s", request.method, hide(request.url.path), reasons)
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
 
 
