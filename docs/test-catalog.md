@@ -834,7 +834,7 @@
 - `test_chat_and_background_work_do_not_wake` — 評価: 会話・背景の印・人が始めていないワークフロー・起こすのに失敗した直後・この機械が空いているとき、は起こさない。
 - `test_unattended_triggers_are_the_ones_nobody_started_by_hand` — 評価: 予約・出来事・仕組みが始めた実行だけが「人が待っていない」。手で始めた実行・試し・やり直し・webhook（外の相手が待つことがある）は入らない。
 - `test_a_woken_machine_is_used_even_before_its_model_is_loaded` — 評価: 起きた推論 PC の、まだ読み込んでいないモデル（pc-small 以外は窓が足りる）へ、重い仕事だけが回る。会話は今までどおり回らない。
-- `test_the_setting_is_one_value_and_survives_other_changes` — 評価: 設定 › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。
+- `test_the_setting_is_one_value_and_survives_other_changes` — 評価: 設定 › まかせ方 › くわしく › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。
 - `test_old_screen_put_keeps_refuse` — 前の版の画面（unavailable を送らない）が「混んだら分けるか」を変えても、「断る」が「この機械で答える」に戻らないこと。
 - `test_one_press_is_enough_with_a_placement_chain` — 用途の割り当て（会話 → 推論 PC、最後は自動）があるとき、「今すぐ答える」1 回で抜けること。
 - `test_setting_error_409_is_not_answered_as_machine_down` — 推論 PC は起きていて使える。設定の食い違い（この PC では動かさないモデル × 用途の割り当て「この PC」）の 409 を、「推論 PC が使えない」として替えないこと。
@@ -11354,7 +11354,7 @@
 
 ### frontend/e2e/assistant-anywhere.spec.ts
 
-目的: 目的: 選んだモデルの機械（推論 PC）が使えないとき、この機械が代わりに答えたことが返事のそばに 1 行で出ること。起きるのを待つ間は 「この機械で今すぐ答える」を押せて、押すと待っている依頼がこの機械へ移ること。設定 › 仕事の配り方で「選んだ機械が使えないとき」を選べること。 評価: 待ちの知らせ（waking つき）と、代わりに答えた知らせ（note つき）を流した実画面を、320・390・1280px の明と暗で見る。横にはみ出さない。 押した依頼の中身（機械の id）と、設定の保存の中身（unavailable）を見る。 対象: file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/workflows/ChatMessage.tsx, file:frontend/src/features/settings/WorkPlacementSettings.tsx, route:/settings/placement 根拠: 2027-01-01 利用者「推論 PC が落ちていても AI アシスタントが使えるようにして」。約束は docs/distributed-work.md
+目的: 目的: 選んだモデルの機械（推論 PC）が使えないとき、この機械が代わりに答えたことが返事のそばに 1 行で出ること。起きるのを待つ間は 「この機械で今すぐ答える」を押せて、押すと待っている依頼がこの機械へ移ること。設定 › まかせ方 › くわしく › 仕事の配り方で「選んだ機械が使えないとき」を選べること。 評価: 待ちの知らせ（waking つき）と、代わりに答えた知らせ（note つき）を流した実画面を、320・390・1280px の明と暗で見る。横にはみ出さない。 押した依頼の中身（機械の id）と、設定の保存の中身（unavailable）を見る。 対象: file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/workflows/ChatMessage.tsx, file:frontend/src/features/settings/WorkPlacementSettings.tsx, route:/settings/placement 根拠: 2027-01-01 利用者「推論 PC が落ちていても AI アシスタントが使えるようにして」。約束は docs/distributed-work.md
 
 - waiting for a machine offers to answer here, and a stand-in reply says so (${width}px ${colorScheme})
 - work placement lets you choose what happens when the chosen machine is unavailable (${width}px ${colorScheme})

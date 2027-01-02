@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Desk, message } from "./support/desk";
 import { establishSession, hasSession } from "./support/session";
 
-const WHY = "推論PC の端末を使う許可がありません。推論PC の「設定 › 別の機械 › ほかの機械へ貸す」で、「端末と CLI」を許すと使えます";
+const WHY = "推論PC の端末を使う許可がありません。推論PC の「設定 › まかせ方 › くわしく › 別の機械 › ほかの機械へ貸す」で、「端末と CLI」を許すと使えます";
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 const shot = async (page: Page, name: string, width: number) => { await page.screenshot({ path: `test-results/shell-${name}-${width}.png` }); await fits(page); };
 

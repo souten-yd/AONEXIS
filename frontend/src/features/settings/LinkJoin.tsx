@@ -38,7 +38,7 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
       {target.pairing_open
         ? <p className="text-xs text-emerald-700 dark:text-emerald-400" role="status" data-testid="pair-window-open">相手の画面に、番号が出ています。</p>
         : <p className="rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300" role="status" data-testid="pair-window-closed">
-            {target.name} の画面で「設定 › 別の機械 › ほかの AONEXIS につながせる」の「つなぐ」を押してください。番号が出ると、この表示が変わります。</p>}
+            {target.name} の画面で「設定 › まかせ方 › くわしく › 別の機械 › ほかの AONEXIS につながせる」の「つなぐ」を押してください。番号が出ると、この表示が変わります。</p>}
       <label className="block text-xs text-zinc-500">相手の画面に出ている 6 桁の番号
         <input ref={input} aria-label="つなぐ番号" inputMode="numeric" pattern="[0-9]*" autoComplete="one-time-code" maxLength={6} placeholder="000000"
           value={code} disabled={join.isPending} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}

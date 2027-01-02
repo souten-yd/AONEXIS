@@ -25,7 +25,7 @@ ROWS = {"assistant": "assistant", "opencode": "opencode", "subagent": "opencode:
         "addon": "addons", "workflow": "workflow", "other": "gateway"}
 # 変える面（frontend/src/features/settings/registry.ts の面の id → 場所の名前。tests/test_ai_map.py が食い違いを落とす）
 FACES = {"aitasks": "AI の使い方 › 入り切り", "usage": "AI の使い方 › チャットと記憶", "research": "AI の使い方 › 調査", "library": "AI の使い方 › 資料", "dev": "AI の使い方 › 開発",
-         "team": "AI の使い方 › AI チーム", "models": "AI を動かす場所 › この機械", "placement": "AI を動かす場所 › 仕事の配り方", "runpod": "AI を動かす場所 › 外部の GPU",
+         "team": "AI の使い方 › AI チーム", "models": "AI を動かす場所 › この機械", "placement": "まかせ方 › くわしく › 仕事の配り方", "runpod": "AI を動かす場所 › 外部の GPU",
          "cloud": "AI を動かす場所 › クラウドの AI", "news": "ニュースと Noesis", "extensions": "機能と拡張 › 拡張機能"}
 CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}
 THINK = {"off": "考えない", "low": "低", "medium": "中", "high": "高", "xhigh": "最高", "minimal": "最小", "max": "最大"}

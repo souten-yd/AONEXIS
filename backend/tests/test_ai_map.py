@@ -338,7 +338,7 @@ def test_edit_targets_exist_in_the_settings_registry(world):
             category = head[2]
             found[head[1]] = head[2]
         elif face := re.match(r'      \{ id: "(\w+)", label: "([^"]+)"', line):
-            found[face[1]] = f"{category} › {face[2]}"
+            found[face[1]] = f"{category} › {'くわしく › ' if 'detail: true' in line else ''}{face[2]}"
     assert {face: found.get(face) for face in ai_map.FACES} == ai_map.FACES
     screens = "".join(path.read_text(encoding="utf-8") for path in (REPO / "frontend/src").rglob("*.tsx"))
     for row in _rows().values():

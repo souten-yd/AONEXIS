@@ -71,7 +71,7 @@ def _away(node: dict) -> RemoteError | None:
 
 
 def _where(node: dict) -> str:
-    return f"{node['name']} の「設定 › 別の機械 › ほかの機械へ貸す」で、「端末と CLI」を許すと使えます"
+    return f"{node['name']} の「設定 › まかせ方 › くわしく › 別の機械 › ほかの機械へ貸す」で、「端末と CLI」を許すと使えます"
 
 
 async def _said(node: dict, exc: RemoteError) -> RemoteError:

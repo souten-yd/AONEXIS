@@ -239,7 +239,7 @@ def attend(someone: bool) -> None:
 
 
 def stands_in(usage: str, *, api: bool = False) -> bool:
-    """選んだ機械が使えないとき、この機械の既定のモデルで答える決まりか（設定 › 仕事の配り方）。用途の割り当てで「待つ」「断る」を選んだ用途は、そちらに従う。
+    """選んだ機械が使えないとき、この機械の既定のモデルで答える決まりか（設定 › まかせ方 › くわしく › 仕事の配り方）。用途の割り当てで「待つ」「断る」を選んだ用途は、そちらに従う。
     api = 名乗らない外からの呼び手。名指しを黙って替えると困る人がいるので、設定で選んだときだけ。"""
     from app.models_mgmt import usage_placement
     from app.placement import store

@@ -257,7 +257,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
 }
 
 QUICK_STARTS: dict[str, str] = {
-    "work.run": "cwd に git のフォルダ、commands に動かすコマンドを 1 行に 1 つ書きます。動かす機械は「設定 › 仕事の配り方」に従い、ここで変えることもできます。落ちたときの続きは {{ID.ok}} の条件分岐へ。",
+    "work.run": "cwd に git のフォルダ、commands に動かすコマンドを 1 行に 1 つ書きます。動かす機械は「設定 › まかせ方 › くわしく › 仕事の配り方」に従い、ここで変えることもできます。落ちたときの続きは {{ID.ok}} の条件分岐へ。",
     "output.render": "valueへ上流変数を挿入し、用途に合うrendererを選びます。nameはフロー内で一意にします。",
     "flow.return": "終端へ置き、valueへ返す値を挿入します。後続ノードは接続できません。",
     "flow.error": "停止理由と機械判定用codeを設定します。回復処理が必要なら失敗時設定をerror branchへ変更します。",

@@ -56,7 +56,7 @@ export function LinkOffer() {
   const [, , shellLabel, shellHint] = PERMITS.find(([key]) => key === "shell")!;
   return (
     <SettingsCard title="ほかの AONEXIS につながせる" testId="link-offer"
-      description="手元の AONEXIS（司令塔）から、この機械を使えるようにします。ここで出した 6 桁の番号を、手元の「設定 › 別の機械 › 機械を追加」に入れます。">
+      description="手元の AONEXIS（司令塔）から、この機械を使えるようにします。ここで出した 6 桁の番号を、手元の「設定 › まかせ方 › くわしく › 別の機械 › 機械を追加」に入れます。">
       {view.state === "open" || view.state === "joining" ? (
         <div className="space-y-3" data-testid="link-open">
           {view.state === "joining" ? <p role="status" className="text-sm">{view.name} とつないでいます…</p> : view.code ? (
