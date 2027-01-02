@@ -86,8 +86,9 @@ def _read() -> dict:
     try:
         value = json.loads(_path().read_text(encoding="utf-8"))
         if isinstance(value, dict):
-            value.setdefault("providers", {})
-            value.setdefault("egress", {})
+            providers, egress = value.get("providers"), value.get("egress")
+            value["providers"] = {key: one for key, one in providers.items() if isinstance(one, dict)} if isinstance(providers, dict) else {}
+            value["egress"] = egress if isinstance(egress, dict) else {}
             return value
     except (OSError, ValueError):
         pass

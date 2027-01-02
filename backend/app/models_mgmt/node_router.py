@@ -132,7 +132,12 @@ def _spare_this_machine(ordered: list[Candidate]) -> list[Candidate]:
     return others + mine if mine and others else ordered
 
 
+_looking: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_looking", default=False)          # 見るだけ（look）の間。記録も監査も残さない
+
+
 def _record(**fields: Any) -> None:
+    if _looking.get():
+        return
     _decisions.append({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields})
 
 
@@ -291,8 +296,12 @@ def will_stand(request: Any, asked: str, usage: str) -> bool:
     """この依頼は、選んだ機械が使えなければ、この機械で答えるか。振り分けの前に 1 回確かめ、答えを expect_stand で覚える。"""
     headers = getattr(request, "headers", None) or {}
     named = bool(headers.get("x-control-deck-client") or headers.get("x-llm-usage"))
+    return not is_relayed(request) and _may_stand(asked, usage, api=not named)
+
+
+def _may_stand(asked: str, usage: str, *, api: bool) -> bool:
     # 背景の仕事（人が待っていない）は代わりにしない: この機械のメモリーを食うので、次の回に回す
-    return not _background.get() and _away(asked) is not None and not is_relayed(request) and stands_in(usage, api=not named)
+    return not _background.get() and _away(asked) is not None and stands_in(usage, api=api)
 
 
 def expect_stand(ok: bool, turn: str = "") -> None:
@@ -390,6 +399,25 @@ def settle_stand(request: Any, answered: Candidate | None, model: str) -> None:
                                                      "note": stand_in_note(asked, code, model, there)}})
 
 
+def _wakes(node: dict, *, confidential: bool = False) -> bool:
+    """この依頼のために起こしてよい機械か（自動で起こす設定が入・直前に失敗していない・起こした後に使える）。"""
+    from app.models_mgmt import node_wake
+
+    if not node_wake.wakes_on_use(node):
+        return False
+    if nodes.is_hand(node):
+        return True
+    if confidential:
+        return False
+    from app.security.offline import ensure_external_allowed
+
+    try:
+        ensure_external_allowed("外部のノードへの LLM 送信")
+    except Exception:  # noqa: BLE001 - 止められているなら起こしても使えない
+        return False
+    return True
+
+
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
     """そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、自動で起こして起きるまで待つ。起きたら True。
     起こすのは power.auto_wake が入のノードだけ。起きる見込みが無い（直前に失敗・守る資料で手元でない・外への送信が止められている）ものは
@@ -403,18 +431,8 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
         _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
         return False
     for node in asleep:
-        power = nodes.normalize_power(None, node.get("power"))
-        if not power["auto_wake"] or node_wake.backing_off(node["id"]):
+        if not _wakes(node, confidential=confidential):
             continue
-        if not nodes.is_hand(node):
-            if confidential:
-                continue
-            from app.security.offline import ensure_external_allowed
-
-            try:
-                ensure_external_allowed("外部のノードへの LLM 送信")
-            except Exception:  # noqa: BLE001 - 止められているなら起こしても使えない
-                continue
         result = await _wake(node)
         _record(model=model, chosen=None, skipped=f"{node['id']} を Wake-on-LAN で起こしました" if result["ok"]
                 else f"{node['id']} を起こせませんでした: {result['error']}"[:200], confidential=confidential)
@@ -504,6 +522,19 @@ def _placed_candidate(item: dict, model: str, confidential: bool, data_class: st
     return cand, "", 200, seen
 
 
+def takes(item: dict, model: str, *, background: bool = False) -> bool:
+    """用途の割り当ての候補 1 つが、いま頼めば受けるか（眠っていても、使うと起こす機械は受ける）。見るだけ。"""
+    if _placed_candidate(item, model, False, "")[0] is not None:
+        return True
+    node = nodes.get(item["node"])
+    return node is not None and not background and not item["when"] and nodes.is_wakeable(node) and _wakes(node)
+
+
+def owner(model: str) -> dict | None:
+    """名指しのモデルを持つ別の機械（この機械では動かせないときだけ。自動・この機械のモデルなら None）。"""
+    return _away(model)
+
+
 def elsewhere(model: str) -> bool:
     """この機械に無く、登録した別の機械だけが持つモデルの名指しか。"""
     return bool(model) and model != "auto" and nodes.has_remote_alias(model) and _local_candidate(model) is None
@@ -530,10 +561,14 @@ def placed_target(usage: str, model: str) -> list[tuple[str, str]]:
 def destination(model: str, usage: str = "") -> tuple[dict, str] | None:
     """この依頼が行く見込みの (別の機械のノード, そこでのモデル名)。この機械で動くなら None。振り分けはせず、記録も残さない。
     文脈の長さ・画像の可否・待ちの表示・下ごしらえが、行き先のモデルで決まるようにするため。眠っていても、使うと起こす機械は行き先に数える。"""
-    from app.models_mgmt import gateway, node_wake, usage_placement
+    from app.models_mgmt import gateway, machine_ledger, node_wake, usage_placement
 
     def ready(node: dict | None, wake: bool = True) -> bool:
         return node is not None and (nodes.is_available(node) or (wake and nodes.is_wakeable(node) and node_wake.wakes_on_use(node)))
+
+    def meets(item: dict, node: dict) -> bool:          # 条件は、振り分け（_placed_candidate）と同じ台帳の判定で
+        ledger = machine_ledger.entry(node["id"]) if item["when"] else None
+        return not item["when"] or ledger is not None and all(machine_ledger.check(one, ledger)[0] for one in item["when"])
 
     if not nodes.list_nodes():
         return None                 # 大半の環境はここで終わる（登録した機械が無い）
@@ -544,7 +579,7 @@ def destination(model: str, usage: str = "") -> tuple[dict, str] | None:
     for item in placement["chain"]:
         node = nodes.get(item["node"])
         target = _placed_model(item, node, named) if node else ""
-        if ready(node, not item["when"]) and target in (node.get("models") or []) and not (only_there and target != named and placement["last"] == "auto"):
+        if ready(node, not item["when"]) and meets(item, node) and target in (node.get("models") or []) and not (only_there and target != named and placement["last"] == "auto"):
             return node, target
     if elsewhere(name) or node_only.is_on(name):
         serving = nodes.nodes_serving(name)
@@ -686,7 +721,8 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
     if local is not None:
         cands.append(local)
     if not cands and class_blocked:
-        _audit_log.warning("audit action=gateway.runpod_class_unknown model=%s result=denied", model[:120])
+        if not _looking.get():
+            _audit_log.warning("audit action=gateway.runpod_class_unknown model=%s result=denied", model[:120])
         raise HTTPException(status_code=403, detail="資料の区分が分からないので RunPod（外部の GPU）へは回しません。送ってよい区分（public・open・dev）を付けるか、手元のモデルを使ってください")
     if not cands:
         blocked = next((n for n in serving if n.get("provider")), None)
@@ -735,19 +771,29 @@ async def _settle_wakeable(model: str, usage: str) -> None:
         await nodes.probe(node)
 
 
-async def _wake_placed(model: str, usage: str, confidential: bool) -> None:
-    """用途の割り当ての機械がどれも使えず、その中に眠っている機械があれば、最後の手段（この機械など）へ落ちる前に起こす。
-    条件つきの候補（when）では起こさない（起こしても条件に合うとは限らない）。起きなければ、割り当ての最後の手段に従う。"""
+def _asleep_placed(model: str, usage: str) -> list[dict]:
+    """用途の割り当ての機械がどれも使えないとき、その中の眠っている機械。条件つきの候補（when）は入れない（起こしても条件に合うとは限らない）。"""
     from app.models_mgmt import usage_placement
 
-    def asleep() -> list[dict]:
-        chain = usage_placement.resolve(usage)["chain"] if usage else []
-        found = [(c, nodes.get(c["node"])) for c in chain]
-        if any(n is not None and nodes.is_available(n) for _, n in found) or (elsewhere(model) and any(nodes.is_available(n) for n in nodes.nodes_serving(model))):
-            return []
-        return [n for c, n in found if n is not None and not c["when"] and _placed_model(c, n, model) in (n.get("models") or []) and nodes.is_wakeable(n)]
+    chain = usage_placement.resolve(usage)["chain"] if usage else []
+    found = [(c, nodes.get(c["node"])) for c in chain]
+    if any(n is not None and nodes.is_available(n) for _, n in found) or (elsewhere(model) and any(nodes.is_available(n) for n in nodes.nodes_serving(model))):
+        return []
+    return [n for c, n in found if n is not None and not c["when"] and _placed_model(c, n, model) in (n.get("models") or []) and nodes.is_wakeable(n)]
 
-    waiting = await asyncio.to_thread(asleep)
+
+def _asleep_after(model: str, usage: str, named: str, status: int) -> tuple[bool, str, list[dict]]:
+    """振り分けが断った後に、起こせば使える機械: (用途の割り当てに従ったか, モデル, 機械)。割り当てがあれば、割り当てた機械だけ（他の機械は起こさない）。"""
+    placed = placed_target(usage, named) if status == 503 else []
+    if placed:
+        return True, placed[0][1], [n for node_id, wake_model in placed for n in nodes.asleep_nodes(wake_model) if n["id"] == node_id]
+    return False, model, nodes.asleep_nodes(model)
+
+
+async def _wake_placed(model: str, usage: str, confidential: bool) -> None:
+    """用途の割り当ての機械がどれも使えず、その中に眠っている機械があれば、最後の手段（この機械など）へ落ちる前に起こす。
+    起きなければ、割り当ての最後の手段に従う。"""
+    waiting = await asyncio.to_thread(_asleep_placed, model, usage)
     if waiting:
         await wake_asleep(model, waiting, confidential=confidential)
 
@@ -781,25 +827,82 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
     try:
         return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
     except HTTPException as exc:
-        placed = await asyncio.to_thread(placed_target, usage, named)
-        if exc.status_code == 503 and placed:
-            # 用途の割り当てが指す機械が寝ているなら起こす（割り当てた機械だけ。他の機械は起こさない）
-            asleep: list[dict] = []
-            for node_id, wake_model in placed:
-                asleep += [n for n in await asyncio.to_thread(nodes.asleep_nodes, wake_model) if n["id"] == node_id]
-            if not asleep or not await wake_asleep(placed[0][1], asleep, confidential=confidential):
-                raise
-            return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
-        if exc.status_code == 503 and node_only.is_on(model) and not await asyncio.to_thread(nodes.nodes_serving, model):
+        placed, wake_model, asleep = await asyncio.to_thread(_asleep_after, model, usage, named, exc.status_code)
+        if not placed and exc.status_code == 503 and node_only.is_on(model) and not await asyncio.to_thread(nodes.nodes_serving, model):
             # 別の機械でだけ使う設定のモデルを、どのノードも持っていない: 取ってよいノードがあれば共有から取らせて「取得中」と知らせる
             fetching = await node_cache.ensure(model)
             if fetching is not None:
                 raise HTTPException(status_code=503, detail=fetching["message"],
                                     headers={"Retry-After": "30", "X-Model-Fetch": fetching["state"], "X-Model-Fetch-Node": fetching["node"]}) from exc
-        asleep = await asyncio.to_thread(nodes.asleep_nodes, model)
-        if not asleep or not await wake_asleep(model, asleep, confidential=confidential):
+        if not asleep or not await wake_asleep(wake_model, asleep, confidential=confidential):
             raise
         return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
+
+
+@dataclass(frozen=True)
+class Outlook:
+    """いま頼むと、だれが受けるか（look の答え）。node が None ならこの機械。how: ""（そのまま）・wake（起こして使う）・stand（選んだ機械が使えず、代わり）・refuse（断る）。"""
+    node: dict | None
+    model: str
+    how: str = ""
+    detail: str = ""
+
+
+def look(model: str, usage: str, *, background: bool = False, api: bool = False) -> Outlook:
+    """この依頼をいま頼むと、だれが受けるか。送らない・起こさない・記録しない。順番も決め方も、ゲートウェイが通る関数をそのまま呼ぶ
+    （settle_auto → _asleep_placed → plan_sync → _asleep_after → auto_spread.spread → stand_in。plan_with_wake と gateway_chat の順）。
+    background = 人の待っていない仕事（予約で始まったワークフローなど。背景の用途は自分で分かる）。api = 名乗らない外からの呼び手。
+    中身で決まる事（守る資料・画像・長さ）は、短い普通の文を送る時の答え。"""
+    marks = [(mark, mark.set(value)) for mark, value in ((_looking, True), (_background, background or usage in BACKGROUND_USAGES), (_stands, False), (_skipped, False), (_refused_by, ""), (_turn, ""))]
+    try:
+        return _look(str(model or "auto"), usage, api)
+    finally:
+        for mark, token in reversed(marks):
+            mark.reset(token)
+
+
+def _look(asked: str, usage: str, api: bool) -> Outlook:
+    from app.models_mgmt import auto_spread, gateway, local_llm, weights
+
+    name, stands = gateway.settle_auto(asked), _may_stand(asked, usage, api=api)
+    payload = {"model": name, "messages": []}
+
+    def wakes(asleep: list[dict]) -> dict | None:          # 背景の仕事では起こさない（wake_asleep と同じ）
+        return None if _background.get() else next((node for node in asleep if _wakes(node)), None)
+
+    try:
+        node = wakes(_asleep_placed(asked, usage)) if nodes.list_nodes() else None
+        if node is not None:
+            return Outlook(node, dict(placed_target(usage, asked)).get(node["id"], ""), "wake")
+        try:
+            plan = plan_sync(name, "chat", False, usage=usage, asked=asked)
+        except HTTPException as exc:
+            _, wake_model, asleep = _asleep_after(name, usage, asked, exc.status_code)
+            node = wakes(asleep)
+            if node is None:
+                raise
+            return Outlook(node, wake_model, "wake")
+        plan = auto_spread.spread(payload, plan, asked=asked, usage=usage)
+        if plan and plan[0].node is not None:
+            return Outlook(plan[0].node, plan[0].model or name)
+        found = local_llm.find(name) if name != "auto" else None
+        if found is not None and not weights.usable(found):          # resolve_instance は、重みが無いと利用者へ知らせる。見るだけでは知らせない
+            return Outlook(None, "", "refuse", str(found.get("weights_reason") or "モデルのファイルがありません"))
+        return Outlook(None, str(gateway.resolve_instance(name)["alias"]))
+    except MachineDown as exc:
+        if not stands:
+            return Outlook(None, "", "refuse", str(exc.detail))
+        _stands.set(True)
+        try:
+            stood = stand_in(None, payload, asked=asked, usage=usage)
+        except HTTPException as failed:
+            return Outlook(None, "", "refuse", str(failed.detail))
+        if stood is None:
+            return Outlook(None, "", "refuse", str(exc.detail))
+        instance, others = stood
+        return Outlook(others[0].node, others[0].model, "stand") if others else Outlook(None, str(instance["alias"]), "stand")
+    except HTTPException as exc:
+        return Outlook(None, "", "refuse", str(exc.detail))
 
 
 async def _wait_for_slot(node: dict, model: str) -> None:

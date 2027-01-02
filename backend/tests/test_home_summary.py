@@ -333,3 +333,68 @@ def test_apps_section_keeps_degraded_from_health_check(admin_client, monkeypatch
         with SessionLocal() as db:
             db.query(ManagedApplication).delete()
             db.commit()
+
+
+@pytest.mark.parametrize("name", ["addons", "apps", "work", "machines"])
+def test_a_section_that_never_returns_does_not_stop_the_home(fake, monkeypatch, name):
+    """固まったディスクなどで 1 つの区画が返らなくても、ほかの区画は出る。前の値が無ければ errors、あれば前の値と stale。同じ計算の 2 本目は始めず、2 回目からは待たない。
+    返れば元に戻り、印は消える。診断には区画の名前が出る。"""
+    import threading
+
+    gate, runs = threading.Event(), []
+
+    def stuck(_user=None):
+        runs.append(1)
+        gate.wait(20)
+        return {"items": [], "late": True}
+
+    async def compute(user):
+        return await asyncio.to_thread(stuck, user)
+
+    monkeypatch.setattr(summary, "SECTION_SECONDS", .3)
+    monkeypatch.setitem(summary._COMPUTE, name, compute)
+
+    async def go():
+        user = _user(1)
+        first = await summary.build(user)
+        began = time.monotonic()
+        second = await summary.build(user)
+        quick = time.monotonic() - began
+        told = summary.diagnose()
+        gate.set()
+        await asyncio.sleep(.2)
+        return first, second, quick, told, await summary.build(user)
+
+    first, second, quick, told, after = asyncio.run(go())
+    assert name in first["errors"] and name not in first["sections"] and len(first["sections"]) >= 4
+    assert name in second["errors"] and quick < .25 and len(runs) == 1
+    assert told[0] is not True and name in told[1]
+    assert after["sections"][name]["late"] is True and name not in after.get("errors", []) and "stale" not in after
+
+
+def test_a_section_that_stops_later_shows_the_last_value(fake, monkeypatch):
+    """前に読めた区画が返らなくなったら、前の値を出し、stale に名前を入れる（古い値を、いまの値と見せない）。"""
+    import threading
+
+    gate, hang = threading.Event(), [False]
+
+    async def compute(user):
+        if hang[0]:
+            await asyncio.to_thread(gate.wait, 20)
+        return {"items": [], "n": 1}
+
+    clock = Clock()
+    monkeypatch.setattr(summary, "_now", clock)
+    monkeypatch.setattr(summary, "SECTION_SECONDS", .3)
+    monkeypatch.setitem(summary._COMPUTE, "machines", compute)
+
+    async def go():
+        fresh = await summary.build(_user(1))
+        hang[0], clock.t = True, clock.t + 3600
+        old = await summary.build(_user(1))
+        gate.set()
+        await asyncio.sleep(.1)
+        return fresh, old
+
+    fresh, old = asyncio.run(go())
+    assert "stale" not in fresh and old["stale"] == ["machines"] and old["sections"]["machines"] == fresh["sections"]["machines"] and "errors" not in old
