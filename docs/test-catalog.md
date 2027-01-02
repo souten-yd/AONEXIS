@@ -13261,17 +13261,23 @@
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
 - 試験ファイル 898・試験 8758・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 370 件
+- 対象が消えた試験（統廃合の候補）: 467 件
 
+  - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_addon_borrowing.py`: `remote.request_permission・check_permission・use。根拠: 約束の「許可」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `registry.install・borrow・return_home・set_enabled(local)・uninstall(local)。根拠: タスク「registry.install の更新で消えないこと」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote._refused・_revoked・health。根拠: タスク「許可が取り消されたときの扱い」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.refresh_waiting・note・lacking`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `team_machines.overview`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `placement/machines._node`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `api:GET /api/v1/commander/team-machines。`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_addon_borrowing.py`: `placement/machines._lends・_node・llm_only`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.machine_view`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `api:GET /api/v1/addon-borrow。根拠: 2027-01-01 の評価（押しても必ず断られるボタンが出ていた）。`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_addon_borrowing.py`: `nodes.delete → remote.purge・remote.lender。根拠: タスク「機械の登録を消したときの扱い」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.invoke・remote_run.invoke。根拠: 約束の「始める」「様子」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.execute_workflow_node・invoke_command・invoke_delegated・invoke_context_action。根拠: タスク「分岐を作らない」。`（ファイルが無い）
@@ -13334,12 +13340,16 @@
   - `backend/tests/test_addon_screen.py`: `addons/at.py の _said・told`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/screen.py の state。根拠: 2027-01-01 の評価（ゲーム中に「つながりません」と出た）。`（ファイルが無い）
   - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
+  - `backend/tests/test_ai_map.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
+  - `backend/tests/test_assistant_anywhere.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_external.py`: `backup.sweep_work`（ファイルが無い）
   - `backend/tests/test_backup_external.py`: `file:backend/app/maintenance/service.py（LEFTOVERS）。`（ファイルが無い）
+  - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
+  - `backend/tests/test_board_cli_events.py`: `route:mcp-board ⑪同じ端末で CLI を起こし直した後の変化も、前と別の uid で残る ⑫端末の一覧を読めなかった回は見せず、作業中の CLI を「終了」と書かない（tmux の失敗と「1 つも無い」を区別する）。`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/board/cli_events.py。根拠: 2026-12-28 の評価。回が 0 へ戻り、前と同じ uid を送り箱が捨てていた（書いたと返すのに、出来事が無い）。`（ファイルが無い）
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/terminals/manager.py。根拠: 2026-12-28 の評価。`（ファイルが無い）
   - `backend/tests/test_board_delivery.py`: `file:backend/app/board/outbox.py。根拠: 2026-12-28 の評価（t1 が待ち・m1 が死んだ手紙になった）。`（ファイルが無い）
@@ -13348,10 +13358,29 @@
   - `backend/tests/test_box_limits.py`: `sandbox.work_gb・over_limit_note。根拠: 配る仕事の 4 GB を開発の箱へそのまま使うと、大きいビルドが理由も分からずに止まる。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: 引数の形だけでは、上の写り込みに気づけなかった。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv・provider._launch・box_problem・lean_check.check_sources・diagnostics.selftest。根拠: Linux は podman が無いと、黙って利用者と同じ権限で動いていた。`（ファイルが無い）
+  - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_local.py`: `chat_local._binding_for / serving・platforms/macos.py。`（ファイルが無い）
+  - `backend/tests/test_chat_persist.py`: `feature:ai-chat`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_persist.py`: `file:backend/app/workflows/chat_persist.py（_run_chat_job の handed_over・stream_message の rewind）。`（ファイルが無い）
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/knowledge`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/patents`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_space.py`: `api:/api/v1/chat`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_cloud_models.py`: `file:backend/app/models_mgmt/gateway.py。評価: loopback と、この機械に割り当てられた住所の、自分の口だけ True。別の口・別の機械・利用者名つき・https・似た名前は False。`（ファイルが無い）
   - `backend/tests/test_commander_resume.py`: `commander/resume._cli_of と platforms の descendant_args（Linux は /proc、Mac は psutil）。`（ファイルが無い）
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_summary.py`: `api:GET /commander/teams/attention`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_team_t3c.py`: `api:POST /commander/teams/{team_id}/leader/resume`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_commander_teams.py`: `api:GET /commander/teams`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `route:companion-device`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion.py`: `api:GET /api/v1/companion/device/apps/{app_id}/data/{path}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/news/{article_id}/speech`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_deep_research.py`: `local_research._best_files・_excerpt。評価: 名前に手がかりの無いファイルが先頭に来る。長いファイルは後ろにある該当の行が入り、字数の上限を超えない。`（ファイルが無い）
   - `backend/tests/test_deep_research.py`: `local_research._words・_best_files。評価: 助詞をまたぐ切れ端は数えず、語のまとまりが合うファイルが先に来る。まとまりの無い問いでも選べる。`（ファイルが無い）
   - `backend/tests/test_deep_research.py`: `local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。`（ファイルが無い）
@@ -13367,7 +13396,10 @@
   - `backend/tests/test_gateway_hold.py`: `live_stats.py`（ファイルが無い）
   - `backend/tests/test_gateway_hold.py`: `strata_gateway.py`（ファイルが無い）
   - `backend/tests/test_gateway_hold.py`: `provider_adapters.py`（ファイルが無い）
+  - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_home_notice.py`: `home_notice._collect、addons/lending・standby/peer の許可の表。`（ファイルが無い）
+  - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `file:backend/app/models_mgmt/nodes.py。評価: 前の登録での確認は結果を捨て、新しい登録の失敗が残る。`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `file:backend/app/security/hosts.py file:backend/app/security/hosts_router.py file:backend/app/main.py`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `hosts.known。根拠: 今使えている開き方を、更新で止めない。`（ファイルが無い）
@@ -13382,13 +13414,18 @@
   - `backend/tests/test_launchd_units.py`: `launchd_units.Units・systemd.query_status・container_runtime.process_running。評価: launchctl の答えだけを差し替える。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
+  - `backend/tests/test_link_back.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_link_join.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_link_offer.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llama_runtime.py`: `POST・PUT /models/llama/instances の RuntimeError。`（ファイルが無い）
   - `backend/tests/test_llama_runtime.py`: `llama.start_instance の起動直後の見張り。`（ファイルが無い）
+  - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `feature:chat`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_macos_ai.py`: `engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `searxng.registered・_start_registered_app。評価: 登録の前は False、実体のある port の無い登録は True。 実体が消えると False になり、起動は OS に頼まず、無い場所を言って断る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。`（ファイルが無い）
@@ -13426,6 +13463,8 @@
   - `backend/tests/test_macos_sensors.py`: `app/platforms/macos_smc.py`（ファイルが無い）
   - `backend/tests/test_macos_sensors.py`: `app/platforms/macos.py`（ファイルが無い）
   - `backend/tests/test_macos_sensors.py`: `app/monitoring/collector.py。`（ファイルが無い）
+  - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/models_mgmt/vram_gate.py。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/resource_provider.py。根拠: 2026-12-28 の評価（drain の 120 秒、切るのが遅れた）。`（ファイルが無い）
@@ -13439,6 +13478,7 @@
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx_serve.py。評価: 入口から読み込ませ、venv に入れた部品は動く。モデルのフォルダ（リンク越し）・transformers が 写す先・無関係なフォルダ・別の書き方・中の名前を偽った .pyc・.so は断られ、跡が残らない。`（ファイルが無い）
   - `backend/tests/test_model_choice.py`: `project_model・GET /opencode/projects。根拠: 2026-12-28 利用者「推論 PC で作ったプロジェクトの開発に、Mac の推論の力を当てたい」。 新しい会話のたびに、同じ AI を選び直していた。`（ファイルが無い）
+  - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_share.py`: `app.config.ModelShareConfig.allowed_peers`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）
@@ -13447,16 +13487,35 @@
   - `backend/tests/test_model_share.py`: `_on_disk。評価: 区別する OS では 200 のまま。区別しない OS では本当の名前が分からないので渡さない。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `validate_root。評価: 家の Library・Files の秘密の場所・その親・違う大文字小文字の家と .ssh を断り、普通の置き場は通す。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/api.py。評価: 書かれた指示書を launchd の読み替えが受け取れ、本体と同じ Python・設定で動くこと。`（ファイルが無い）
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/status`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/today`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/watch`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/map`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/items/{article_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/things/{entity_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_noesis_view.py`: `api:GET /news/noesis/search`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_ranking.py`: `api:GET /news/noesis/events/{event_id}`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_no_global_clock.py`: `file:backend/tests/conftest.py（only_in）`（ファイルが無い）
+  - `backend/tests/test_node_address.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_base_url_guard.py`: `nodes.normalize_url。根拠: 道の付いた宛先を全部断っていて、画面が案内する base_url をそのまま登録できなかった（2026-12-28）。`（ファイルが無い）
+  - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `file:backend/app/models_mgmt/node_ops.py（power・_note_up・went_down・_still_up）。根拠: 2026-12-31 の別の組の評価。`（ファイルが無い）
+  - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_status.py`: `file:backend/app/models_mgmt/node_status.py（_outside_work）。`（ファイルが無い）
   - `backend/tests/test_node_status.py`: `file:backend/app/platforms/linux.py（sleep_blockers）`（ファイルが無い）
   - `backend/tests/test_node_status.py`: `file:backend/app/models_mgmt/node_status.py（_sleep_blockers）。`（ファイルが無い）
   - `backend/tests/test_node_status.py`: `node_status.booked_for・workflows.engine.next_schedule・standby.link.next_daily。`（ファイルが無い）
+  - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。`（ファイルが無い）
   - `backend/tests/test_node_wake.py`: `egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。`（ファイルが無い）
+  - `backend/tests/test_node_wake.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `file:backend/app/models_mgmt/node_router.py（mark_background・wake_asleep）。`（ファイルが無い）
+  - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake_homehub.py`: `file:backend/app/models_mgmt/node_wake.py（hub_pressed_at・wake_fails）。`（ファイルが無い）
   - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
   - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
@@ -13465,6 +13524,7 @@
   - `backend/tests/test_part_env.py`: `registry._npm_install・_npm_global・_pip_install`（ファイルが無い）
   - `backend/tests/test_part_env.py`: `search_kinds.script_install。根拠: 1 つでも丸ごと渡す道が残れば、守りにならない。`（ファイルが無い）
   - `backend/tests/test_part_env.py`: `features・speech・models_mgmt。例外は、AONEXIS が選んだ OS の道具を呼ぶ 2 つ（gh と tailscale）。根拠: 1 か所に集めた意味が無くなる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models・gateway_models・model_choice.groups。根拠: 使うと起こせるのに、消えると選べない。`（ファイルが無い）
   - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models。根拠: 選んでも動かない物を並べない。`（ファイルが無い）
   - `backend/tests/test_pc_llm_from_mac.py`: `node_router.plan_with_wake。根拠: 眠った直後の 1 分は、消えて 503 になっていた。`（ファイルが無い）
@@ -13497,6 +13557,8 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `LinuxPlatform.web_active / reload_web。根拠: 2026-12-28、実機の試験で検証用の本体が本番の本体を再起動した。`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
+  - `backend/tests/test_power_outside.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_power_policy.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_power_policy.py`: `file:backend/app/elapsed.py。根拠: 2026-12-31 の別の組の評価（時計が戻ると、追いつくまで上限のまま）。`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `file:backend/app/project_lab/run_box.py file:backend/app/project_lab/runs.py file:backend/app/maintenance/project_tmp.py`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `run_box.tail・runs._launch。根拠: ユニットの指定は、この OS で黙って効かなかった。`（ファイルが無い）
@@ -13598,6 +13660,12 @@
   - `backend/tests/test_route_map_macos.py`: `route_map_api.build。評価: routes は地図の線だけ。macos.lines は全部の線（Mac だけの線を含む）を持つ。`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `render と文書。評価: 一字一句同じ。利用者の家のフォルダの名前が入っていない（公開のリポジトリ）。`（ファイルが無い）
   - `backend/tests/test_route_order.py`: `backend/app/main.py の全 router（app/models_mgmt/router.py・app/features/router.py ほか）、WebSocket の口、設定で付く router（OpenCode・Add-on の MCP。付いていない環境でも並べて見る。2026-12-23）。`（ファイルが無い）
+  - `backend/tests/test_runpod.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_auto.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_catalog.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_skill_watch.py`: `file:backend/app/alerts/home_notice.py。評価: まとめた 4 件だけが既読になり、別の検知は残る。`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
@@ -13610,6 +13678,7 @@
   - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
+  - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/maintenance/watchdog.py（dump_on_abort）`（ファイルが無い）
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/server.py。根拠: docs/ISSUES.md「本体が GIL を握ったまま止まり」。`（ファイルが無い）
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
@@ -13628,11 +13697,85 @@
   - `backend/tests/test_work_run.py`: `file:backend/app/work/run.py（_again）。根拠: 設計 4.2「外へ通信する設定の仕事は、同じ事が 2 度起きうるので、やり直さず人に聞く」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_here・UNABLE。根拠: 約束の「守る資料が入ったプロジェクトは…部品の配布元へも通信しない」。`（ファイルが無い）
+  - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/addon-borrowed-screen.spec.ts`: `route:/x/:addonId/:viewId`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/assistant-anywhere.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/commander-far-consoles.spec.ts`: `route:/commander`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/project-lab`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/lux-desktop.spec.ts`: `feature:home`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
+  - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/one-desk-make.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/one-desk-make.spec.ts`: `route:/opencode-v2`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ai-map.spec.ts`: `file:frontend/src/features/settings/SettingsOverview.tsx 撮影は test-results/ai-map/*.png。`（ファイルが無い）
   - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
+  - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-node-cache.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-node-remote.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-usage-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-work-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-work-placement.spec.ts`: `file:frontend/src/features/addons/BorrowedAddons.tsx AONEXIS が無く LLM だけを貸す機械（permission が llm_only）には、頼むボタンを出さず、そのことを書く（2027-01-01 の評価: 押しても必ず断られた）。`（ファイルが無い）
   - `frontend/e2e/splash-runtime.spec.ts`: `features/models/SplashPanel.tsx・ProcessModelSheet.tsx・pages/Models.tsx。`（ファイルが無い）
+  - `frontend/e2e/web-crawl.spec.ts`: `feature:web-collector`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/web-crawl.spec.ts`: `api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか`（api の一覧に無い（消えた・改名した））
+
+### 機能ごとの試験（宣言＝対象に書いた・推定＝コードから）
+
+| 機能 | 宣言 | 推定 |
+|---|---|---|
+| `addons` | 39 | 38 |
+| `ai-resources` | 9 | 15 |
+| `alerts` | 2 | 18 |
+| `app-studio` | 4 | 2 |
+| `apps` | 9 | 6 |
+| `assistant` | 8 | 68 |
+| `auth-access` | 15 | 81 |
+| `board` | 0 | 10 |
+| `companion` | 0 | 9 |
+| `diagnostics` | 3 | 20 |
+| `distributed-work` | 4 | 7 |
+| `features-registry` | 16 | 35 |
+| `files` | 10 | 11 |
+| `github` | 1 | 4 |
+| `hardware-tuning` | 1 | 10 |
+| `knowledge` | 29 | 78 |
+| `llm-gateway` | 7 | 16 |
+| `logs` | 3 | 1 |
+| `memory` | 0 | 2 |
+| `models` | 25 | 156 |
+| `news` | 3 | 38 |
+| `nexarch` | 8 | 58 |
+| `one-desk` | 8 | 0 |
+| `opencode` | 4 | 40 |
+| `patents` | 1 | 10 |
+| `platform-core` | 3 | 4 |
+| `project-lab` | 7 | 28 |
+| `remote` | 3 | 4 |
+| `route-map` | 0 | 3 |
+| `self-update` | 7 | 134 |
+| `settings` | 2 | 28 |
+| `shell` | 5 | 1 |
+| `skills` | 2 | 8 |
+| `speech` | 1 | 9 |
+| `standby` | 7 | 6 |
+| `system` | 6 | 15 |
+| `terminal` | 11 | 10 |
+| `web-egress` | 3 | 19 |
+| `workflows` | 36 | 97 |
+
+試験の無い機能: なし
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 
@@ -13641,9 +13784,9 @@
 - 1.15 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_concepts.py`（評価が近い 1.00 / 同じ対象: file:backend/app/workflows/research_budget.py）
 - 1.15 `backend/tests/test_research_compare.py` ↔ `backend/tests/test_research_concepts.py`（評価が近い 1.00 / 同じ対象: file:backend/app/workflows/research_shape.py, route:ext-research-search）
 - 1.06 `frontend/e2e/settings-node-cache.spec.ts` ↔ `frontend/e2e/settings-node-remote.spec.ts`（評価が近い 0.91 / 同じ対象: route:/settings/nodes）
-- 1.00 `backend/tests/test_research_arrange.py` ↔ `backend/tests/test_research_compare.py`（評価が近い 1.00）
-- 1.00 `backend/tests/test_research_arrange.py` ↔ `backend/tests/test_research_concepts.py`（評価が近い 1.00）
-- 1.00 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_compare.py`（評価が近い 1.00）
+- 1.05 `backend/tests/test_research_arrange.py` ↔ `backend/tests/test_research_compare.py`（評価が近い 1.00 / 同じ機能（推定）: feature:workflows）
+- 1.05 `backend/tests/test_research_arrange.py` ↔ `backend/tests/test_research_concepts.py`（評価が近い 1.00 / 同じ機能（推定）: feature:workflows）
+- 1.05 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_compare.py`（評価が近い 1.00 / 同じ機能（推定）: feature:workflows）
 - 0.93 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_model_node_only.py`（評価が近い 0.78 / 同じ対象: feature:ai-gateway）
-- 0.82 `frontend/e2e/workflow-durable-cache.spec.ts` ↔ `frontend/e2e/workflow-durable-state.spec.ts`（目的が近い 0.67 / 同じ対象: feature:workflows）
+- 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 

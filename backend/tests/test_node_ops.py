@@ -102,7 +102,7 @@ class FakeAgent:
 
 
 @pytest.fixture(autouse=True)
-def _contract_day(monkeypatch, no_node_rounds):
+def _contract_day(monkeypatch):
     """見本の知らせ（node_agent_contract.json）は 2026-12-19 の日時。recent_alerts は 24 時間以内だけを見るので、
     試験の時計を見本の日に固定する（日が過ぎると落ちる試験にしない）。"""
     import time as _time
