@@ -155,6 +155,13 @@ def _self_update() -> list[str]:
     return ["AONEXIS の更新が動いている"] if self_update.going() else []
 
 
+def taken() -> list[str]:
+    """止める直前に見る、すぐ調べられる理由だけ（推論・Job・ほかの機械から任された仕事）。"""
+    from app.maintenance.auto_update import busy_reasons
+
+    return busy_reasons(titles=False) + lent_out()
+
+
 def lent_out() -> list[str]:
     """ほかの機械から任された仕事（コマンド・チーム・画面）だけの理由。"""
     return _lent_work() + _lent_teams() + _desk()
@@ -370,6 +377,7 @@ def build(usage: dict | None = None) -> dict:
         "power": {**{name: answer == "yes" for name, answer in lent.abilities().items()}, "wake": "none"},
         "network": network_section(),
         "in_use": in_use(),
+        "stayed": lent.stayed(),              # 止める頼みを受けた後で、使い始めたのでやめた（その頼みの番号）
         "time": time.time(),
     }
 
