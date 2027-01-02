@@ -21,10 +21,11 @@ const gbOf = (mb: number) => Math.round(mb / 1024);
 export function Meter({ label, ratio, text }: { label: string; ratio: number; text: string }) {
   return <div className="hb-meter"><span>{label}</span><i><b style={{ transform: `scaleX(${Math.max(0, Math.min(1, ratio)).toFixed(3)})` }} /></i><span className="num">{text}</span></div>;
 }
+/** GPU のメモリが別にある機械か。共用の機械（Mac）は、GPU が RAM の全部を「自分のメモリ」と言うので、VRAM を出さず「メモリ」1 段にする（同じ物を 2 重に出さない）。 */
+export const ownVram = (m: Pick<HomeMachine, "kind">) => m.kind !== "mac";
 /** 要約の値（ほかの機械。5 に丸めてある）。値が無い行は出さない。full は CPU とメモリも。 */
 export function Meters({ m, full }: { m: HomeMachine; full?: boolean }) {
-  const vram = m.gpu?.vram_total_mb ? <Meter label="VRAM" ratio={(m.gpu.vram_used_mb ?? 0) / m.gpu.vram_total_mb} text={`${gbOf(m.gpu.vram_used_mb ?? 0)}/${gbOf(m.gpu.vram_total_mb)} GB`} /> : null;
-  // GPU のメモリが別にある機械は「RAM」、共用の機械（Mac）は「メモリ」1 段（2 重に出さない）
+  const vram = ownVram(m) && m.gpu?.vram_total_mb ? <Meter label="VRAM" ratio={(m.gpu.vram_used_mb ?? 0) / m.gpu.vram_total_mb} text={`${gbOf(m.gpu.vram_used_mb ?? 0)}/${gbOf(m.gpu.vram_total_mb)} GB`} /> : null;
   const mem = m.memory?.total_mb ? <Meter label={vram ? "RAM" : "メモリ"} ratio={m.memory.used_mb / m.memory.total_mb} text={`${gbOf(m.memory.used_mb)}/${gbOf(m.memory.total_mb)} GB`} /> : null;
   return <>
     {m.gpu?.busy != null && <Meter label="GPU" ratio={m.gpu.busy / 100} text={`${Math.round(m.gpu.busy)}%`} />}
@@ -39,7 +40,7 @@ export function HereMeters({ m, full }: { m: HomeMachine; full?: boolean }) {
   const mem = useMetrics((s) => s.latest?.memory);
   const cpu = useMetrics((s) => s.latest?.cpu.percent);
   if (!gpu && !mem) return <Meters m={m} full={full} />;
-  const vram = gpu?.vram_used_bytes != null && gpu.vram_total_bytes ? <Meter label="VRAM" ratio={gpu.vram_used_bytes / gpu.vram_total_bytes} text={`${Math.round(gpu.vram_used_bytes / GB)}/${Math.round(gpu.vram_total_bytes / GB)} GB`} /> : null;
+  const vram = ownVram(m) && gpu?.vram_used_bytes != null && gpu.vram_total_bytes ? <Meter label="VRAM" ratio={gpu.vram_used_bytes / gpu.vram_total_bytes} text={`${Math.round(gpu.vram_used_bytes / GB)}/${Math.round(gpu.vram_total_bytes / GB)} GB`} /> : null;
   return <>
     {gpu?.utilization_percent != null && <Meter label="GPU" ratio={gpu.utilization_percent / 100} text={`${Math.round(gpu.utilization_percent)}%`} />}
     {vram}
@@ -93,7 +94,7 @@ export function MachineDetail({ m, standby, now, full }: { m: HomeMachine; stand
       {m.here ? <HereFacts /> : <>
         {m.gpu?.temp != null && <Fact k="温度">GPU {Math.round(m.gpu.temp)}°C</Fact>}
         {m.cpu != null && <Fact k="CPU">{Math.round(m.cpu)}%</Fact>}
-        {m.gpu?.vram_total_mb && m.memory ? <Fact k="RAM">{gbOf(m.memory.used_mb)}/{gbOf(m.memory.total_mb)} GB</Fact> : null}
+        {ownVram(m) && m.gpu?.vram_total_mb && m.memory ? <Fact k="RAM">{gbOf(m.memory.used_mb)}/{gbOf(m.memory.total_mb)} GB</Fact> : null}
       </>}
       {full && model && <Fact k="モデル"><code>{model.id}</code>{model.rest ? `　${model.rest}` : ""}</Fact>}
       {m.uses.length > 0 && <Fact k="いまの仕事">{m.uses.join("・")}</Fact>}

@@ -13,7 +13,7 @@ const hereSnapshot = (state: DenseState) => {
   const busy = state === "busy" ? 88 : state === "quiet" ? 4 : 46;
   return { ...s, cpu: { ...s.cpu, percent: state === "quiet" ? 6 : 31, temperature_c: state === "busy" ? 71 : 52 },
     memory: { ...s.memory, total: 64 * GB, used: (state === "busy" ? 51 : state === "quiet" ? 24 : 38) * GB, available: 20 * GB, percent: state === "busy" ? 80 : state === "quiet" ? 38 : 59 },
-    gpu: { name: "内蔵 GPU", utilization_percent: busy, vram_used_bytes: null, vram_total_bytes: null, temperature_c: state === "busy" ? 74 : 55, hotspot_c: null, power_watts: null, power_cap_watts: null, fan_rpm: null } };
+    gpu: { name: "内蔵 GPU", utilization_percent: busy, vram_used_bytes: 12 * 1024 ** 3, vram_total_bytes: 64 * 1024 ** 3, temperature_c: state === "busy" ? 74 : 55, hotspot_c: null, power_watts: null, power_cap_watts: null, fan_rpm: null } };
 };
 
 export function denseSections(state: DenseState) {
@@ -21,7 +21,7 @@ export function denseSections(state: DenseState) {
   const ago = (m: number) => now - m * 60;
   const gb = (u: number, t: number) => ({ used_mb: u * 1024, total_mb: t * 1024 });
   const base = { reason: "", can_wake: false, gpu: null, cpu: null, memory: null, models: [], slots: { total: 0, busy: 0 }, uses: [], game: null, seen_at: ago(0), since: null, hold: null, ours: false };
-  const mac = { ...base, id: "local", name: "Mac mini", here: true, role: "command", kind: "mac", state: "working", ours: true, gpu: { name: null, busy: 45, vram_used_mb: null, vram_total_mb: null, temp: 55 }, cpu: 30, memory: gb(38, 64),
+  const mac = { ...base, id: "local", name: "Mac mini", here: true, role: "command", kind: "mac", state: "working", ours: true, gpu: { name: null, busy: 45, vram_used_mb: 12 * 1024, vram_total_mb: 64 * 1024, temp: 55 }, cpu: 30, memory: gb(38, 64),      // 共用のメモリの Mac は、GPU が RAM の全部を自分の物と言う（本物と同じ形）
     models: [{ id: "gemma-4-26b", kind: "llm", runtime: "mlx", tps: 42 }], slots: { total: 4, busy: 2 }, uses: ["会話"] };
   const pc = { ...base, id: "pc", name: "推論 PC", here: false, role: "standby", kind: "linux", state: "working", ours: true, can_wake: true, since: ago(95), gpu: { name: "GPU", busy: 85, vram_used_mb: 27 * 1024, vram_total_mb: 32 * 1024, temp: 71 }, cpu: 35, memory: gb(41, 128),
     models: [{ id: "coder-32b", kind: "llm", runtime: "strata", tps: 31 }], slots: { total: 4, busy: 3 }, uses: ["チームの作業"] };
