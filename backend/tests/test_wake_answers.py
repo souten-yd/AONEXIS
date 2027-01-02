@@ -251,6 +251,113 @@ def test_a_request_to_go_without_waking_neither_wakes_waits_nor_asks(mac, peers,
     assert _send(admin_client, CHAT).status_code == (503 if waking else 409)
 
 
+def _chat_turn(monkeypatch, seen):
+    """会話の回の Job の中身を、見えている「起こさずに」を書き留めるだけの物にする。"""
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+    from app.workflows import chat_persist
+
+    async def turn(job, assistant_id, _conv_id, history, _params):
+        seen.append((history[-1]["content"], prefs.wanted() == prefs.SKIP, job.no_wake))
+        with SessionLocal() as db:
+            db.get(ChatMessage, assistant_id).status = "completed"
+            db.commit()
+        return {}
+
+    monkeypatch.setattr(chat_persist, "_run_chat_job", turn)
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_waiting_message_keeps_its_own_request_not_to_wake(admin_client, monkeypatch, before):
+    """目的: 送信待ちの発言は、送った時の「起こさずに」で動く。前の回の頼み方が漏れず、自分の分も失わない。頼み方の違う発言は 1 つにまとめない。
+    評価: 前の回（起こさずに・ふつう）の終わりに、両方の発言を待たせて送り、始まった回と Job の印を見る。前の版でも読める形（body_json）に入れる。
+    対象: chat_queue.add_queue・dispatch_queue。根拠: 2027-01-02 の v0.492 の点検（前の回の Job の中で、次の送信を始めていた）。"""
+    from app.database import SessionLocal
+    from app.jobs import service as jobs
+    from app.models import ChatMessage, ChatQueuedRequest, Conversation, User
+    from app.workflows import chat_persist, chat_queue
+
+    seen, cid, aid = [], f"q{time.time_ns()}", f"a{time.time_ns()}"
+    _chat_turn(monkeypatch, seen)
+    with SessionLocal() as db:
+        db.add(Conversation(id=cid, owner_user_id=db.query(User).filter(User.username == "admin").one().id, title="t"))
+        db.flush()
+        db.add(ChatMessage(id=aid, conversation_id=cid, role="assistant", content="", status="generating", meta_json="{}"))
+        db.commit()
+    sent = (("ふつう", {}), ("起こさずに", {prefs.NO_WAKE_HEADER: "no"}), ("またふつう", {}))
+    for text, header in sent:
+        made = admin_client.post(f"/api/v1/chat/conversations/{cid}/queue", json={"content": text, "model": "test", "base_url": "http://127.0.0.1:9/v1", "hold": True}, headers={**CSRF_HEADERS, **header})
+        assert made.status_code == 201, made.text
+    with SessionLocal() as db:
+        kept = [json.loads(one.body_json) for one in db.query(ChatQueuedRequest).filter_by(conversation_id=cid).order_by(ChatQueuedRequest.created_at)]
+        assert [chat_persist.SendBody.model_validate({**one, "content": "x"}).mode for one in kept] == ["chat"] * 3
+        assert ["no_wake" in one for one in kept] == [False, True, False]
+        db.get(ChatMessage, aid).status = "completed"
+        db.commit()
+
+    async def last(job):
+        chat_queue._after_turn(cid, aid, job)  # noqa: SLF001
+
+    async def go():
+        with prefs.skipping(before):
+            jobs.create("test.turn", "前の回", last)
+        while len(seen) < 3:
+            await asyncio.sleep(0.02)
+
+    asyncio.run(asyncio.wait_for(go(), 30))
+    assert seen == [("ふつう", False, False), ("起こさずに", True, True), ("またふつう", False, False)]
+
+
+def test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake(admin_client, monkeypatch, tmp_path):
+    """目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
+    評価: 送る時に書かれる記録を見て、中断した形から再開し、始まった回の印を見る。対象: chat_resume.save_record・_handle・resume_turn。"""
+    from app.database import SessionLocal
+    from app.jobs import service as jobs
+    from app.models import ChatMessage, JobControl
+    from app.workflows import chat_resume
+
+    seen, kept = [], {}
+    monkeypatch.setattr(chat_resume, "_root", lambda: tmp_path / "chat_resume")
+    _chat_turn(monkeypatch, seen)
+    drop = chat_resume.discard
+    monkeypatch.setattr(chat_resume, "discard", lambda one: (kept.setdefault(one, chat_resume.load_record(one)), drop(one)))
+    saved = {}
+    for name, header in (("起こさずに", {prefs.NO_WAKE_HEADER: "no"}), ("ふつう", {})):
+        cid = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+        made = admin_client.post(f"/api/v1/chat/conversations/{cid}/send", json={"content": name, "model": "test", "base_url": "http://127.0.0.1:9/v1"}, headers={**CSRF_HEADERS, **header}).json()
+        aid, until = made["assistant_message_id"], time.time() + 20
+        while (aid not in kept or jobs.get(made["job_id"]).status == "running") and time.time() < until:
+            time.sleep(0.02)
+        saved[name] = (cid, aid, kept[aid])
+    assert [saved[name][2].get("no_wake") for name in saved] == [True, False]
+
+    def cut(name, **change):
+        cid, aid, record = saved[name]
+        with SessionLocal() as db:
+            db.get(ChatMessage, aid).status = "interrupted"
+            db.query(JobControl).filter_by(idempotency_key=aid).update({"idempotency_key": None})     # 終わった Job の使い回しをさせない
+            db.commit()
+        chat_resume.write_json(chat_resume._record_path(aid), {**record, **change}, indent=None)  # noqa: SLF001
+        seen.clear()
+        return cid, aid
+
+    async def again():
+        await chat_resume.resume_after_startup(0)
+        while not seen:
+            await asyncio.sleep(0.02)
+
+    for name, skip in (("起こさずに", True), ("ふつう", False)):
+        cut(name)
+        asyncio.run(asyncio.wait_for(again(), 20))
+        assert seen == [(name, skip, skip)]
+    cid, aid = cut("起こさずに", handled=True)
+    assert admin_client.post(f"/api/v1/chat/conversations/{cid}/resume-turn", json={"message_id": aid}, headers=CSRF_HEADERS).status_code == 201
+    until = time.time() + 20
+    while not seen and time.time() < until:
+        time.sleep(0.02)
+    assert seen == [("起こさずに", False, False)]
+
+
 # ---- 画面が見せる値 ----
 @pytest.mark.parametrize("power", [OFF, AUTO_WAKE, KEPT, {**AUTO_WAKE, "keep_asleep": True}])
 def test_the_switch_shows_what_really_happens(mac, peers, admin_client, want, power):  # noqa: F811

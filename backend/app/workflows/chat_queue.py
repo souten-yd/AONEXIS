@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.database import SessionLocal, get_db
 from app.jobs import service as jobs
 from app.models import ChatMessage, ChatQueuedRequest, Conversation, User
+from app.placement import prefs
 from app.security.deps import require_permission
 from app.workflows import chat_persist as cp
 from app.workflows.chat_attachments import _ATTACHMENT_ID_RE
@@ -34,6 +35,7 @@ router = APIRouter()   # prefix・tags は取り込む側（chat_persist の rou
 # まとめて読ませる）。止めた・失敗したときは送らずに保留し、利用者が「今すぐ送る」で送る。
 
 QUEUE_LIMIT = 20
+NO_WAKE = "no_wake"           # body_json に足す印: 「起こさずに」と頼まれた発言（placement/prefs.py）。違う発言どうしは、1 つにまとめない（_same_way）
 _latest_stats: dict[str, dict] = {}   # 生成中の回答のいまの段階（開き直したときに出す）
 _queue_locks: dict[str, asyncio.Lock] = {}
 _queue_tasks: set[asyncio.Task] = set()
@@ -108,7 +110,8 @@ async def dispatch_queue(conv_id: str, *, report_busy: bool = False) -> dict | N
                     body = cp.SendBody.model_validate({**first, "content": "\n\n".join(i.content for i in group),
                                                     "attachments": attachments, "mode_choice": "",
                                                     "research_depth": "", "agent_choice": "", "model_choice": ""})
-                    result = await cp._start_send(db, conv, body, conv.owner_user_id)
+                    with prefs.skipping(first.get(NO_WAKE) is True):       # 前の回の Job の中から送ることがある。そちらの頼み方を引き継がない
+                        result = await cp._start_send(db, conv, body, conv.owner_user_id)
                 except cp.ChatUpdateBusy:
                     db.rollback()
                     if report_busy:
@@ -223,8 +226,8 @@ async def add_queue(conv_id: str, body: QueueBody, user: User = Depends(require_
             raise HTTPException(status_code=422, detail=problem)
     if len(_queued(db, conv_id, ("queued", "failed"))) >= QUEUE_LIMIT:
         raise HTTPException(status_code=409, detail=f"送信待ちは {QUEUE_LIMIT} 件までです")
-    item = ChatQueuedRequest(id=cp._new_id(), conversation_id=conv_id, content=body.content,
-                             body_json=json.dumps(body.model_dump(exclude={"content", "hold"}), ensure_ascii=False))
+    way = {**body.model_dump(exclude={"content", "hold"}), **({NO_WAKE: True} if prefs.wanted() == prefs.SKIP else {})}
+    item = ChatQueuedRequest(id=cp._new_id(), conversation_id=conv_id, content=body.content, body_json=json.dumps(way, ensure_ascii=False))
     db.add(item)
     db.commit()
     out = _queue_out(item)

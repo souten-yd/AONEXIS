@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8067 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8069 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -10702,6 +10702,8 @@
 - `test_no_is_remembered_for_an_hour_for_that_person` — 目的: 「いいえ」と答えた機械は、その人には 1 時間聞き直さず、起こさない扱いで断る。ほかの人には聞く。評価: 答えた後に同じ頼みを送り、断りの形と台帳を見る。時計を進めると、また聞く。
 - `test_a_machine_found_asleep_on_the_way_is_asked_the_same` — 目的: 起きていると思って送り、途中で眠っていたと分かった頼みも、初めから眠っていた頼みと同じ断り（問いか、起こさない訳）になる。評価: 健康確認の間に機械を落として 1 回、眠ったと分かってからもう 1 回送る。対象: node_router._refusal。
 - `test_a_request_to_go_without_waking_neither_wakes_waits_nor_asks` — 目的: 見出し X-Placement-Wake: no の頼みは、設定が何でも（選ぶ前でも）、起こさず・起きるのを待たず・聞かず、いま使える所で動かす。どこでも出来なければ、いつもの 503。予約や Add-on の頼みでも同じ。
+- `test_a_waiting_message_keeps_its_own_request_not_to_wake` — 目的: 送信待ちの発言は、送った時の「起こさずに」で動く。前の回の頼み方が漏れず、自分の分も失わない。頼み方の違う発言は 1 つにまとめない。
+- `test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
 - `test_the_switch_shows_what_really_happens` — 目的: 画面の「休んでいたら自動で起こす」は、サーバーの 1 つの値（wake_on）で、人の頼みでも Add-on の頼みでも、実際に起こすかと同じ。切り替えれば、その場で両方変わる。
 - `test_every_road_that_shows_a_machine_says_the_same_about_it` — 目的: 応答しない機械の様子（言葉・最後に見た時刻・起きるまでの秒）は、どの口でも同じ値。上限と一言もサーバーが作る。設定を変えられない人にも、配り方の口から届く。
 - `test_failed_wakes_are_forgotten_once_the_machine_is_seen_up` — 目的: 起きなかった回で 1 日の回数を使い切らない。人が電源を入れて起きているのを見たら忘れる。見るまでは、同じ回数で止めて、合図を送り続けない。Add-on の 1 日 4 回は忘れない。
@@ -13489,8 +13491,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8927・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 486 件
+- 試験ファイル 910・試験 8929・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 487 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13921,6 +13923,7 @@
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_wake_answers.py`: `chat_queue.add_queue・dispatch_queue。根拠: 2027-01-02 の v0.492 の点検（前の回の Job の中で、次の送信を始めていた）。`（ファイルが無い）
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/maintenance/watchdog.py（dump_on_abort）`（ファイルが無い）
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/server.py。根拠: docs/ISSUES.md「本体が GIL を握ったまま止まり」。`（ファイルが無い）
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
@@ -13993,7 +13996,7 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
-| `distributed-work` | 5 | 9 |
+| `distributed-work` | 5 | 8 |
 | `features-registry` | 16 | 37 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
@@ -14002,7 +14005,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 163 |
+| `models` | 25 | 162 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 60 |
 | `one-desk` | 10 | 0 |
@@ -14021,7 +14024,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 12 | 11 |
 | `web-egress` | 3 | 19 |
-| `workflows` | 36 | 97 |
+| `workflows` | 36 | 98 |
 
 試験の無い機能: なし
 
