@@ -168,10 +168,11 @@ def only_these_devices(patch, devices) -> None:
 
 
 @pytest.fixture(autouse=True)
-def _no_node_rounds(monkeypatch):
+def _no_node_rounds():
     """`client` のアプリは、試験の終わりまで同じプロセスで動き続ける。その 30 秒ごとの機械の見張り（nodes.health_loop）が、
     別の試験の偽の機械にも重なって手を出し、電源を切る頼みが 2 回になった（2027-01-01 の CI）・試験が付けた「ゲーム中」の印が消えた
-    （2027-01-02 の CI）。全部の試験で、裏の見回りだけを休ませる。試験が自分で回す health_loop と probe は、そのまま動く。"""
+    （2027-01-02 の CI）。全部の試験で、裏の見回りだけを休ませる。試験が自分で回す health_loop と probe は、そのまま動く。
+    差し替えは自分の道具でする（共通の monkeypatch を先に使うと、戻す順番が変わり、os.stat などを差し替えた試験が片付けで落ちる）。"""
     import sys
     import threading
 
@@ -183,8 +184,10 @@ def _no_node_rounds(monkeypatch):
     def skip(real):
         return lambda: rest() if sys._getframe(1).f_code is nodes.health_loop.__code__ and threading.current_thread() is not threading.main_thread() else real()
 
-    monkeypatch.setattr(nodes, "probe_all", skip(nodes.probe_all))
-    monkeypatch.setattr(node_ops, "idle_tick", skip(node_ops.idle_tick))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(nodes, "probe_all", skip(nodes.probe_all))
+        patch.setattr(node_ops, "idle_tick", skip(node_ops.idle_tick))
+        yield
 
 
 class _LoggerTable(dict):
