@@ -200,3 +200,63 @@
 .hb[data-view="mobile"] .hb-cap a { display: inline-flex; align-items: center; min-height: 44px; margin-block: -14px; padding-inline: 4px; }
 @container hm (min-width: 640px) { .hb[data-view="mobile"] .hb-strip { display: grid; grid-template-columns: 1fr 1fr; } .hb[data-view="mobile"] .hb-cell + .hb-cell { border-left: 1px solid var(--lx-line); padding-left: 16px; } }
 @media (max-width: 359px) { .hb[data-view="mobile"] { padding-inline: 10px; } .hb[data-view="mobile"] .hb-lead h2 { font-size: 17px; } .hb-mt { padding: 9px 6px 10px 8px; } }
+
+/* ---- 心配の要らない「切れている」機械は、警告の色にしない ---- */
+[data-state="unreachable"]:not([data-worry]) .hb-dot { border-color: var(--lx-ink-3); }
+.hb-uses { color: var(--lx-ink-2); white-space: normal; }
+.hb-muses { display: grid; gap: 2px; margin: 10px 2px 0; font-size: 12px; color: var(--lx-ink-2); }
+.hb-muses li { display: flex; align-items: baseline; gap: 7px; min-width: 0; } .hb-muses b { font-weight: 600; color: var(--lx-ink); flex: none; } .hb-muses span { min-width: 0; overflow-wrap: anywhere; }
+/* 作業が少ない時: 盤の高さを中身に合わせる（空白を広げない） */
+.hb-board.few { flex: 0 0 auto; } .hb-board.few .hb-lane { flex: 0 0 auto; }
+
+/* ---- 作業が無い時: 機械が主役（Fleet.tsx） ---- */
+.hf { flex: 1 0 auto; display: flex; flex-direction: column; gap: 14px; max-height: 760px; min-height: 0; }
+.hf-cards { position: relative; flex: 1 1 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); background: var(--lx-bg-2); border: 1px solid var(--lx-line); border-radius: var(--lx-r-panel); box-shadow: var(--lx-shadow-2); overflow: hidden; }
+.hf-card { display: flex; flex-direction: column; gap: 9px; padding: 18px 22px 16px; border-left: 1px solid var(--lx-line); min-width: 0; }
+.hf-card:first-child { border-left: 0; }
+.hf-card[data-state="gaming"] { background: linear-gradient(180deg, color-mix(in srgb, var(--m) 10%, transparent), transparent 50%); }
+.hf-stage { flex: 1 1 96px; min-height: 84px; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--m, var(--lx-ink-3)) 6%, transparent); }
+.hf-stage svg { width: auto !important; height: clamp(64px, 56%, 128px) !important; aspect-ratio: 1; }
+.hf-card:is([data-state="asleep"], [data-state="off"], [data-state="unreachable"]) .hf-stage { background: color-mix(in srgb, var(--lx-ink-3) 5%, transparent); }
+.hf-name { font-size: 17px; font-weight: 650; line-height: 1.25; margin-top: 4px; display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.hf-name button { all: unset; cursor: pointer; min-height: 28px; display: inline-flex; align-items: center; border-radius: 6px; } .hf-name button:hover { color: var(--lx-accent-ink); }
+.hf-name small { font-size: 11px; font-weight: 500; color: var(--lx-metal); }
+.hf-state { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 7px; font-size: 13px; color: var(--lx-ink-2); margin-top: -4px; } .hf-state span { color: var(--lx-ink-3); font-size: 12px; }
+.hf-note { font-size: 12px; color: var(--lx-ink-3); line-height: 1.5; }
+.hf-uses { display: grid; gap: 3px; font-size: 12px; color: var(--lx-ink); line-height: 1.45; }
+.hf-uses li { padding-left: 10px; border-left: 2px solid color-mix(in srgb, var(--m, var(--lx-ink-3)) 60%, transparent); overflow-wrap: anywhere; }
+.hf-meters { display: grid; gap: 7px; font-size: 11px; color: var(--lx-ink-3); } .hf-meters:empty { display: none; }
+.hf-meters .hb-meter { grid-template-columns: 40px 1fr auto; }
+.hf-models { display: grid; gap: 3px; font-size: 12px; color: var(--lx-ink-3); }
+.hf-models li { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; } .hf-models code { color: var(--lx-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .hf-models .num, .hf-models .r { font-size: 11px; flex: none; }
+.hf-facts { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--lx-line); }
+.hf-traces { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.hf-trace { display: grid; gap: 2px; min-width: 0; } .hf-trace p { display: flex; justify-content: space-between; font-size: 11px; color: var(--lx-ink-3); } .hf-trace p .num { color: var(--lx-ink-2); }
+.hf-trace .hm-spark { height: 40px; margin: 0; flex: none; } .hf-trace .hm-spark.gpu { color: var(--m-1); } .hf-trace .hm-spark.net { color: var(--lx-ok); }
+.hf-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 4px; } .hf-acts:empty { display: none; }
+/* 1 台だけ: 左に機械、右に線を大きく */
+.hf[data-count="1"] .hf-card { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); grid-auto-rows: min-content; column-gap: 32px; align-content: start; }
+.hf[data-count="1"] .hf-card > * { grid-column: 1; } .hf[data-count="1"] .hf-stage { height: 150px; }
+.hf[data-count="1"] .hf-traces { grid-column: 2; grid-row: 1 / span 12; grid-template-columns: 1fr; align-self: stretch; } .hf[data-count="1"] .hf-trace { grid-template-rows: auto 1fr; } .hf[data-count="1"] .hf-trace .hm-spark { height: 100%; min-height: 90px; max-height: 200px; }
+/* 始める入口 */
+.hf-starts { flex: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.hf-start { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 58px; padding: 8px 14px; border: 1px solid var(--lx-line); border-radius: 12px; background: var(--lx-bg-2); transition: transform 140ms var(--lx-ease), border-color 140ms; }
+.hf-start:hover { border-color: var(--lx-line-2); } .hf-start:active { transform: scale(.98); }
+.hf-start-ico { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 9px; font-size: 16px; color: var(--lx-accent-ink); background: color-mix(in srgb, var(--lx-accent) 12%, transparent); }
+.hf-start-t { display: grid; min-width: 0; } .hf-start-t b { font-size: 13px; font-weight: 600; } .hf-start-t span { font-size: 11px; color: var(--lx-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hf-start-go { font-size: 14px; color: var(--lx-ink-3); }
+/* スマホ: 機械を縦に、絵は左 */
+.hb[data-view="mobile"] .hf { max-height: none; gap: 12px; }
+.hb[data-view="mobile"] .hf-cards { grid-template-columns: minmax(0, 1fr); }
+.hb[data-view="mobile"] .hf-card, .hb[data-view="mobile"] .hf[data-count="1"] .hf-card { display: grid; grid-template-columns: 64px minmax(0, 1fr); column-gap: 14px; row-gap: 8px; padding: 14px 14px 14px; border-left: 0; border-top: 1px solid var(--lx-line); }
+.hb[data-view="mobile"] .hf-card:first-child { border-top: 0; }
+.hb[data-view="mobile"] .hf-card > * { grid-column: 1 / -1; }
+.hb[data-view="mobile"] .hf-stage { grid-column: 1; grid-row: 1 / span 2; height: 64px; min-height: 0; flex: none; }
+.hb[data-view="mobile"] .hf-stage svg { height: 44px !important; }
+.hb[data-view="mobile"] .hf-name { grid-column: 2; margin-top: 4px; align-self: end; font-size: 16px; } .hb[data-view="mobile"] .hf-state { grid-column: 2; margin-top: 0; align-self: start; }
+.hb[data-view="mobile"] .hf-name button { min-height: 44px; margin: -10px 0; }
+.hb[data-view="mobile"] .hf[data-count="1"] .hf-traces { grid-column: 1 / -1; grid-row: auto; grid-template-columns: 1fr 1fr; } .hb[data-view="mobile"] .hf[data-count="1"] .hf-trace .hm-spark { height: 40px; min-height: 0; }
+.hb[data-view="mobile"] .hf-acts .hb-btn { min-height: 44px; }
+.hb[data-view="mobile"] .hf-starts { grid-template-columns: 1fr 1fr; gap: 8px; } .hb[data-view="mobile"] .hf-start { padding: 8px 10px; gap: 9px; grid-template-columns: 30px minmax(0, 1fr); } .hb[data-view="mobile"] .hf-start-go { display: none; } .hb[data-view="mobile"] .hf-start-ico { width: 30px; height: 30px; }
+/* ニュースの流れる 1 行: 頭から読めるよう、左の端はぼかして切る */
+.hm-news .nwh-telop [data-marquee] { mask-image: linear-gradient(90deg, transparent, #000 12px); } .hm-news .nwh-telop [data-inner] { padding-left: 12px; }

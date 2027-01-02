@@ -74,7 +74,7 @@ test("見出し: 待っている事 → つながらない → 進行中 → 静
   assert.equal(leadOf(base).ask, "範囲は？");
   assert.equal(leadOf({ ...base, attention: [{ title: "承認", to: "/a", act: "確認" }], attentionTotal: 1 }).action.to, "/a");
   assert.equal(leadOf({ ...base, attention: [{ title: "a", to: "/a", act: "開く" }], attentionTotal: 3 }).action.to, null);
-  const down = buildBoard([machine("local"), machine("pc", { state: "unreachable", name: "推論 PC" })], [work("c", "local", 1, [], null)], {}, NOW);
+  const down = buildBoard([machine("local"), machine("pc", { state: "unreachable", name: "推論 PC", role: "standby" })], [work("c", "local", 1, [], null)], {}, NOW);
   assert.equal(leadOf({ ...base, board: down, running: 1 }).title, "推論 PC につながりません");
   const calm = leadOf({ ...base, board: buildBoard(three, [], {}, NOW), running: 0 });
   assert.equal(calm.title, "静かです");
@@ -96,4 +96,27 @@ test("機械の外で動く物・出し切れない枝・配る先が未定", as
   assert.equal(b.tracks.t.more, 28);
   assert.match(trackMeta(b.tracks.t, NOW).tail, /ほか 28$/);
   assert.equal(trackMeta(b.tracks.b, NOW, "Mac mini").machine, "OpenRouter");
+});
+
+test("電源が切れているだけの機械は警告にしない。作業が残る時と、起こせない控えが答えない時だけ警告", async () => {
+  const { leadOf, downWorry, stateText } = await import("./model.ts");
+  const mk = (over) => three.map((m) => ({ ...m, state: "ready", role: m.id === "pc" ? "standby" : m.id === "game" ? "gaming" : "command", ...(over[m.id] ?? {}) }));
+  const lead = (ms, w = [], standby = null) => leadOf({ attention: [], attentionTotal: 0, board: buildBoard(ms, w, {}, NOW), running: w.length, startTo: "/assistant", standby });
+  // ゲーム用の機械がつながらない → 静か
+  const game = mk({ game: { state: "unreachable" } });
+  assert.equal(lead(game).tone, "calm");
+  assert.equal(stateText(game[2], false), "切れているか、離れています");
+  // 起こせる控えが寝ている・つながらない → 静か
+  assert.equal(lead(mk({ pc: { state: "unreachable", can_wake: true } })).tone, "calm");
+  assert.equal(lead(mk({ pc: { state: "off", can_wake: true } })).tone, "calm");
+  // 起こせない控えが答えない → 警告
+  const pc = mk({ pc: { state: "unreachable", can_wake: false } });
+  assert.equal(lead(pc).tone, "warn");
+  assert.equal(downWorry(pc[1], new Set()), true);
+  // 動いている作業が残っている機械がつながらない → 警告
+  assert.equal(lead(game, [work("t", "game", NOW - 600)]).tone, "warn");
+  // 写しが滞っている → 警告
+  assert.match(lead(mk({}), [], { active: "local", standby: "pc", copied_at: NOW - 9e5, state: "late" }).title, /写しが遅れています/);
+  // 動いている機械は、作業が無くても理由を添える
+  assert.match(lead(mk({ pc: { state: "working", uses: ["端末で動いている作業 9 件"] } })).sub, /使われています/);
 });

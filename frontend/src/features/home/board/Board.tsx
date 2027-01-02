@@ -11,33 +11,39 @@ import { MachineIcon } from "../../machines/MachineIcon";
 import { WakeButton } from "../../machines/MachineParts";
 import { HomeIcon, type HomeIconName } from "../icons";
 import { laneColumns, MobileGraph, PcGraph } from "./Graph";
-import { agoText, ROLE_LABEL, sinceText, spanText, STATE_LABEL, trackMeta, type Board, type HomeMachine, type HomeStandby, type Lane, type Track } from "./model";
+import { agoText, busyMachines, downWorry, ROLE_LABEL, sinceText, spanText, STATE_LABEL, trackMeta, type Board, type HomeMachine, type HomeStandby, type Lane, type Track } from "./model";
 import { BigTraces } from "./Traces";
 
 const GB = 1024 ** 3;
 const KIND_ICON: Record<string, HomeIconName> = { chat: "chat", team: "team", code: "code", command: "term", terminal: "term", media: "image", tool: "bolt", workflow: "bolt", lent: "cloud", part: "branch" };
 const gbOf = (mb: number) => Math.round(mb / 1024);
 
-function Meter({ label, ratio, text }: { label: string; ratio: number; text: string }) {
+export function Meter({ label, ratio, text }: { label: string; ratio: number; text: string }) {
   return <div className="hb-meter"><span>{label}</span><i><b style={{ transform: `scaleX(${Math.max(0, Math.min(1, ratio)).toFixed(3)})` }} /></i><span className="num">{text}</span></div>;
 }
-/** 要約の値（ほかの機械。5 に丸めてある） */
-function Meters({ m }: { m: HomeMachine }) {
+/** 要約の値（ほかの機械。5 に丸めてある）。値が無い行は出さない。full は CPU とメモリも。 */
+export function Meters({ m, full }: { m: HomeMachine; full?: boolean }) {
+  const vram = m.gpu?.vram_total_mb ? <Meter label="VRAM" ratio={(m.gpu.vram_used_mb ?? 0) / m.gpu.vram_total_mb} text={`${gbOf(m.gpu.vram_used_mb ?? 0)}/${gbOf(m.gpu.vram_total_mb)} GB`} /> : null;
+  const mem = m.memory?.total_mb ? <Meter label="メモリ" ratio={m.memory.used_mb / m.memory.total_mb} text={`${gbOf(m.memory.used_mb)}/${gbOf(m.memory.total_mb)} GB`} /> : null;
   return <>
     {m.gpu?.busy != null && <Meter label="GPU" ratio={m.gpu.busy / 100} text={`${Math.round(m.gpu.busy)}%`} />}
-    {m.gpu?.vram_total_mb ? <Meter label="VRAM" ratio={(m.gpu.vram_used_mb ?? 0) / m.gpu.vram_total_mb} text={`${gbOf(m.gpu.vram_used_mb ?? 0)}/${gbOf(m.gpu.vram_total_mb)} GB`} />
-      : m.memory ? <Meter label="メモリ" ratio={m.memory.used_mb / m.memory.total_mb} text={`${gbOf(m.memory.used_mb)}/${gbOf(m.memory.total_mb)} GB`} /> : null}
+    {vram}
+    {full && m.cpu != null && <Meter label="CPU" ratio={m.cpu / 100} text={`${Math.round(m.cpu)}%`} />}
+    {(full || !vram) && mem}
   </>;
 }
 /** この機械の値（メトリクスの WebSocket。届くまでは要約の値） */
-function HereMeters({ m }: { m: HomeMachine }) {
+export function HereMeters({ m, full }: { m: HomeMachine; full?: boolean }) {
   const gpu = useMetrics((s) => s.latest?.gpu);
   const mem = useMetrics((s) => s.latest?.memory);
-  if (!gpu && !mem) return <Meters m={m} />;
+  const cpu = useMetrics((s) => s.latest?.cpu.percent);
+  if (!gpu && !mem) return <Meters m={m} full={full} />;
+  const vram = gpu?.vram_used_bytes != null && gpu.vram_total_bytes ? <Meter label="VRAM" ratio={gpu.vram_used_bytes / gpu.vram_total_bytes} text={`${Math.round(gpu.vram_used_bytes / GB)}/${Math.round(gpu.vram_total_bytes / GB)} GB`} /> : null;
   return <>
     {gpu?.utilization_percent != null && <Meter label="GPU" ratio={gpu.utilization_percent / 100} text={`${Math.round(gpu.utilization_percent)}%`} />}
-    {gpu?.vram_used_bytes != null && gpu.vram_total_bytes ? <Meter label="VRAM" ratio={gpu.vram_used_bytes / gpu.vram_total_bytes} text={`${Math.round(gpu.vram_used_bytes / GB)}/${Math.round(gpu.vram_total_bytes / GB)} GB`} />
-      : mem ? <Meter label="メモリ" ratio={mem.percent / 100} text={`${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`} /> : null}
+    {vram}
+    {full && cpu != null && <Meter label="CPU" ratio={cpu / 100} text={`${Math.round(cpu)}%`} />}
+    {(full || !vram) && mem ? <Meter label="メモリ" ratio={mem.percent / 100} text={`${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`} /> : null}
   </>;
 }
 const tileLoad = (m: HomeMachine) => (m.gpu?.busy ?? m.cpu ?? 0) / 100;
@@ -49,7 +55,7 @@ function HereBar({ m }: { m: HomeMachine }) {
 const Fact = ({ k, children }: { k: string; children: ReactNode }) => <div className="hb-kv"><span>{k}</span><span className="num">{children}</span></div>;
 
 /** 開いたこの機械の細かい値: 温度とファン・CPU・メモリ・通信・電力・稼働。 */
-function HereFacts() {
+export function HereFacts() {
   const m = useMetrics((s) => s.latest);
   const boot = useHomeSummary(selectHost).data?.boot_time;
   const mac = useIsMac();
@@ -70,7 +76,7 @@ function HereFacts() {
   </>;
 }
 
-const standbyText = (s: HomeStandby | null, now: number) => (!s || s.state === "none" ? "" : s.state === "late" ? "写しが遅れています" : s.copied_at ? `写し ${agoText(s.copied_at, now)}` : "");
+export const standbyText = (s: HomeStandby | null, now: number) => (!s || s.state === "none" ? "" : s.state === "late" ? "写しが遅れています" : s.copied_at ? `写し ${agoText(s.copied_at, now)}` : "");
 const modelLine = (m: HomeMachine) => { const x = m.models[0]; return x ? { id: x.id, rest: [m.models.length > 1 ? `ほか ${m.models.length - 1}` : "", m.slots.total ? `並列 ${m.slots.busy}/${m.slots.total}` : ""].filter(Boolean).join("　") } : null; };
 
 /** 押して開いた機械の中身（PC は機械の欄の中、スマホは板の下）。 */
@@ -122,23 +128,27 @@ const layoutKeyOf = (board: Board, openId: string | null) => `${board.lanes.map(
 export function PcBoard({ board, standby, now, openId, onOpen }: BoardProps) {
   const host = useRef<HTMLElement>(null);
   const one = board.lanes.length === 1;
+  const busy = busyMachines(board);
+  const few = Object.keys(board.tracks).length <= 3;      // 作業が少ない時は、列を畳まず、盤の高さを中身に合わせる
   return (
-    <section className={`hb-board ${one ? "one" : ""}`} ref={host} aria-label="機械と作業" data-testid="home-board">
+    <section className={`hb-board ${one ? "one" : ""} ${few && !one ? "few" : ""}`} ref={host} aria-label="機械と作業" data-testid="home-board">
       <div className="hb-axis"><span>{one ? "この機械" : "機械"}</span><span className="hb-ax-g" data-graph-col>{board.oldest != null && <span>{agoText(board.oldest, now)}</span>}</span><span className="hb-ax-now">いま</span></div>
       {board.lanes.map((lane) => {
-        const m = lane.machine, open = openId === m.id, fold = !one && !open && lane.tracks.length === 0;
+        const m = lane.machine, open = openId === m.id, fold = !one && !few && !open && lane.tracks.length === 0;
+        const worry = downWorry(m, busy), label = m.state === "unreachable" && !worry ? "切れている" : STATE_LABEL[m.state], uses = m.state === "working" && !busy.has(m.id) ? m.uses.join("・") : "";
         const since = sinceText(m, now), model = modelLine(m), copy = m.role === "standby" && m.state !== "unreachable" ? standbyText(standby, now) : "";
         return (
-          <div key={m.id} className={`hb-lane ${fold ? "fold" : ""}`} data-m={m.id} data-m-slot={lane.slot || undefined} data-state={m.state} style={slotStyle(lane)} data-testid="home-lane">
+          <div key={m.id} className={`hb-lane ${fold ? "fold" : ""}`} data-m={m.id} data-m-slot={lane.slot || undefined} data-state={m.state} data-worry={worry ? "1" : undefined} style={slotStyle(lane)} data-testid="home-lane">
             <div className="hb-mhead">
               <button type="button" className="hb-mbtn" aria-expanded={open} onClick={() => onOpen(open ? null : m.id)} data-testid={`home-machine-${m.id}`}
-                aria-label={`${m.name}（${STATE_LABEL[m.state]}）。押すと${open ? "閉じます" : "詳しい値を開きます"}`}>
+                aria-label={`${m.name}（${label}）。押すと${open ? "閉じます" : "詳しい値を開きます"}`}>
                 <span data-anchor={m.id} className="hb-mdraw"><MachineIcon shape={machineShape(m)} state={m.state} size={fold ? 28 : one ? 64 : 48} /></span>
                 <span className="hb-mname">{m.name}{ROLE_LABEL[m.role] && <small>{ROLE_LABEL[m.role]}</small>}</span>
-                <span className="hb-mstate"><i className="hb-dot" />{STATE_LABEL[m.state]}{fold && since ? <span className="hb-since">{since}</span> : null}</span>
+                <span className="hb-mstate"><i className="hb-dot" />{label}{fold && (uses || since) ? <span className="hb-since">{uses || since}</span> : null}</span>
               </button>
               {!fold && <div className="hb-mmeta">
                 {since && <div className="hb-mline">{since}</div>}
+                {uses && <div className="hb-mline hb-uses" data-testid="home-uses">{uses}</div>}
                 {m.here ? <HereMeters m={m} /> : <Meters m={m} />}
                 {model && <div className="hb-mline"><code>{model.id}</code>{model.rest ? `　${model.rest}` : ""}</div>}
                 {copy && <div className="hb-mline">{copy}</div>}
@@ -169,20 +179,24 @@ export function MobileBoard({ board, standby, now, openId, onOpen, narrow }: Boa
   const open = board.lanes.find((l) => l.machine.id === openId)?.machine;
   const name = Object.fromEntries(board.lanes.map((l) => [l.machine.id, l.machine.name]));
   const rail = laneColumns(board, narrow).rail;
+  const busy = busyMachines(board);
+  const idle = board.lanes.filter((l) => l.machine.state === "working" && !busy.has(l.machine.id) && l.machine.uses.length > 0);
   return (
     <section className="hb-mboard" ref={host} aria-label="機械と作業" data-testid="home-board" style={{ "--railw": `${rail}px` } as CSSProperties}>
       <div className={`hb-mtiles ${many ? "" : "one"}`} style={{ "--m-count": board.lanes.length } as CSSProperties} data-graph-col>
         {board.lanes.map((lane) => { const m = lane.machine; return (
           <button key={m.id} type="button" className="hb-mt" data-m-slot={lane.slot || undefined} data-state={m.state} aria-expanded={openId === m.id} onClick={() => onOpen(openId === m.id ? null : m.id)}
-            data-testid={`home-machine-${m.id}`} aria-label={`${m.name}（${STATE_LABEL[m.state]}）。押すと${openId === m.id ? "閉じます" : "詳しい値を開きます"}`}>
+            data-worry={downWorry(m, busy) ? "1" : undefined}
+            data-testid={`home-machine-${m.id}`} aria-label={`${m.name}（${m.state === "unreachable" && !downWorry(m, busy) ? "切れている" : STATE_LABEL[m.state]}）。押すと${openId === m.id ? "閉じます" : "詳しい値を開きます"}`}>
             <span data-anchor={m.id} className="hb-mdraw"><MachineIcon shape={machineShape(m)} state={m.state} size={many ? 34 : 44} /></span>
             <span className="hb-mname">{m.name}</span>
-            <span className="hb-mstate"><i className="hb-dot" />{STATE_LABEL[m.state]}</span>
+            <span className="hb-mstate"><i className="hb-dot" />{m.state === "unreachable" && !downWorry(m, busy) ? "切れている" : STATE_LABEL[m.state]}</span>
             <span className="hb-bar">{m.here ? <HereBar m={m} /> : <b style={{ transform: `scaleX(${Math.min(1, tileLoad(m)).toFixed(2)})` }} />}</span>
           </button>
         ); })}
         {open && <div data-m-slot={board.lanes.find((l) => l.machine.id === open.id)?.slot || undefined}><MachineDetail m={open} standby={standby} now={now} full /></div>}
       </div>
+      {idle.length > 0 && <ul className="hb-muses" data-testid="home-uses">{idle.map((l) => <li key={l.machine.id} data-m-slot={l.slot || undefined}><i className="hb-dot" /><b>{l.machine.name}</b><span>{l.machine.uses.join("・")}</span></li>)}</ul>}
       <div className="hb-mwork">
         {board.works.flatMap((w) => [w.id, ...w.parts]).map((id) => { const t = board.tracks[id]; return (
           <Link key={id} to={t.to} className={`hb-row ${rowClass(t)}`} data-t={id} data-testid="home-track" aria-label={rowLabel(t)}>

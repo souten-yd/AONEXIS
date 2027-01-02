@@ -12,6 +12,7 @@ import { useMetrics } from "../../stores";
 import { ActivityCard } from "./ActivityCard";
 import { AttentionCard } from "./AttentionCard";
 import { MobileBoard, PcBoard } from "./board/Board";
+import { Fleet } from "./board/Fleet";
 import { Lead, useLead } from "./board/Lead";
 import { Strip } from "./board/Strip";
 import { useBoard, useMinute } from "./board/useBoard";
@@ -42,7 +43,8 @@ export default function NewHomePage() {
   const expert = useExpert();
   const now = useMinute();
   const { board, standby, running } = useBoard(now);
-  const { lead, total, loaded } = useLead(board, running);
+  const { lead, total, loaded } = useLead(board, running, standby);
+  const empty = Object.keys(board.tracks).length === 0;      // 作業が 1 つも無い時は、機械そのものを主役にする
   const [openId, setOpenId] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const here = board.lanes.find((l) => l.machine.here)?.machine.id ?? null;
@@ -51,10 +53,11 @@ export default function NewHomePage() {
   return (
     <div className="hm" ref={root} data-testid="new-home">
       <PageHeader title="Home" className="mb-0" actions={<><LiveState /><ExpertSwitch /></>} />
-      <div className="hb" data-view={pc ? "pc" : "mobile"} data-tone={lead.tone} data-machines={board.lanes.length} data-active={board.active ? "1" : "0"} data-testid="home-grid">
+      <div className="hb" data-view={pc ? "pc" : "mobile"} data-tone={lead.tone} data-machines={board.lanes.length} data-active={board.active ? "1" : "0"} data-empty={empty ? "1" : undefined} data-testid="home-grid">
         <Lead lead={lead} total={total} loaded={loaded} board={board} listOpen={listOpen} onToggleList={() => setListOpen((v) => !v)} />
         {showList && <div className="hm-home hb-detail hb-list" data-state="attention" data-testid="home-attention-wrap"><AttentionCard /></div>}
-        {pc ? <PcBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
+        {empty ? <Fleet board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
+          : pc ? <PcBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
           : <MobileBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} narrow={narrow} />}
         <Strip board={board} pc={pc} />
         {(showHere || expert || !pc) && (

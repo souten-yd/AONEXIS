@@ -35,8 +35,9 @@ const small = (page: Page) => page.evaluate(() => [...document.querySelectorAll<
   return r.width > 0 && !el.closest(".hm-card") && (r.height < 43.5 || r.width < 43.5);
 }).map((el) => `${el.textContent?.trim().slice(0, 14)} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`));
 
-const HEAD: Record<BoardState, string> = { busy: "質問が 1 件、待っています", quiet: "静かです", down: "推論 PC につながりません", single: "2 つの作業が進行中" };
-const TRACKS: Record<BoardState, number> = { busy: 7, quiet: 5, down: 4, single: 4 };
+type Full = "busy" | "quiet" | "down" | "single";
+const HEAD: Record<Full, string> = { busy: "質問が 1 件、待っています", quiet: "静かです", down: "推論 PC につながりません", single: "2 つの作業が進行中" };
+const TRACKS: Record<Full, number> = { busy: 7, quiet: 5, down: 4, single: 4 };
 const VIEWS = [[1440, 900], [390, 844], [320, 568]] as const;
 
 for (const state of ["busy", "quiet", "down", "single"] as const) for (const [w, h] of VIEWS) for (const scheme of ["dark", "light"] as const) {
@@ -66,7 +67,7 @@ for (const state of ["busy", "quiet", "down", "single"] as const) for (const [w,
     if (state === "quiet") { await expect(page.getByTestId("home-status-btn")).toHaveText("作業を始める"); await expect(page.getByTestId("home-graph").locator(".hb-halo, .hb-comet")).toHaveCount(0); }
     if (state === "single") await expect(page.getByTestId("home-traces")).toBeVisible();
     await expect(page.getByTestId("home-ai").getByRole("link", { name: /早見表/ })).toHaveAttribute("href", "/settings/ai-map");
-    const shot = SHOTS && ({ "busy-1440-dark": "pc-1440-dark-busy", "busy-390-dark": "iphone-390-dark-busy", "quiet-1440-light": "pc-1440-light-quiet", "down-320-dark": "iphone-320-dark-down", "single-1440-dark": "pc-1440-dark-single" } as Record<string, string>)[`${state}-${w}-${scheme}`];
+    const shot = SHOTS && ({ "busy-1440-dark": "work3-pc", "busy-390-dark": "work3-phone", "quiet-1440-light": "pc-1440-light-quiet", "down-320-dark": "iphone-320-dark-down", "single-1440-dark": "pc-1440-dark-single" } as Record<string, string>)[`${state}-${w}-${scheme}`];
     if (shot) await page.screenshot({ path: `${SHOTS}/${shot}.png`, fullPage: w < 1024 });
   });
 }
@@ -183,5 +184,61 @@ test("盤: 本物の要約（作り物なし・機械 1 台の使い捨ての AO
     await page.getByTestId("home-machine-local").click();
     await expect(page.getByTestId("home-machine-detail")).toBeVisible();
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  }
+});
+
+// 作業が 1 つも無い時（2027-01-02 利用者の普段の姿）: 空の大きな枠を出さず、機械そのものを主役にする。
+for (const [w, h, scheme] of [[1440, 900, "dark"], [1440, 900, "light"], [390, 844, "dark"], [320, 568, "light"]] as const) {
+  test(`盤: 作業が無い時は機械が主役 ${w}x${h} ${scheme}`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    await open(page, w, h, scheme, { board: "idle" }, { motion: "calm" });
+    // 電源が切れているだけの機械は警告にしない
+    await expect(page.getByTestId("home-status-head")).toHaveText("静かです");
+    await expect(page.getByTestId("home-grid")).toHaveAttribute("data-tone", "calm");
+    await expect(page.getByTestId("home-machine-game")).toContainText("切れているか、離れています");
+    await expect(page.getByTestId("home-machine-game")).not.toHaveAttribute("data-worry", "1");
+    // 動いている機械は、作業が無くても理由を見せる
+    await expect(page.getByTestId("home-machine-pc")).toContainText("端末で動いている作業 2 件");
+    await expect(page.getByTestId("home-machine-pc")).toContainText("coder-32b");
+    await expect(page.getByTestId("home-machine-pc")).toContainText("CPU");
+    await expect(page.getByTestId("home-machine-pc")).toContainText("写し");
+    await expect(page.getByTestId("home-machine-game").locator(".hb-meter")).toHaveCount(0);      // 値の無い行は出さない
+    await expect(page.getByTestId("home-traces")).toBeVisible();                                    // この機械は直近の線も
+    await expect(page.getByTestId("home-graph")).toHaveCount(0);                                    // 行き先の無い線を描かない
+    await expect(page.getByTestId("home-track")).toHaveCount(0);
+    await expect(page.getByTestId("home-starts").getByRole("link", { name: /AI に聞く/ })).toHaveAttribute("href", "/assistant");
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    if (w >= 1024) {
+      expect(await scrolls(page), "PC はスクロールなし").toBeLessThanOrEqual(0);
+      // 枠の中に意味の無い空白を残さない: どの機械の枠も、絵の台と中身で高さを使い切る
+      const fill = await page.locator(".hf-card").evaluateAll((els) => els.map((el) => { const kids = [...el.children] as HTMLElement[]; const r = el.getBoundingClientRect(); return Math.round(r.bottom - Math.max(...kids.map((k) => k.getBoundingClientRect().bottom))); }));
+      for (const f of fill) expect(f, `枠の下の空き ${fill}`).toBeLessThanOrEqual(24);
+      const gap = await page.evaluate(() => document.querySelector("[data-testid=home-strip]")!.getBoundingClientRect().top - document.querySelector("[data-testid=home-starts]")!.getBoundingClientRect().bottom);
+      expect(gap, "入口と帯の間").toBeLessThan(120);
+    } else expect(await small(page), "押す所は 44px").toEqual([]);
+    const shot = SHOTS && ({ "1440-dark": "work0-pc", "390-dark": "work0-phone" } as Record<string, string>)[`${w}-${scheme}`];
+    if (shot) await page.screenshot({ path: `${SHOTS}/${shot}.png`, fullPage: w < 1024 });
+  });
+}
+
+test("盤: 作業が 1 件だけの時は、盤の高さを中身に合わせ、機械の列を畳まない（空白が画面の半分を占めない）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+    await open(page, w, h, "dark", { board: "one" }, { motion: "calm" });
+    await expect(page.getByTestId("home-status-head")).toHaveText("1 つの作業が 1 台で進行中");
+    await expect(page.getByTestId("home-track")).toHaveCount(1);
+    await expect(page.getByTestId("home-uses")).toContainText("端末で動いている作業 2 件");
+    await expect(page.getByTestId("home-graph").locator("path, line").first()).toBeAttached();      // 作業と一緒に初めて出た盤でも、枝が描かれる
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    if (w >= 1024) {
+      await expect(page.locator(".hb-lane.fold")).toHaveCount(0);
+      const m = await page.evaluate(() => { const b = document.querySelector("[data-testid=home-board]")!.getBoundingClientRect(); const l = [...document.querySelectorAll("[data-testid=home-lane]")].pop()!.getBoundingClientRect(); const s = document.querySelector("[data-testid=home-strip]")!.getBoundingClientRect(); return { inside: b.bottom - l.bottom, below: innerHeight - s.bottom }; });
+      expect(m.inside, "盤の中に空白を残さない").toBeLessThanOrEqual(2);
+      expect(m.below, "下の空白は画面の半分より小さい").toBeLessThan(h / 2);
+      expect(await scrolls(page)).toBeLessThanOrEqual(0);
+    }
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/work1-${w >= 1024 ? "pc" : "phone"}.png`, fullPage: w < 1024 });
   }
 });

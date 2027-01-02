@@ -18,10 +18,10 @@ export const snapshot = () => ({
 
 const LONG_TELOP = "とても長い 1 本目の見出しで、狭い画面では収まらず右から左へ流れていく必要がある文章です。さらにもう少しだけ長くして確実にはみ出させます。";
 
-export type BoardState = "busy" | "quiet" | "down" | "single";
+export type BoardState = "busy" | "quiet" | "down" | "single" | "idle" | "one";
 export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean; longTelop?: boolean; board?: BoardState; appsOk?: boolean }
 
-/** 盤の区画（machines・work）の作り物。忙しい（3 台・4 つに枝分かれ）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ。 */
+/** 盤の区画（machines・work）の作り物。idle = 作業が 1 つも無い（控えは端末の作業で動いていて、ゲーム用は電源が切れている）、one = 作業が 1 件だけ。忙しい（3 台・4 つに枝分かれ）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ。 */
 export function boardSections(state: BoardState) {
   const now = Math.floor(Date.now() / 1000);
   const ago = (m: number) => now - m * 60;
@@ -53,6 +53,13 @@ export function boardSections(state: BoardState) {
       { ...part("w-fix", "設定画面の不具合を直す", "local", 12, null, { progress: { done: 0, total: 2, text: "" } }), kind: "code", to: "/code?id=w-fix", branch: { repo: "app", name: "fix/settings", base: "main", changes: 4 },
         parts: [part("d-a", "原因を直す", "local", 10, null, { branch: { name: "fix/settings" }, progress: { done: 2, total: 5, text: "" } }), part("d-b", "手順を書き直す", "local", 6, null, { status: "queued", progress: { done: null, total: null, text: "順番待ち" } })] },
       { ...part("w-chat", "献立を考える", "local", 4, null, { progress: { done: null, total: null, text: "返事を書いています" } }), kind: "chat", to: "/assistant?c=2", parts: [] }] } };
+  }
+  if (state === "idle" || state === "one") {
+    return { machines: { standby, items: [{ ...mac, state: "ready", slots: { total: 4, busy: 0 }, uses: [] },
+      { ...pc, cpu: 10, gpu: { ...pc.gpu, busy: 5 }, slots: { total: 4, busy: 0 }, since: ago(1200), can_wake: true, uses: ["端末で動いている作業 2 件", "SSH で使っている人がいる"] },
+      { ...game, state: "unreachable", reason: "つながりません。電源が切れているか、離れています", seen_at: null, gpu: null, cpu: null, memory: null, models: [], slots: { total: 1, busy: 0 }, uses: [] }] },
+    work: state === "idle" ? { running: 0, waiting: 0, items: [] } : { running: 1, waiting: 0, items: [
+      { ...part("w-chat", "旅行の計画を相談", "local", 6, null, { progress: { done: null, total: null, text: "返事を書いています" } }), kind: "chat", to: "/assistant?c=1", parts: [] }] } };
   }
   if (state === "single") {
     return { machines: { standby: null, items: [{ ...mac, role: "node", gpu: { ...mac.gpu, busy: 75 }, memory: gb(47, 64), slots: { total: 4, busy: 3 } }] },

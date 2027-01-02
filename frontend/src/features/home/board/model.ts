@@ -175,22 +175,38 @@ export function trackMeta(t: Track, now: number, machine = ""): { machine: strin
 // ---- 見出し ----
 export interface LeadView { tone: "wait" | "warn" | "ok" | "calm"; title: string; ask: string; sub: string; action: { label: string; to: string | null } | null }
 
-/** いちばん上の 1 文。待っている事 → つながらない機械 → 進んでいる作業 → 静か、の順。 */
-export function leadOf(o: { attention: { title: string; to: string; act: string }[]; attentionTotal: number; board: Board; running: number; startTo: string }): LeadView {
+/** 動いている作業を持つ機械の id。 */
+export const busyMachines = (board: Board) => new Set(Object.values(board.tracks).filter((t) => isActive(t.status)).map((t) => t.machine));
+/** 答えない機械のうち、心配の要る物か。電源が切れているだけ（ゲーム用・起こせる機械・ふつうの機械）は心配しない。
+ *  心配するのは、動いている作業がその機械に残っている時と、控え・司令塔が起こせないのに答えない時だけ。 */
+export function downWorry(m: HomeMachine, busy: Set<string>): boolean {
+  if (m.here || !(m.state === "unreachable" || m.state === "asleep" || m.state === "off")) return false;
+  if (busy.has(m.id)) return true;
+  return m.state === "unreachable" && (m.role === "standby" || m.role === "command") && !m.can_wake;
+}
+/** 機械の様子の言葉。心配の要らない「つながらない」は、静かな言い方にする。 */
+export const stateText = (m: HomeMachine, worry: boolean) => (m.state === "unreachable" && !worry ? "切れているか、離れています" : STATE_LABEL[m.state]);
+
+/** いちばん上の 1 文。待っている事 → 心配の要る機械・滞った写し → 進んでいる作業 → 静か、の順。 */
+export function leadOf(o: { attention: { title: string; to: string; act: string }[]; attentionTotal: number; board: Board; running: number; startTo: string; standby?: HomeStandby | null }): LeadView {
   const ms = o.board.lanes.map((l) => l.machine);
   const tracks = Object.values(o.board.tracks);
-  const busy = new Set(tracks.filter((t) => isActive(t.status)).map((t) => t.machine)).size;
+  const busySet = busyMachines(o.board);
+  const busy = busySet.size;
   const bits: string[] = [];
   if (o.running > 0) bits.push(ms.length > 1 ? `${o.running} つの作業が ${busy} 台で進行中` : `${o.running} つの作業が進行中`);
-  for (const m of ms) if (!m.here && m.state === "asleep") bits.push(`${m.name} は寝ています`);
+  for (const m of ms) if (!m.here && m.state === "asleep" && !downWorry(m, busySet)) bits.push(`${m.name} は寝ています`);
   for (const m of ms) if (!m.here && m.state === "gaming") bits.push(`${m.name} はゲーム中`);
-  const down = ms.filter((m) => !m.here && m.state === "unreachable");
+  const down = ms.filter((m) => downWorry(m, busySet));
+  const late = o.standby?.state === "late" ? ms.find((m) => m.id === o.standby!.standby && !m.here && !down.includes(m)) : undefined;
   const sub = (skip = "") => bits.filter((b) => b !== skip).join("　");
   if (o.attentionTotal >= 2) return { tone: "wait", title: `${o.attentionTotal} 件が待っています`, ask: o.attention[0]?.title ?? "", sub: sub(), action: { label: "見る", to: null } };
   if (o.attentionTotal === 1 && o.attention[0]) return { tone: "wait", title: "1 件が待っています", ask: o.attention[0].title, sub: sub(), action: { label: o.attention[0].act, to: o.attention[0].to } };
   const asks = tracks.filter((t) => t.status === "waiting");
   if (asks.length) return { tone: "wait", title: `質問が ${asks.length} 件、待っています`, ask: asks[0].ask ?? asks[0].title, sub: sub(), action: { label: "答える", to: asks[0].to } };
   if (down.length) return { tone: "warn", title: `${down.map((m) => m.name).join("・")} につながりません`, ask: "", sub: sub(), action: null };
+  if (late) return { tone: "warn", title: `${late.name} への写しが遅れています`, ask: "", sub: sub(), action: null };
   if (o.running > 0) return { tone: "ok", title: bits[0], ask: "", sub: sub(bits[0]) || "待っていることはありません", action: null };
-  return { tone: "calm", title: "静かです", ask: "", sub: ["動いている作業はありません", ...bits].join("　"), action: { label: "作業を始める", to: o.startTo } };
+  const used = ms.filter((m) => m.state === "working" && m.uses.length).map((m) => `${m.name} は使われています`);
+  return { tone: "calm", title: "静かです", ask: "", sub: ["動いている作業はありません", ...used, ...bits].join("　"), action: { label: "作業を始める", to: o.startTo } };
 }

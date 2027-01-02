@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 39 件、画面: 31 本、API: 1230 本、ファイル: 1395 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
+- 機能: 39 件、画面: 31 本、API: 1230 本、ファイル: 1396 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 39・backend の試験 15・E2E 39 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -63,7 +63,7 @@
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 40 | 0 | 30 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 25 | 43 | 59 | 38 | 1 | 9 |
 | 通知（`alerts`） | - | 20 | 14 | 19 | 0 | 1 | 8 |
-| 画面の骨組み（`shell`） | `/` | 1 | 81 | 3 | 0 | 3 | 0 |
+| 画面の骨組み（`shell`） | `/` | 1 | 82 | 3 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -478,7 +478,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/`（`frontend/src/pages/Home.tsx`）
 - API（1 本）: `/home/summary`（1）
-- ファイル（81 件）: `backend/app/home/`（5）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（13）、`frontend/src/components/lux/`（1）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（18）、`frontend/src/features/home/board/`（8）、`frontend/src/features/lux/`（3）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（12）、`frontend/src/pages/`（1）、`frontend/src/styles/`（4）、`frontend/src/types/`（1）
+- ファイル（82 件）: `backend/app/home/`（5）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（13）、`frontend/src/components/lux/`（1）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（18）、`frontend/src/features/home/board/`（9）、`frontend/src/features/lux/`（3）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（12）、`frontend/src/pages/`（1）、`frontend/src/styles/`（4）、`frontend/src/types/`（1）
 - 試験（backend 3 件）: `test_home_machines.py`、`test_home_work.py`、`test_server_mode.py`
 - 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 

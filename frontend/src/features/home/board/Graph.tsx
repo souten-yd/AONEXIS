@@ -2,15 +2,17 @@
  *  測るのは、盤の中身か大きさが変わった時だけ。動くのは、進行中の線を流れる光と先端の脈だけ（transform と opacity）。 */
 import { useLayoutEffect, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { machineColor } from "../../machines/colors";
-import type { Board, Track } from "./model";
+import { busyMachines, downWorry, type Board, type Track } from "./model";
 
 interface Geo { w: number; h: number; rows: Record<string, { y: number; top: number; bottom: number }>; anchors: Record<string, { x: number; top: number; bottom: number }>; g0: number; g1: number; top: number; bot: number }
 
 function useGeo(host: RefObject<HTMLElement | null>, key: string): Geo | null {
   const [geo, setGeo] = useState<Geo | null>(null);
+  const [again, setAgain] = useState(0);
   useLayoutEffect(() => {
     const el = host.current;
-    if (!el) return;
+    // 盤が作業と一緒に初めて出る時は、親の要素がまだ付いていない（子の effect が先）。次のコマで測り直す
+    if (!el) { const id = requestAnimationFrame(() => setAgain((n) => n + 1)); return () => cancelAnimationFrame(id); }
     const measure = () => {
       const br = el.getBoundingClientRect();
       const rows: Geo["rows"] = {}, anchors: Geo["anchors"] = {};
@@ -26,12 +28,12 @@ function useGeo(host: RefObject<HTMLElement | null>, key: string): Geo | null {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [host, key]);
+  }, [host, key, again]);
   return geo;
 }
 
 const lineKind = (t: Track) => (t.status === "done" || t.status === "failed" ? "hb-g-done" : t.status === "queued" ? "hb-g-queued" : "");
-const spineKind = (state: string, used: boolean) => (state === "unreachable" ? "cut" : state === "asleep" || state === "off" ? "off" : used ? "on" : "");
+const spineKind = (state: string, used: boolean, worry = true) => (state === "unreachable" && worry ? "cut" : state === "unreachable" ? "off" : state === "asleep" || state === "off" ? "off" : used ? "on" : "");
 
 function Head({ t, x, y, color }: { t: Track; x: number; y: number; color: string }) {
   if (t.status === "running") return <g style={{ color }}><circle className="hb-halo" cx={x} cy={y} r="7" /><circle className="hb-n-run" cx={x} cy={y} r={t.trunk ? 6.5 : 5.5} /></g>;
@@ -68,7 +70,7 @@ export function PcGraph({ host, board, layoutKey }: { host: RefObject<HTMLElemen
   board.lanes.forEach((lane, i) => {
     if (!i) return;
     const a = geo.anchors[board.lanes[i - 1].machine.id], b = geo.anchors[lane.machine.id];
-    if (a && b && b.top - a.bottom > 8) lines.push(<line key={`sp${i}`} className={`hb-g-spine ${spineKind(lane.machine.state, lane.tracks.length > 0)}`} x1={a.x} y1={a.bottom + 3} x2={a.x} y2={b.top - 3} />);
+    if (a && b && b.top - a.bottom > 8) lines.push(<line key={`sp${i}`} className={`hb-g-spine ${spineKind(lane.machine.state, lane.tracks.length > 0, downWorry(lane.machine, busyMachines(board)))}`} x1={a.x} y1={a.bottom + 3} x2={a.x} y2={b.top - 3} />);
   });
   for (const w of board.works) {
     const t = board.tracks[w.id], row = geo.rows[w.id];
@@ -111,9 +113,9 @@ export function MobileGraph({ host, board, layoutKey, narrow }: { host: RefObjec
     const used = tracks.filter((t) => !t.trunk && t.machine === m.id && geo.rows[t.id]);
     const end = used.length ? Math.max(...used.map((t) => geo.rows[t.id].y)) : 0;      // その機械を使う最後の行で終わる
     const live = used.some((t) => t.end == null);
-    const kind = spineKind(m.state, used.length > 0);
-    guides.push(<path key={m.id} className={`hb-g-guide ${kind} ${live ? "" : "idle"}`} style={{ color: machineColor(lane.slot) }} d={`M${a.x} ${y0}C${a.x} ${y0 + 20} ${lx} ${y0 + 14} ${lx} ${fan}${end ? `V${end}` : "v6"}`} />);
-    if (!end) nodes.push(<circle key={`stub-${m.id}`} className="hb-n-ring" cx={lx} cy={fan + 6} r="2.5" />);
+    const kind = spineKind(m.state, used.length > 0, downWorry(m, busyMachines(board)));
+    if (!end) continue;      // 行き先の無い線（使っていない機械）は描かない
+    guides.push(<path key={m.id} className={`hb-g-guide ${kind} ${live ? "" : "idle"}`} style={{ color: machineColor(lane.slot) }} d={`M${a.x} ${y0}C${a.x} ${y0 + 20} ${lx} ${y0 + 14} ${lx} ${fan}V${end}`} />);
   }
   const slotOf = Object.fromEntries(board.lanes.map((l) => [l.machine.id, l.slot]));
   const colorOf = (t: Track) => machineColor(slotOf[t.machine]);
@@ -145,10 +147,10 @@ export function MobileGraph({ host, board, layoutKey, narrow }: { host: RefObjec
   return <svg className="hb-graph" aria-hidden data-testid="home-graph"><defs>{defs}</defs>{guides}{lines}{comets}{nodes}</svg>;
 }
 
-/** スマホの枝の列（機械ごとの横の位置）と、行の左の余白。320px では、使っている機械の列だけ描く。 */
+/** スマホの枝の列（機械ごとの横の位置）と、行の左の余白。使っている機械の列だけ描く（320px は間を詰める）。 */
 export function laneColumns(board: Board, narrow: boolean): { x: Record<string, number>; rail: number } {
   const used = new Set(Object.values(board.tracks).filter((t) => !t.trunk).map((t) => t.machine));
-  const ids = board.lanes.map((l) => l.machine.id).filter((id) => !narrow || used.has(id));
+  const ids = board.lanes.map((l) => l.machine.id).filter((id) => used.has(id));
   const first = narrow ? 34 : 38, pitch = narrow ? 14 : 15;
   return { x: Object.fromEntries(ids.map((id, i) => [id, first + i * pitch])), rail: first + Math.max(0, ids.length - 1) * pitch + 18 };
 }
