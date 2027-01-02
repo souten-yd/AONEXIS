@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 626 ファイル、7955 テスト（目的の未記入 7 ファイル）
+- backend: 626 ファイル、7957 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -3046,6 +3046,7 @@
 - `test_helper_command_is_fixed_display_on_off`
 - `test_helper_ready_checks_sudoers_for_both_commands_without_running_them`
 - `test_api_requires_permission_and_audits`
+- `test_the_manager_is_the_one_the_os_uses` — 目的: 画面を止める機能が、Ubuntu でも使える。評価: OS が決めている 1 つ（display-manager.service の本名）に決まり、無い・表に無い物なら決めない。
 - `test_privileged_helper_only_starts_or_stops_one_allowlisted_manager`
 - `test_sudoers_template_allows_only_display_on_and_off`
 
@@ -5200,6 +5201,7 @@
 - `test_a_box_only_touches_what_it_was_given` — 箱: 許した所に書け、外へ書けず、秘密もリンク越しに読めず、許した port だけへつながる。
 - `test_a_read_only_place_inside_a_writable_one_stays_read_only` — 書ける場所の中の「読むだけ」は、フォルダの名前を変えても外せない。
 - `test_nothing_is_left_running_after_a_box` — 親から離れた子も、箱が終わったら残らない。
+- `test_a_box_does_not_ask_the_os_for_its_proxy` — 目的: 箱の中のプログラムが、代理の設定を OS へ聞きに行かない。評価: 環境変数だけで答えが出る。頼んだ側が代理を決めていれば、それを変えない。
 - `test_a_pod_gives_its_boxes_private_dev_ports` — 関所つきの pod: 中継の port と、箱に割り当てた開発用の port だけへつながる。`/tmp` は専用の場所になる。
 - `test_a_unit_keeps_the_same_protection` — 一時の実行（Project Lab）: 書けるのは ReadWritePaths だけで、InaccessiblePaths は読めない。
 - `test_a_unit_stops_at_its_time_limit`
@@ -11751,7 +11753,7 @@
 
 ### frontend/e2e/display-settings.spec.ts
 
-目的: 目的: 設定 → 機能と拡張 → この PC の動き →「画面表示（RAM の解放）」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みで入ならスイッチが押せて、押すと PUT が出る／ 切った状態では「なし」「入にする」が分かる／320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-11-30）「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。実機の gdm は触らない（API は page.route で差し替え）。 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+目的: 目的: 設定 → 機能と拡張 → この PC の動き →「画面表示（RAM の解放）」の見え方を守る。 補助が未設定なら案内（./deck.sh service を 1 回）が出てスイッチは押せない／準備済みで入ならスイッチが押せて、押すと PUT が出る／ 切った状態では「なし」「入にする」が分かる／320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-11-30）「RAM の占有を解放するため、ディスプレイ表示の有効化／無効化を選択できるように」。実機の gdm は触らない（API は page.route で差し替え）。 撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
 
 - display settings: setup note and switch (${label}, ${scheme})
 
@@ -12731,7 +12733,7 @@
 
 ### frontend/e2e/server-mode.spec.ts
 
-目的: 目的: 設定 → 機能と拡張 → この PC の動き →「サーバーモード」の見え方を守る。 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、 注意（端末・Chrome が閉じる・tmux/SSH から）が読める／確かめて進むと PUT {enabled:true} が出て、前後の空き RAM が残る／ 試験の残りのプロセスがあれば「片付ける」の確かめの小窓が出る／Home の RAM の札に「サーバーモード」の印が出る／ 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 実機の systemd・デスクトップは触らない（API は page.route で差し替え）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
+目的: 目的: 設定 → 機能と拡張 → この PC の動き →「サーバーモード」の見え方を守る。 補助が未設定なら案内（./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、 注意（端末・Chrome が閉じる・tmux/SSH から）が読める／確かめて進むと PUT {enabled:true} が出て、前後の空き RAM が残る／ 試験の残りのプロセスがあれば「片付ける」の確かめの小窓が出る／Home の RAM の札に「サーバーモード」の印が出る／ 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 利用者の依頼（2026-12-03）「推論 PC の場合、サーバーモードに変更する機能をつけて。RAM 消費を極限まで減らしたい」。 実機の systemd・デスクトップは触らない（API は page.route で差し替え）。撮影: E2E_SHOT_DIR（無ければ playwright の出力先）。
 
 - server mode: setup note, confirm with warning, switch, cleanup (${label}, ${scheme})
 - server mode: Home RAM tile shows the mark
@@ -13302,8 +13304,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 899・試験 8795・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 469 件
+- 試験ファイル 899・試験 8797・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 411）
+- 対象が消えた試験（統廃合の候補）: 471 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13429,6 +13431,7 @@
   - `backend/tests/test_desk.py`: `chat_persist.list_conversations。根拠: 2027-01-01 利用者「なんか二つあるのは何で？」。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
+  - `backend/tests/test_display_power.py`: `本体（manager_unit）と特権補助（_display_manager）。根拠: 実機の Ubuntu には gdm の別名 gdm3 と、使っていない lightdm も読み込まれていて、 1 つずつ数えると 3 つになり、「見つかりません」で一度も押せなかった（2027-01-02）。`（ファイルが無い）
   - `backend/tests/test_feature_auto_update.py`: `file:backend/app/features/auto_update.py（awaited）。根拠: 2027-01-02 の通しの試しで、10 分後に更新がある機械が自動で眠った。`（ファイルが無い）
   - `backend/tests/test_feature_auto_update.py`: `file:backend/app/models_mgmt/node_status.py（lent_out）。根拠: 2027-01-02 の通しの試し。起きて 1 分以内に更新の判断が走った。`（ファイルが無い）
   - `backend/tests/test_feature_auto_update.py`: `feature_auto_update_loop。評価: 更新を許した起動と本番だけが、時刻の判断まで進む。`（ファイルが無い）
@@ -13467,6 +13470,7 @@
   - `backend/tests/test_llama_runtime.py`: `llama.start_instance の起動直後の見張り。`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
+  - `backend/tests/test_mac_sandbox.py`: `mac_tool の podman run。根拠: Python は代理の環境変数が 1 つも無いと OS の設定を読みに行く。箱の中でその返事が来ず、試験 1 組が止まり続けた（2027-01-02）。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `feature:chat`（feature の一覧に無い（消えた・改名した））
