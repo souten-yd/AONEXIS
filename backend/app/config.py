@@ -63,6 +63,8 @@ class SecurityConfig(BaseModel):
     api_rate_limit_per_minute: int = Field(default=5000, ge=60, le=100_000)
     download_rate_limit_per_minute: int = Field(default=300, ge=10, le=10_000)
     websocket_rate_limit_per_minute: int = Field(default=300, ge=10, le=10_000)
+    # 送られて来る本文の、ふつうの口の上限（MB）。大きい物を受ける口は security/body_limit.py の表。0 は上限なし（表も効かない）
+    max_body_mb: int = Field(default=2, ge=0, le=4096)
     # 開発する箱（OpenCode・Nexarch の担い手・作業場）1 つのメモリの上限（GB）。0 は自動（この機械の 1/3。8 GB より小さくしない）
     box_memory_gb: float = Field(default=0, ge=0, le=1024)
 

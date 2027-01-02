@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 626 ファイル、7950 テスト（目的の未記入 7 ファイル）
+- backend: 627 ファイル、7957 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -1223,6 +1223,18 @@
 - `test_after_run_refuses_secret_like_values`
 - `test_swarm_finish_run_transitions`
 - `test_runner_hooks_are_empty_for_readonly_or_no_tools`
+
+### backend/tests/test_body_limit.py
+
+目的: 送られて来る本文の大きさの上限と、422 の答え。 目的: ログインしていない人の大きな本文で、メモリと置き場が埋まらない。添付・Files・LLM の長い文脈・写し・Add-on への中継は、今までどおり通る。 評価: 長さを名乗る物は 1 バイトも読まずに、名乗らない物は上限を超えた所で 413。大きい物を受ける口は、口の側の上限より先に断られない。 本体の口を全部並べ、ファイルを受ける口・本文をそのまま読む口が、表か「小さい」の一覧にある。422 の答えに、送った値が無い。 対象: file:backend/app/security/body_limit.py, file:backend/app/main.py, config:security.max_body_mb 根拠: 2027-01-02 の守りの見直し
+
+- `test_a_large_body_is_refused_before_it_is_read`
+- `test_ordinary_bodies_pass_and_a_disconnect_is_left_alone`
+- `test_the_inside_sees_a_cut_and_a_started_answer_is_not_rewritten` — 上限を超えたとき、中は「途中で切れた」と見て後始末をする。もう返し始めた答えに、413 を重ねない。
+- `test_the_limit_can_be_changed_and_turned_off`
+- `test_the_places_that_take_large_things_are_wide_enough`
+- `test_every_place_that_takes_files_or_raw_bodies_is_known` — 口を足した人が、大きい物を受けることを表へ書き忘れない。
+- `test_the_422_answer_does_not_hold_what_was_sent`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -11098,7 +11110,7 @@
 
 ### frontend/e2e/access-management.spec.ts
 
-目的: 目的: 設定の「ユーザーとロール」で、カスタム役割の作成と利用者の管理が画面から行え、モバイルでもデスクトップで も崩れない。 評価: 役割を作り、利用者を作成・更新して一覧に反映される。横にはみ出さない（モバイル・デスクトップ幅）。 対象: feature:auth-access, file:frontend/e2e/access-management.spec.ts
+目的: 目的: 設定の「ユーザーとロール」で、カスタム役割の作成と利用者の管理が画面から行え、モバイルでもデスクトップで も崩れない。端末の権限が管理者と同じ力であることが、選ぶ所の言葉で分かる。 評価: 役割を作り、利用者を作成・更新して一覧に反映される。横にはみ出さない（モバイル・デスクトップ幅）。 対象: feature:auth-access, file:frontend/e2e/access-management.spec.ts
 
 - creates a custom role and manages a user at mobile and desktop widths
 
@@ -13297,8 +13309,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 899・試験 8790・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 468 件
+- 試験ファイル 900・試験 8797・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 469 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13390,6 +13402,7 @@
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/board/cli_events.py。根拠: 2026-12-28 の評価。回が 0 へ戻り、前と同じ uid を送り箱が捨てていた（書いたと返すのに、出来事が無い）。`（ファイルが無い）
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/terminals/manager.py。根拠: 2026-12-28 の評価。`（ファイルが無い）
   - `backend/tests/test_board_delivery.py`: `file:backend/app/board/outbox.py。根拠: 2026-12-28 の評価（t1 が待ち・m1 が死んだ手紙になった）。`（ファイルが無い）
+  - `backend/tests/test_body_limit.py`: `file:backend/app/main.py, config:security.max_body_mb`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `file:backend/app/maintenance/sandbox.py file:backend/app/integrations/opencode/provider.py file:backend/app/commander/lean_check.py`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: OpenCode・担い手の箱に上限が無く、1 つの試験の暴走で機械ごと止まりえた（2026-12-28 の調べ）。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.work_gb・over_limit_note。根拠: 配る仕事の 4 GB を開発の箱へそのまま使うと、大きいビルドが理由も分からずに止まる。`（ファイルが無い）
@@ -13773,7 +13786,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 38 |
+| `addons` | 39 | 39 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |

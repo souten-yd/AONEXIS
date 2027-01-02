@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request, Response
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from app.security.compression import SelectiveGZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -258,14 +257,13 @@ async def _log_validation_error(request: Request, exc: RequestValidationError):
 
     Add-on は 422 という数字しか受け取れず、手元のログにも何も残らないので、
     どの項目が弾かれたのか誰にも分からなくなる。値は載せない（本文には秘密が
-    入りうる）。場所と理由だけを残す。
+    入りうる）。場所と理由だけを残す。答えにも、送られた値（input・ctx）は返さない。
     """
-    reasons = [
-        {"loc": ".".join(str(part) for part in error.get("loc", ())), "msg": error.get("msg")}
-        for error in exc.errors()[:10]
-    ]
+    found = [{"type": error.get("type"), "loc": [part if isinstance(part, int) else str(part)[:100] for part in error.get("loc", ())],
+              "msg": str(error.get("msg"))[:500]} for error in exc.errors()[:50]]
+    reasons = [{"loc": ".".join(map(str, error["loc"])), "msg": error["msg"]} for error in found[:10]]
     logger.warning("422 %s %s: %s", request.method, hide(request.url.path), reasons)
-    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(exc.errors())})
+    return JSONResponse(status_code=422, content={"detail": found})
 
 
 def _download_request(path: str) -> bool:
@@ -362,6 +360,7 @@ from app.addons.desk import CutShort  # noqa: E402
 from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
 from app.models_mgmt.node_router import STAND_IN_HEADER as STAND_IN  # noqa: E402
 from app.models_mgmt.runtime_provider import ANSWERED_BY  # noqa: E402
+from app.security.body_limit import BodyLimit  # noqa: E402
 from app.security.hosts import KnownHosts  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
 from app.terminals.manager import SessionStateError  # noqa: E402
@@ -376,6 +375,7 @@ async def _terminals_unreadable(_request: Request, exc: SessionStateError):
 API = parts.API
 parts.install(app)                           # 口の一覧と順番は app/parts.py
 app.add_middleware(CutShort)
+app.add_middleware(BodyLimit)
 app.add_middleware(KnownHosts)               # いちばん外（後から足した物が外側になる）。知らない名前で来た物は、ほかの処理へ渡さない
 _opencode_routes: list = []
 
