@@ -270,11 +270,14 @@ async def _wait_up(result: dict[str, Any], node: dict, deadline: float, started:
                 logger.info("Wake-on-LAN を送り直せませんでした（%s）: %s", node_id, exc)
 
 
+def _tried(node_id: str, by: str = "") -> None:
+    """起こす回を 1 回数える。どの道で頼まれた回も、合図を送る・ボタンを押す直前に、ここで 1 回だけ（途中で AONEXIS が止まっても残る）。by は頼んだ Add-on。"""
+    nodes.remember(node_id, "wake_tries", [*policy.today((nodes.get(node_id) or {}).get("wake_tries"), time.time()), {"at": round(time.time(), 1), "by": by}])
+
+
 def _finish(node: dict, result: dict[str, Any]) -> None:
     """起こした結果を機械の覚えに残し、人に知らせる。"""
     node_id, at_once = node["id"], result.pop("at_once", False)
-    if result["method"] not in ("", "none"):         # 合図を送ったか、ボタンを押した。どの道で頼まれた回も、ここで 1 回だけ数える
-        nodes.remember(node_id, "wake_tries", [*policy.today((nodes.get(node_id) or {}).get("wake_tries"), time.time()), round(time.time(), 1)])
     fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
     if fails:
         _failed_until[node_id] = time.monotonic() + _backoff(fails)
@@ -295,7 +298,7 @@ def _finish(node: dict, result: dict[str, Any]) -> None:
             node_ops._alert(node, "wake_failed", {"reason": str(result.get("error") or "")[:160]})  # noqa: SLF001 - 機械の異常の知らせは 1 か所
 
 
-async def _run(node: dict) -> dict:
+async def _run(node: dict, by: str = "") -> dict:
     node_id = node["id"]
     power = nodes.normalize_power(None, node.get("power"))
     timeout = float(power["wake_timeout_s"])
@@ -334,6 +337,8 @@ async def _run(node: dict) -> dict:
                         result.update(error="さっき電源ボタンを押しましたが、まだ応答しません。押し直しません（起きかけた機械を切るおそれがあるため）",
                                       waited_s=round(time.monotonic() - started, 1))
                     break
+                if not result["method"]:
+                    await asyncio.to_thread(_tried, node_id, by)
                 result["method"] = "homehub"
                 await asyncio.to_thread(nodes.remember, node_id, "hub_pressed_at", round(time.time(), 1))      # 押す前に残す（押した直後に落ちても、押し直さない）
                 try:
@@ -347,6 +352,8 @@ async def _run(node: dict) -> dict:
                                    "sent" if answered else "sent_no_reply")
                 up = await _wait_up(result, node, max(deadline, time.monotonic() + share), started)      # 起きるまでの時間は、ハブの返事を待ち終えてから数える
             else:
+                if not result["method"]:
+                    await asyncio.to_thread(_tried, node_id, by)
                 result["method"] = "wol"
                 try:
                     info = await send(node)
@@ -388,21 +395,21 @@ async def _run(node: dict) -> dict:
     return result
 
 
-def start(node: dict) -> asyncio.Task:
-    """起こしを始める（実行中なら同じ 1 本を返す）。呼び出しは実行中のイベントループの中から。"""
+def start(node: dict, *, by: str = "") -> asyncio.Task:
+    """起こしを始める（実行中なら同じ 1 本を返す）。by は頼んだ Add-on（Add-on ごとの回数に数える）。呼び出しは実行中のイベントループの中から。"""
     node_id = node["id"]
     task = _tasks.get(node_id)
     if task is not None and not task.done():
         return task
-    task = asyncio.get_running_loop().create_task(_run(node))
+    task = asyncio.get_running_loop().create_task(_run(node, by))
     _tasks[node_id] = task
     _started[node_id] = time.monotonic()
     return task
 
 
-async def wake(node: dict) -> dict:
+async def wake(node: dict, *, by: str = "") -> dict:
     """起こして、起きるまで（または上限まで）待つ。同時に呼ばれても実行は 1 本。結果 {ok, error, waited_s}。"""
-    return dict(await asyncio.shield(start(node)))
+    return dict(await asyncio.shield(start(node, by=by)))
 
 
 def reset() -> None:

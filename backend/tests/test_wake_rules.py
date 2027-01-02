@@ -97,16 +97,34 @@ def test_the_count_is_one_per_machine_and_only_a_person_goes_past_it(setting):
         assert (answer.code, answer.ask) == ("limit", who == PERSON) and str(policy.DAILY_LIMIT) in answer.text
         assert wake.judge(full._replace(count=policy.DAILY_LIMIT - 1), who, setting, way).ok and wake.judge(full._replace(waking=True), who, setting, way).ok
         assert wake.judge(Facts(auto=True, failing=True), who, setting, way).code == "failed"
+    used = Facts(auto=True, asked=wake.ADDON_LIMIT)                          # Add-on 1 つの分だけが先に止まる。人と予約の頼みは通る
+    assert wake.judge(used, ADDON, setting, WANT).code == wake.judge(used, ADDON, setting, LLM).code == "addon"
+    assert wake.judge(used._replace(asked=wake.ADDON_LIMIT - 1), ADDON, setting, WANT).ok and wake.judge(used, PERSON, setting, LLM).ok and wake.judge(used, BOOKED, setting, WORK).ok
     assert wake.judge(full, HAND, setting).ok and wake.judge(Facts(wakeable=False), HAND, setting).code == "unwakeable"
 
 
-def test_every_try_is_counted_once_at_the_one_place_that_wakes(mac, peers):
-    """目的: どの道で起こしても、起きなかった回も、1 か所（node_wake）で 1 回だけ数える。合図を送っていない回は数えない。1 日たった回は忘れる。"""
-    node = _join(peers(), power=AUTO_WAKE)
-    for method, ok in (("wol", True), ("homehub", False), ("none", True)):
-        node_wake._finish(node, {"ok": ok, "error": "", "waited_s": 1.0, "method": method})
-    assert wake.facts(nodes.get("pc")).count == 2
-    nodes.remember("pc", "wake_tries", [time.time() - policy.DAY_S - 5, time.time() - 5])
+def test_every_try_is_counted_once_at_the_one_place_that_wakes(mac, peers, monkeypatch):
+    """目的: どの道で起こしても、起きなかった回も、1 か所（node_wake）で 1 回だけ、だれの Add-on の頼みかを付けて数える。1 日たった回は忘れる。
+    評価: 起きない機械を、人の頼み（ゲートウェイの道）と Add-on の用途で 1 回ずつ起こす。"""
+    peer = peers()
+    node = _join(peer, power={**AUTO_WAKE, "wake_timeout_s": 10})
+    _sleep(peer)
+    sent, real = [], nodes.normalize_power
+    monkeypatch.setattr(node_wake, "_send_udp", lambda *args: sent.append(args))
+    monkeypatch.setattr(nodes, "normalize_power", lambda *args: {**real(*args), "wake_timeout_s": 0.2})
+    monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.05)
+
+    async def ask(usage):
+        node_router.mark_background(None, usage)
+        return await node_router.wake_asleep("pc-main", [nodes.get("pc")])
+
+    for usage in ("assistant", "addon:fake-addon"):
+        assert asyncio.run(ask(usage)) is False
+        node_wake.reset()                                        # 起こせなかった後の控えを忘れる（覚えの分も）
+        nodes.remember("pc", "wake_fails", 0)
+    assert [one["by"] for one in nodes.get("pc")["wake_tries"]] == ["", "fake-addon"] and len(sent) == 2
+    assert wake.facts(node).asked == 0 and wake.facts(nodes.get("pc"), "fake-addon")[-2:] == (2, 1) and wake.facts(nodes.get("pc"), "other").asked == 0
+    nodes.remember("pc", "wake_tries", [{"at": time.time() - policy.DAY_S - 5, "by": ""}, {"at": time.time() - 5, "by": ""}])
     assert wake.facts(nodes.get("pc")).count == 1
     node_wake.reset()
 

@@ -481,18 +481,21 @@ def test_the_setting_is_one_value_and_survives_other_changes(mac, admin_client):
     def llm():
         return next(k for k in admin_client.get("/api/v1/placement").json()["kinds"] if k["kind"] == "llm")
 
+    def written() -> int:            # 監査の記録。同じ DB の別の試験の分が混ざるので、増えた数で見る
+        from app.database import SessionLocal
+        from app.models import AuditLog
+
+        with SessionLocal() as db:
+            return db.query(AuditLog).filter(AuditLog.action == "placement.change", AuditLog.resource_id == "llm").count()
+
+    before = written()
     assert llm()["setting"]["unavailable"] == "here" and llm()["unavailables"] == ["here", "here_api", "refuse"]
     changed = admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "auto", "unavailable": "refuse"})
     assert changed.status_code == 200 and llm()["setting"]["unavailable"] == "refuse" and not node_router.stands_in("assistant")
     admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "one", "unavailable": "refuse"})
     assert store.get("llm") == store.Setting(spread="one", unavailable="refuse")
     assert admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "unavailable": "sometimes"}).status_code == 422
-    from app.database import SessionLocal
-    from app.models import AuditLog
-
-    with SessionLocal() as db:      # 監査の記録を数える別の試験（test_placement）へ、この試験の行を残さない
-        assert db.query(AuditLog).filter(AuditLog.action == "placement.change", AuditLog.resource_id == "llm").delete() == 2
-        db.commit()
+    assert written() == before + 2
 
 
 # ---- 別の組の評価（2027-01-01）で見つかった穴 ----
@@ -792,7 +795,7 @@ def test_heavy_wakes_stop_at_the_daily_limit(mac, peers, monkeypatch):
     node = _join(peers(), power=AUTO_WAKE)
 
     def may(tried):
-        nodes.remember(node["id"], "wake_tries", [time.time() - 60.0] * tried)
+        nodes.remember(node["id"], "wake_tries", [{"at": time.time() - 60.0, "by": ""}] * tried)
         return wake.ask(nodes.get(node["id"]), wake.PERSON, wake.HEAVY)
 
     assert may(policy.DAILY_LIMIT - 1).ok and may(policy.DAILY_LIMIT).code == "limit"

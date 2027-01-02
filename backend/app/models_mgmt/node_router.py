@@ -144,7 +144,7 @@ def _record(**fields: Any) -> None:
 
 
 _background: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_background", default=False)
-_addon: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_addon", default=False)                # Add-on の頼み
+_addon: contextvars.ContextVar[str] = contextvars.ContextVar("node_router_addon", default="")                    # 頼んだ Add-on の id（Add-on の頼みでなければ空）
 _asked: contextvars.ContextVar[tuple[dict, str] | None] = contextvars.ContextVar("node_router_asked", default=None)      # 人がよいと言えば起こせる (機械, 訳)
 BACKGROUND_USAGES = frozenset({"noesis", "news"})       # 人が待っていない仕事の用途（自動の更新・索引・ニュース）
 
@@ -155,7 +155,7 @@ def mark_background(request: Request | None, usage: str = "") -> bool:
 
     quiet = usage in BACKGROUND_USAGES or (request is not None and gateway._is_background(request))  # noqa: SLF001
     _background.set(quiet)
-    _addon.set(usage.split(":")[0] == "addon")
+    _addon.set((usage.partition(":")[2] or usage) if usage.split(":")[0] == "addon" else "")
     return quiet
 
 
@@ -304,10 +304,11 @@ async def _wake(node: dict) -> dict:
     """起こして待つ。この機械で答えられる依頼は、answer_here で途中で抜けられる。"""
     from app.models_mgmt import node_wake
 
+    by = {"by": _addon.get()} if _addon.get() else {}
     if not _stands.get():
-        return await node_wake.wake(node)
+        return await node_wake.wake(node, **by)
     leave = asyncio.get_running_loop().create_future()
-    waking = asyncio.ensure_future(node_wake.wake(node))
+    waking = asyncio.ensure_future(node_wake.wake(node, **by))
     _waiting.setdefault(node["id"], {})[leave] = _turn.get()
     try:
         await asyncio.wait({waking, leave}, return_when=asyncio.FIRST_COMPLETED)
@@ -468,7 +469,7 @@ def settle_stand(request: Any, answered: Candidate | None, model: str) -> None:
 
 def _wakes(node: dict, *, confidential: bool = False) -> bool:
     """この依頼のために起こしてよい機械か（起こしてよいかの表と、起こした後に使えるか）。"""
-    return wake.ask(node, asker(), wake.LLM).ok and _useful(node, confidential)
+    return wake.ask(node, asker(), wake.LLM, by=_addon.get()).ok and _useful(node, confidential)
 
 
 def _useful(node: dict, confidential: bool) -> bool:
@@ -497,7 +498,7 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
         _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
         return False
     for node in asleep:
-        answer = await asyncio.to_thread(wake.ask, node, asker(), wake.LLM)
+        answer = await asyncio.to_thread(wake.ask, node, asker(), wake.LLM, by=_addon.get())
         if not answer.ok:
             if answer.ask and _asked.get() is None and _useful(node, confidential):
                 _asked.set((node, answer.text))

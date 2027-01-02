@@ -72,7 +72,8 @@ def world(agent, notified, board, monkeypatch, tmp_path):  # noqa: F811
     async def probe(node):
         return w.reply
 
-    def start(node):
+    def start(node, *, by=""):
+        node_wake._tried(node["id"], by)
         w.woke.append(node["id"])
         w.at.append(round((w.t - w.t0) / 60))
         if w.outcome is not None:
@@ -148,14 +149,18 @@ def test_one_mark_wakes_the_machine_once_in_six_hours(world):
 
 
 def test_changing_the_word_does_not_get_around_the_limits(world):
-    """目的: 語を替え続ける Add-on でも、その機械を起こすのは 1 日 DAILY_LIMIT 回まで。回数は機械の物なので、ほかの Add-on に替えても増えない。
-    評価: 1 時間ごとに語を替えて 20 回頼み、続けて別の Add-on が頼む。対象: wants._answer・wake.judge。根拠: 1 台の利用の設計の 3.1（回数は機械ごとの 1 本）。"""
+    """目的: 語を替え続ける Add-on でも、起こすのは 1 日 ADDON_LIMIT 回まで（人の頼みの分を使い切らない）。別の Add-on は頼めるが、機械の 1 日の回数は越えない。
+    評価: 1 時間ごとに語を替えて 20 回頼み、続けて別の Add-on が頼む。最後に、機械の回数を使い切らせる。対象: wants._answer・wake.judge。根拠: 1 台の利用の設計の 3.1。"""
     for hour in range(20):
         world.watch(HOUR, word=f"w{hour}", step=600)
-    assert len(world.woke) == policy.DAILY_LIMIT and world.tags() == ["addon-fake-addon-wants-limit"]
+    assert len(world.woke) == wake.ADDON_LIMIT and world.tags() == ["addon-fake-addon-wants-addon"] and "4 回" in world.told[0]["body"]
     world.on(id="other-addon")
     run(wants.tick())
-    assert len(world.woke) == policy.DAILY_LIMIT and world.tags()[-1] == "addon-other-addon-wants-limit"
+    assert len(world.woke) == wake.ADDON_LIMIT + 1 and len(world.told) == 1
+    nodes.remember("pc", "wake_tries", [{"at": world.t, "by": ""}] * policy.DAILY_LIMIT)
+    world.on(id="third-addon")
+    run(wants.tick())
+    assert len(world.woke) == wake.ADDON_LIMIT + 1 and world.tags()[-1] == "addon-third-addon-wants-limit"
 
 
 def test_an_awake_machine_is_left_alone_and_not_counted(world):
@@ -179,13 +184,13 @@ def test_a_machine_that_answers_just_before_is_not_woken(world, reply):
 
 
 def test_a_failed_wake_does_not_use_up_the_six_hours(world):
-    """目的: 起こせなかった回は 6 時間に数えず、機械の控え（5 分・15 分・1 時間）の後に試し直す。機械の 1 日の回数には数える。
+    """目的: 起こせなかった回は 6 時間に数えず、機械の控え（5 分・15 分・1 時間）の後に試し直す。1 日の回数には数える。
     評価: 起こせない機械で 14 時間回し、起こした間隔と知らせを見る。次に、2 回目で起きる機械で同じ事をする。対象: wants._woke・_answer。根拠: 2027-01-01 の別の組の評価。"""
     world.outcome = False
     world.watch(14 * HOUR)
     gaps = [b - a for a, b in zip(world.at, world.at[1:])]
-    assert len(world.at) == policy.DAILY_LIMIT and all(least <= gap <= least + 6 for gap, least in zip(gaps, (5, 15, *[60] * 20)))
-    assert world.tags()[-1] == "addon-fake-addon-wants-limit"
+    assert len(world.at) == wake.ADDON_LIMIT and all(least <= gap <= least + 6 for gap, least in zip(gaps, (5, 15, 60)))
+    assert world.tags()[-1] == "addon-fake-addon-wants-addon"
     assert [one["kind"] for one in world.told].count("addon_alert") == 1                   # 失敗そのものは、機械の側が 1 回だけ知らせる
 
 

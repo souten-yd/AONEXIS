@@ -225,6 +225,11 @@ def _among(usable: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting: S
             compared = f"{names[first]} だけなら約 {alone[first]:.0f} 秒、並べて" if first else ""
             why = f"{len(used)} 台に並べます（{compared}約 {together:.0f} 秒の見込み）" if together < float("inf") else f"{len(used)} 台に並べます（動かせない仕事があります）"
             return Choice(used, "many", why, refused, [one for one in order if one not in used], together)
+    awake = {machine["id"]: machine["awake"] for machine in usable}
+    if counted and setting.mode == "auto" and setting.spread != "one" and len(tasks) > 1 and first and not awake[first] and (
+            ready := [one for one in order if awake[one] and any(one in row for row in lengths)]):
+        return Choice([*ready, first], "many", f"{names[first]} が起きるのを待つ間も、{'・'.join(names[one] for one in ready)} で進めます（約 {together:.0f} 秒の見込み）",
+                      refused, [one for one in order if one != first and one not in ready], together)
     if not first and setting.spread == "one" and together < float("inf"):
         return _nowhere("1 台で全部を動かせる機械がありません", refused, setting, names)
     first = first or order[0]

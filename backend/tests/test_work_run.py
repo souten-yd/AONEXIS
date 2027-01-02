@@ -466,6 +466,50 @@ def test_a_standby_machine_steps_in(farm):
     assert report.passed and farm.boxes == ["u0"] and report.rows[0].tries == 2
 
 
+@pytest.mark.parametrize(("wake", "games", "want", "tried", "asked"), [
+    (True, False, None, 0, 0), (False, False, None, 0, 0),
+    (True, True, None, 0, 0), (True, None, None, 0, 0),                     # ゲームをする機械・分からない機械は、切れた後に自動で起こさない
+    (True, False, "ask", 0, 1), (True, False, "never", 0, 0), (False, False, "auto", 0, 0),
+    (True, False, None, 12, 1),                                             # その日の回数を使い切っている
+])
+def test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do(farm, monkeypatch, tmp_path, wake, games, want, tried, asked):
+    """目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こしてよいかは wake.judge に聞き、だめなら起こさず、理由を返すこと。
+    評価: 1 つ目を受けた所で落とし、起こす合図で戻す。設定・ゲームをする機械・その日の回数を変え、合図の数・数えた回数・残った問いを見る。対象: _settle・_lose。根拠: 途中で電源が切れると、起こし直さずに失敗した（2027-01-02 の通しの試し）。"""
+    from app.models_mgmt import node_wake, nodes
+    from app.placement import asks, store
+    from app.placement.store import Setting
+
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    asks.reset_for_tests()
+    store.put("run", Setting(wake=wake))
+    if want:
+        store.put_raw("prefs", {"wake": want})
+    pc, sent = farm.add("pc", power=WAKE), []
+    nodes.remember("pc", "games", games)
+    nodes.remember("pc", "wake_tries", [{"at": time.time() - 60, "by": ""}] * tried)
+    pc.die_at = 1
+
+    def send(*args):
+        sent.append(args)
+        pc.die_at, pc.down = 0, False
+
+    async def alive(*_):                     # 偽の機械は、落ちていても TCP だけは受ける
+        return not pc.down
+
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(node_wake, "_send_udp", send)
+    report = farm.run([*units(2, needs=Needs(os="linux")), Unit(id="here", name="here", command="ok")], spread="many")
+    linux = [row for row in report.rows if row.unit.id != "here"]
+    assert report.rows[2].state == "passed"
+    woken = games is False and not tried and (wake if want is None else want == "auto")          # 種類ごとの「起こしてよい」は、設定を選んだ後は見ない
+    assert len(nodes.get("pc")["wake_tries"]) == tried + woken and len(asks.listing(0, everyone=True)) == asked
+    asks.reset_for_tests()
+    if woken:
+        assert len(sent) == 1 and [row.state for row in linux] == ["passed", "passed"] and {row.machine for row in linux} == {"pc"}
+    else:
+        assert not sent and "error" in {row.state for row in linux}
+
+
 @pytest.mark.parametrize(("command", "state", "code", "tries", "machine"), [
     ("bad", "failed", "", 1, "pc"),                            # コマンドの答え。やり直さない
     ("work_timeout", "error", "work_timeout", 1, "pc"),

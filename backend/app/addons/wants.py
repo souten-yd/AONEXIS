@@ -7,7 +7,7 @@ Add-on は `GET /health` の応答に見出し `X-Control-Deck-Wants: compute <�
   起こしてよいかは placement/wake.py の表（ADDON の行）、起こし方は node_wake のまま。起こす前に 1 回確かめ、応答した機械には何も送らない。
 - するのは起こすだけ。眠らせないのは、起きてから 20 分の下限（power/policy.py）と、相手の機械が言う使用中（node_ops.in_use）に任せる。
 - 上限: 印（Add-on と語の組）1 つにつき、起こせてから EVERY_S に 1 回。起こせなかった回はここに数えず、node_wake の控えに任せる。
-  語を替え続けても、起こせなくても、その機械を起こす 1 日の回数（どの道の頼みも数える 1 本）まで。
+  語を替え続けても、起こせなくても、Add-on 1 つで 1 日 wake.ADDON_LIMIT 回、その機械を起こす 1 日の回数（どの道の頼みも数える 1 本）まで。
 - 起こした時刻と知らせた理由は nodes.json の settings（KEPT）に残し、再起動しても数え続ける。起こせたかは機械の覚え（power_log・wake_failed_at）で見る。
 """
 from __future__ import annotations
@@ -164,15 +164,15 @@ async def _answer(mark: Mark) -> None:
     if awake:
         await asyncio.to_thread(_found, mark.addon)
         return
-    answer = await asyncio.to_thread(lambda: wake.ask(nodes.get(node["id"]) or node, wake.ADDON, wake.WANT, named=store.get("run").mode == "fixed"))
+    answer = await asyncio.to_thread(lambda: wake.ask(nodes.get(node["id"]) or node, wake.ADDON, wake.WANT, named=store.get("run").mode == "fixed", by=mark.addon))
     if not answer.ok:
         if answer.code != "failed":                            # さっき起こせなかった。知らせは node_wake がもう出している
             await asyncio.to_thread(_tell, mark, answer.code, f"{node['name']}: {answer.text}", node)
         return
     start = {"at": round(_clock(), 1), "word": mark.word, "node": node["id"]}
-    await asyncio.to_thread(_change, mark.addon, starts=[*starts, start])      # 起こす前に残す（途中で落ちても、1 日の回数に数える）
+    await asyncio.to_thread(_change, mark.addon, starts=[*starts, start])      # 起こす前に残す（途中で落ちても、どの頼みで起こしたかが分かる）
     _audit_log.warning("audit action=addon.wants addon=%s word=%s node=%s result=wake", mark.addon, mark.word, node["id"])
-    node_wake.start(node)                                      # 待たない（起きるまで数分。見張りを止めない）。失敗の知らせも node_wake が出す
+    node_wake.start(node, by=mark.addon)                                      # 待たない（起きるまで数分。見張りを止めない）。失敗の知らせも node_wake が出す
 
 
 async def _choose() -> tuple[dict | None, bool, str]:
