@@ -14,6 +14,8 @@ export interface HomeMachine {
   models: { id: string; kind?: string; runtime?: string | null; tps?: number | null }[];
   slots: { total: number; busy: number };
   uses: string[]; game: string | null; seen_at: number | null;
+  /** 起こしても意味が無い訳（電源の操作中・AONEXIS が動いていない）。無ければ null */
+  hold?: "power" | "server_down" | string | null;
   /** いまの様子になった時刻（秒）。無ければ null */
   since?: number | null;
 }
@@ -121,22 +123,25 @@ function indexColumns(list: Track[]): number[] {
 }
 
 /** 作業が多い時に、機械ごとに出す行を cap までに絞った盤（元の盤は変えない）。hidden は機械ごとの隠した数。
- *  隠す順は、終わった物 → 順番待ち → 進行中。幹と質問待ちは隠さない（線の元と、答えを待っている物）。open の機械は絞らない。 */
-export function capBoard(board: Board, cap: number, open: ReadonlySet<string> = new Set()): { board: Board; hidden: Record<string, number> } {
-  const hidden: Record<string, number> = {};
+ *  隠す順は、終わった物 → 順番待ち → 進行中 → 失敗。幹と質問待ちは隠さない（線の元と、答えを待っている物）。open の機械は絞らない。
+ *  失敗は最後まで残す。それでも隠れた時は failed に数を入れる（「ほか 16（失敗 2）」）。 */
+export function capBoard(board: Board, cap: number, open: ReadonlySet<string> = new Set()): { board: Board; hidden: Record<string, number>; failed: Record<string, number> } {
+  const hidden: Record<string, number> = {}, failed: Record<string, number> = {};
   const drop = new Set<string>();
-  const rank = (t: Track) => (t.status === "done" || t.status === "failed" ? 0 : t.status === "queued" ? 1 : 2);
+  const rank = (t: Track) => (t.status === "done" ? 0 : t.status === "queued" ? 1 : t.status === "failed" ? 3 : 2);
   for (const lane of board.lanes) {
     const over = lane.tracks.length - cap;
     if (over <= 0 || open.has(lane.machine.id)) continue;
     const can = lane.tracks.map((id) => board.tracks[id]).filter((t) => !t.trunk && t.status !== "waiting").sort((a, b) => rank(a) - rank(b) || a.start - b.start);
-    for (const t of can.slice(0, over + 1)) drop.add(t.id);      // 「ほか n」の行のぶん、1 つ多く隠す
-    hidden[lane.machine.id] = Math.min(can.length, over + 1);
+    const gone = can.slice(0, over + 1);      // 「ほか n」の行のぶん、1 つ多く隠す
+    for (const t of gone) drop.add(t.id);
+    hidden[lane.machine.id] = gone.length;
+    failed[lane.machine.id] = gone.filter((t) => t.status === "failed").length;
   }
-  if (!drop.size) return { board, hidden };
+  if (!drop.size) return { board, hidden, failed };
   const tracks = Object.fromEntries(Object.entries(board.tracks).filter(([id]) => !drop.has(id)).map(([id, t]) => [id, { ...t }]));
   const times = indexColumns(Object.values(tracks));
-  return { hidden, board: { ...board, tracks, columns: times.length, lanes: board.lanes.map((l) => ({ ...l, tracks: l.tracks.filter((id) => !drop.has(id)) })),
+  return { hidden, failed, board: { ...board, tracks, columns: times.length, lanes: board.lanes.map((l) => ({ ...l, tracks: l.tracks.filter((id) => !drop.has(id)) })),
     works: board.works.filter((w) => !drop.has(w.id)).map((w) => ({ id: w.id, parts: w.parts.filter((id) => !drop.has(id)) })) } };
 }
 
@@ -169,7 +174,7 @@ export function countCrossings(board: Board): number {
 
 // ---- 言葉（機械の役・様子・時刻） ----
 export const ROLE_LABEL: Record<string, string> = { command: "司令塔", standby: "控え", gaming: "ゲーム", node: "" };
-export const STATE_LABEL: Record<MachineState, string> = { ready: "空いている", working: "動いている", gaming: "ゲーム中", asleep: "寝ている", waking: "起こしています", unreachable: "つながらない", off: "電源オフ" };
+export const STATE_LABEL: Record<MachineState, string> = { ready: "空いている", working: "動いている", gaming: "ゲーム中", asleep: "寝ている", waking: "起こしています", unreachable: "つながらない", off: "使わない設定" };      // off は、使わない設定の時だけ返る（電源が入っていても出る）
 
 const hm = (at: number) => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 /** 「3 分」「2 時間 10 分」 */
@@ -231,9 +236,13 @@ export function downWorry(m: HomeMachine, busy: Set<string>, standby?: HomeStand
 }
 /** 機械の様子の言葉。心配の要らない「つながらない」は、静かな言い方にする（早見表と同じ言葉）。 */
 export const CALM_DOWN = "切れているか、離れている";
-export const stateText = (m: HomeMachine, worry: boolean) => (m.state === "unreachable" && !worry ? CALM_DOWN : STATE_LABEL[m.state]);
-/** 「起こす」を出せる機械か（静かな時も作業中も同じ）。寝ている・電源オフ・つながらないで、起こせる物。使わない設定の機械は起こさない。 */
-export const canWake = (m: HomeMachine) => !m.here && m.can_wake && (m.state === "asleep" || m.state === "off" || m.state === "unreachable") && !(m.state === "off" && m.reason.includes("使わない"));
+const HOLD_LABEL: Record<string, string> = { power: "電源の操作中", server_down: "AONEXIS が動いていない" };
+export const stateText = (m: HomeMachine, worry: boolean) => (m.state === "unreachable" && m.hold && HOLD_LABEL[m.hold] ? HOLD_LABEL[m.hold] : m.state === "unreachable" && !worry ? CALM_DOWN : STATE_LABEL[m.state]);
+/** 盤の列・板に出す短い言い方 */
+export const stateShort = (m: HomeMachine, worry: boolean) => (m.state === "unreachable" && m.hold && HOLD_LABEL[m.hold] ? HOLD_LABEL[m.hold] : m.state === "unreachable" && !worry ? "切れている" : STATE_LABEL[m.state]);
+/** 「起こす」を出せる機械か（静かな時も作業中も同じ）。寝ている・つながらないで、起こせる物。
+ *  使わない設定（state が off）の機械と、起こしても意味が無い時（hold: 電源の操作中・AONEXIS が動いていない）には出さない。 */
+export const canWake = (m: HomeMachine) => !m.here && m.can_wake && !m.hold && (m.state === "asleep" || m.state === "unreachable");
 
 export interface LeadInput {
   attention: LeadNotice[]; attentionTotal: number; board: Board; running: number; startTo: string; standby?: HomeStandby | null;
@@ -269,15 +278,18 @@ export function leadOf(o: LeadInput): LeadView {
   const sub = (skip = "") => bits.filter((b) => b !== skip).join("　");
 
   // 待っている事: 質問（作業が答えを待っている）を先に、要対応を後に。同じ行き先の物は 2 度数えない
-  const asks = tracks.filter((t) => t.status === "waiting");
-  const extraAsks = asks.filter((t) => !o.attention.some((n) => n.to === t.to));
-  const att = o.missAttention ? 0 : o.attentionTotal;
-  const count = att + extraAsks.length;
-  const approvals = o.attention.filter((n) => n.key?.startsWith("approval:")).length;
-  const kinds = [asks.length ? `質問 ${asks.length}` : "", approvals ? `許可 ${approvals}` : "", att - approvals - (asks.length - extraAsks.length) > 0 ? `ほか ${att - approvals - (asks.length - extraAsks.length)}` : ""].filter(Boolean);
+  //   - 幹と枝が両方とも質問待ちなら、枝の質問だけを数える（幹は、枝が待っているので待っている）
+  //   - 質問と同じ行き先の要対応は、その質問の知らせなので数えない（質問の数で数える）
+  const waiting = tracks.filter((t) => t.status === "waiting");
+  const asks = waiting.filter((t) => !(t.trunk && waiting.some((p) => p.part && p.work === t.id)));
+  const same = o.missAttention ? 0 : o.attention.filter((n) => !n.key?.startsWith("approval:") && asks.some((t) => t.to === n.to)).length;
+  const att = o.missAttention ? 0 : Math.max(0, o.attentionTotal - same);
+  const count = att + asks.length;
+  const approvals = o.missAttention ? 0 : o.attention.filter((n) => n.key?.startsWith("approval:")).length;
+  const kinds = [asks.length ? `質問 ${asks.length}` : "", approvals ? `許可 ${approvals}` : "", att - approvals > 0 ? `ほか ${att - approvals}` : ""].filter(Boolean);
   const missNote = o.missAttention ? "要対応は読めませんでした" : "";
   if (asks.length) {
-    const only = att === 0 || extraAsks.length === 0 && att === asks.length;
+    const only = att === 0;
     return view({ tone: "wait", title: only ? `質問が ${asks.length} 件、待っています` : `${count} 件が待っています`, ask: asks[0].ask ?? asks[0].title,
       sub: [only ? "" : kinds.join("・"), missNote, sub()].filter(Boolean).join("　"), action: { label: "答える", to: asks[0].to }, count, list: att > 0 ? `要対応 ${att} 件` : "" });
   }
@@ -293,7 +305,8 @@ export function leadOf(o: LeadInput): LeadView {
   if (down.length) {
     // 寝ているだけの機械は「つながりません」と言わない（作業が残っている事を言う）
     const asleep = down.every((m) => m.state === "asleep"), names = down.map((m) => m.name).join("・");
-    const left = down.some((m) => busySet.has(m.id)) ? "動いている作業が残っています" : "";
+    const on = (m: HomeMachine, status: WorkStatus) => tracks.some((t) => t.machine === m.id && t.status === status);
+    const left = down.some((m) => on(m, "running")) ? "動いている作業が残っています" : "";      // 順番待ちだけなら言わない（「n 件が順番待ち」が下に出る）
     return view({ tone: "warn", title: asleep ? `${names} は寝ています` : `${names} につながりません`, sub: [left, lateM ? "写しも遅れています" : "", sub()].filter(Boolean).join("　") });
   }
   if (lateM) return view({ tone: "warn", title: lateM.here ? "この機械への写しが遅れています" : `${lateM.name} への写しが遅れています`, sub: sub() });

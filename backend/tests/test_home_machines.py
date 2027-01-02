@@ -69,6 +69,18 @@ def test_roles_and_states(world):
     assert _rows()["game"]["state"] == "off"
 
 
+def test_hold_tells_when_waking_is_pointless(world):
+    """電源の操作中・AONEXIS が動いていない時は hold に訳を入れる（ホームは「起こす」を出さない）。ほかの時は None。"""
+    _up("infer")
+    assert _rows()["infer"]["hold"] is None and _rows()["local"]["hold"] is None
+    for why in ("power", "server_down"):
+        nodes.state("infer").busy, nodes.state("infer").busy_reason = True, why
+        row = _rows()["infer"]
+        assert (row["state"], row["hold"]) == ("unreachable", why), row
+    nodes.state("infer").busy, nodes.state("infer").busy_reason, nodes.state("infer").healthy = False, "", False
+    assert (_rows()["infer"]["state"], _rows()["infer"]["hold"]) == ("asleep", None)
+
+
 def test_working_models_and_uses(world):
     """働いている機械は、載っているモデルだけと、いまの仕事を出す。相手の言う「この機械」は名前に替える。いつもある理由は仕事に数えない。"""
     _up("infer", model_info=[{"id": "m-chat", "kind": "chat", "runtime": "llama.cpp", "loaded": True}, {"id": "m-off", "kind": "chat", "loaded": False}],

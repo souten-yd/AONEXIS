@@ -63,7 +63,7 @@
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 40 | 0 | 30 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 25 | 43 | 58 | 38 | 1 | 9 |
 | 通知（`alerts`） | - | 20 | 14 | 19 | 0 | 1 | 8 |
-| 画面の骨組み（`shell`） | `/` | 1 | 82 | 3 | 0 | 3 | 0 |
+| 画面の骨組み（`shell`） | `/` | 1 | 82 | 4 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -479,7 +479,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/`（`frontend/src/pages/Home.tsx`）
 - API（1 本）: `/home/summary`（1）
 - ファイル（82 件）: `backend/app/home/`（5）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（13）、`frontend/src/components/lux/`（1）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（18）、`frontend/src/features/home/board/`（9）、`frontend/src/features/lux/`（3）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（12）、`frontend/src/pages/`（1）、`frontend/src/styles/`（4）、`frontend/src/types/`（1）
-- 試験（backend 3 件）: `test_home_machines.py`、`test_home_work.py`、`test_server_mode.py`
+- 試験（backend 4 件）: `test_home_machines.py`、`test_home_summary.py`、`test_home_work.py`、`test_server_mode.py`
 - 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 
 ### 基盤（起動・設定・DB）（`platform-core`）

@@ -216,6 +216,14 @@ def _lent_work() -> list[str]:
     return lent.in_use()
 
 
+OUTSIDE = "AONEXIS の外で、"      # _outside_work の理由の頭。理由はこの文のまま、ほかの機械へも渡る
+
+
+def outside(reason: str) -> bool:
+    """使用中の理由が、AONEXIS の知らない仕事（_outside_work が作った物）か。"""
+    return reason.startswith(OUTSIDE)
+
+
 def _outside_work(*, ours: bool = False) -> list[str]:
     """AONEXIS の知らない仕事（学習・変換・rsync・取得）。5 分の平均の負荷と、直近 15 分に CPU・GPU・ディスク・通信を使っていた時間を見る（power/outside.py）。
     ours は、ほかの理由がもうあるか（AONEXIS 自身が使った分を、終わった後に外の仕事と数えない）。"""
@@ -224,7 +232,7 @@ def _outside_work(*, ours: bool = False) -> list[str]:
     names = _outside.add(time.monotonic(), outside.read(), gpu_section()["busy_percent"], ours=ours)
     if psutil.getloadavg()[1] >= HEAVY_LOAD_SHARE * (psutil.cpu_count() or 1) and "CPU" not in names:
         names.append("CPU")
-    return [f"AONEXIS の外で、{'・'.join(names)}を使う仕事が動いている"] if names else []
+    return [f"{OUTSIDE}{'・'.join(names)}を使う仕事が動いている"] if names else []
 
 
 def _sleep_blockers() -> list[str]:

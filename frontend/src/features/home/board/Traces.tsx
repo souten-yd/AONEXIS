@@ -13,11 +13,11 @@ export function BigTraces() {
   return (
     <div className="hb-traces" data-testid="home-traces">
       {hasGpu && <div className="hb-trace"><p><span>GPU</span><b className="num">{Math.round(m.gpu!.utilization_percent!)}<small>%</small></b>{m.gpu?.temperature_c != null && <span className="num">{Math.round(m.gpu.temperature_c)}°C</span>}</p>
-        <Spark values={s.gpu} xs={xs} shift={shift} tone="gpu" flowKey={key} label="GPU 使用率の推移" /></div>}
+        <Spark still values={s.gpu} xs={xs} shift={shift} tone="gpu" flowKey={key} label="GPU 使用率の推移" /></div>}
       <div className="hb-trace"><p><span>メモリ</span><b className="num">{Math.round(m.memory.percent)}<small>%</small></b><span className="num">{Math.round(m.memory.used / 1024 ** 3)}/{Math.round(m.memory.total / 1024 ** 3)} GB</span></p>
-        <Spark values={s.mem} xs={xs} shift={shift} tone="ram" flowKey={key} label="メモリ使用率の推移" /></div>
+        <Spark still values={s.mem} xs={xs} shift={shift} tone="ram" flowKey={key} label="メモリ使用率の推移" /></div>
       <div className="hb-trace"><p><span>通信</span><b className="num">↓ {formatBps(m.io.net_rx_bps)}</b><span className="num">↑ {formatBps(m.io.net_tx_bps)}</span></p>
-        <Spark values={s.net} xs={xs} shift={shift} tone="net" flowKey={key} label="通信の速さの推移" max={niceMax(s.net, 100_000)} /></div>
+        <Spark still values={s.net} xs={xs} shift={shift} tone="net" flowKey={key} label="通信の速さの推移" max={niceMax(s.net, 100_000)} /></div>
     </div>
   );
 }

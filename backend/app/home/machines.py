@@ -36,6 +36,14 @@ def _works(uses: list[str]) -> bool:
     return any(not one.startswith(QUIET) for one in uses)
 
 
+def _ours(uses: list[str], slots_busy: Any) -> bool:
+    """AONEXIS の仕事で動いているか（使用中の並列・AONEXIS が知っている仕事）。AONEXIS の外の CPU・GPU の仕事だけなら偽。
+    ホームが取り直す間隔を縮める理由に使う（外の仕事は AONEXIS の画面を変えないので、縮めない）。"""
+    from app.models_mgmt import node_status
+
+    return bool(slots_busy) or _works([one for one in uses if not node_status.outside(one)])
+
+
 def _gpu(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -89,7 +97,7 @@ def _here(uses: list[str], *, standby: bool) -> dict[str, Any]:
     latest = collector.latest or {}
     memory, mine = latest.get("memory") or {}, current(uses)
     return {"id": nodes.LOCAL_ID, "name": name_here(), "here": True, "role": role_of(None, standby=standby), "kind": host.node_kind,
-            "state": "working" if slots["in_use"] or _works(mine) else "ready", "since": None, "reason": "", "can_wake": False,
+            "state": "working" if slots["in_use"] or _works(mine) else "ready", "since": None, "reason": "", "can_wake": False, "hold": None, "ours": _ours(mine, slots["in_use"]),
             "gpu": _gpu(node_status.gpu_section()), "cpu": rounded((latest.get("cpu") or {}).get("percent")),
             "memory": {"used_mb": rounded(memory["used"] / node_status.MB, MEMORY_STEP_MB), "total_mb": int(memory["total"] // node_status.MB)} if memory.get("total") else None,
             "models": _models(models, _speeds()), "slots": {"total": slots["total"], "busy": slots["in_use"]}, "uses": mine, "game": None, "seen_at": None}
@@ -122,6 +130,12 @@ def _state(node: dict[str, Any], view: dict[str, Any], uses: list[str]) -> tuple
     return "unreachable", "頼みに失敗を返しました。少し待ってから、もう一度使います" if nodes.refused(node) else "つながりません。電源が切れているか、離れています"
 
 
+def _hold(view: dict[str, Any]) -> str | None:
+    """起こしても意味が無い訳（電源の操作中 = power、機械は起きているが AONEXIS が動いていない = server_down）。無ければ None。"""
+    why = str(view["busy_reason"] or "")
+    return why if view["status"] == "busy" and why in ("power", "server_down") else None
+
+
 def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
     from app.placement.machines import theirs
 
@@ -132,6 +146,7 @@ def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
     loaded = view["model_info"] if isinstance(view["model_info"], list) else [{"id": one} for one in view["loaded"] or []]
     return {"id": node["id"], "name": node["name"], "here": False, "role": role_of(node, standby=standby),
             "kind": "mac" if node["kind"] == "mac" else "linux", "state": state, "since": _since(node, state), "reason": reason, "can_wake": nodes.can_wake(view["power"]),
+            "hold": _hold(view), "ours": up and _ours(told, view["slots_busy"]),
             "gpu": _gpu(view["gpu"]) if up else None, **_system(kept.system if up else None),
             "models": _models([{"loaded": nodes.has_loaded(node, str(row.get("id") or "")), **row} for row in loaded if isinstance(row, dict)]) if up else [],
             "slots": {"total": view["slots_total"], "busy": view["slots_busy"] if up else 0},

@@ -55,6 +55,23 @@ export function useMinute(): number {
 export interface BoardHealth { missWork: boolean; missMachines: boolean; staleWork: string; staleMachines: string; staleAttention: string; /** 帯の区画で、前の値の物（区画名） */ stale: string[]; /** 取り直しに失敗し続けている時の、手元の値の古さ */ behind: string }
 export interface BoardData { board: Board; standby: HomeStandby | null; running: number; waiting: number; ready: boolean; slots: Record<string, number>; health: BoardHealth }
 
+/** 画面が見えているのに、新しい値が 45 秒以上届いていないか（失敗の応答・返らない応答・端末がオフラインのどれでも）。
+ *  隠れている間は取り直さないので数えない。見える所へ戻った直後は、取り直しが届くまで 8 秒待つ。値が変わった時だけ描き直す。 */
+const BEHIND_MS = 45_000, BACK_MS = 8_000;
+function useBehind(updatedAt: number): boolean {
+  const [behind, setBehind] = useState(false);
+  useEffect(() => {
+    let shown = document.hidden ? 0 : Date.now();
+    const check = () => { const t = Date.now(); setBehind(!document.hidden && updatedAt > 0 && t - updatedAt >= BEHIND_MS && t - shown >= BACK_MS); };
+    const onShow = () => { shown = document.hidden ? 0 : Date.now(); check(); };
+    check();
+    const timer = window.setInterval(() => { if (!document.hidden) check(); }, 5_000);
+    document.addEventListener("visibilitychange", onShow);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", onShow); };
+  }, [updatedAt]);
+  return behind;
+}
+
 export function useBoard(now: number): BoardData {
   const machines = useHomeSummary(selectMachines);
   const work = useHomeSummary(selectWork).data;
@@ -62,6 +79,7 @@ export function useBoard(now: number): BoardData {
   const jobs = useHomeSummary(selectJobs).data;
   const mac = useIsMac();
   const health = useHomeSummary(selectHealth).data;
+  const late = useBehind(machines.dataUpdatedAt);
   // 機械の区画が読めなかった時に残す、前の画面の値（古い印を付けて出す）
   const kept = useRef<{ data: NonNullable<typeof machines.data>; at: number } | null>(null);
   if (machines.data?.items?.length) kept.current = { data: machines.data, at: Math.floor(Date.now() / 1000) };
@@ -76,10 +94,11 @@ export function useBoard(now: number): BoardData {
     const raw = source?.items ?? [hereFromRuntimes(rt, mac, active > 0)];
     const list = raw.map((m) => { const role = raw.length === 1 ? "node" : roleOf(m, source?.standby); return role === m.role ? m : { ...m, role }; });
     const slots = machineSlots(list);
-    const behind = machines.isError && machines.dataUpdatedAt && now - machines.dataUpdatedAt / 1000 >= 45 ? `${agoText(Math.floor(machines.dataUpdatedAt / 1000), now)}の値` : "";
+    const at = Math.floor(machines.dataUpdatedAt / 1000), t = Math.floor(Date.now() / 1000);
+    const behind = late ? (t - at >= 60 ? `${agoText(at, t)}の値` : "少し前の値") : "";
     return { board: buildBoard(list, items, slots, now), standby: source?.standby ?? null, slots, ready: machines.data !== undefined,
       running: missWork ? 0 : work?.running ?? active, waiting: work?.waiting ?? items.filter((w) => w.status === "waiting").length,
       health: { missWork, missMachines, behind, stale: health?.stale ?? [], staleAttention: health?.stale.includes("attention") ? old("attention", health.staleAt.attention) : "", staleWork: health?.stale.includes("work") ? old("work", health.staleAt.work) : "",
         staleMachines: missMachines && kept.current && source ? old("machines", kept.current.at) : health?.stale.includes("machines") ? old("machines", health.staleAt.machines) : "" } };
-  }, [machines.data, machines.isError, machines.dataUpdatedAt, work, rt, jobs, mac, now, health]);
+  }, [machines.data, late, machines.dataUpdatedAt, work, rt, jobs, mac, now, health]);
 }

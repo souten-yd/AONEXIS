@@ -92,6 +92,21 @@ def test_concurrent_requests_compute_once(fake):
     assert summary.stats_snapshot()["runtimes"]["reused"] == 5
 
 
+def test_machines_busy_only_for_our_own_work():
+    """機械の区画が間隔を縮めるのは、AONEXIS の仕事（使用中の並列・借りている仕事）と起こしている間だけ。AONEXIS の外の仕事で「動いている」だけでは縮めない。"""
+    from app.home import machines
+    from app.models_mgmt import node_status
+
+    outside = f"{node_status.OUTSIDE}CPUを使う仕事が動いている"
+    row = lambda state, ours: {"state": state, "ours": ours}  # noqa: E731
+    assert machines._works([outside]) is True and machines._ours([outside], 0) is False          # 表示は「動いている」のまま、間隔は縮めない
+    assert machines._ours([outside], 2) is True and machines._ours([outside, "ほかの機械から任された仕事 1 件"], 0) is True
+    assert machines._ours(["SSH で使っている人がいる"], 0) is False
+    assert summary._is_busy("machines", {"items": [row("working", False), row("ready", False)]}) is False
+    assert summary._is_busy("machines", {"items": [row("working", True)]}) is True
+    assert summary._is_busy("machines", {"items": [row("ready", False), row("waking", False)]}) is True
+
+
 def test_ttl_idle_and_busy(fake, monkeypatch):
     """待機は 10 秒・動いている時（busy の並列がある）は 5 秒で作り直す。期限の内は使い回す。"""
     clock = Clock()
