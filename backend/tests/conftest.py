@@ -167,10 +167,11 @@ def only_these_devices(patch, devices) -> None:
     patch.setattr(broker.devices, "replace", lambda _observed: None)
 
 
-@pytest.fixture
-def no_node_rounds(monkeypatch):
+@pytest.fixture(autouse=True)
+def _no_node_rounds(monkeypatch):
     """`client` のアプリは、試験の終わりまで同じプロセスで動き続ける。その 30 秒ごとの機械の見張り（nodes.health_loop）が、
-    別の試験の偽の機械にも重なって手を出し、電源を切る頼みが 2 回になった（2027-01-01 の CI）。この試験の間は、裏の見回りだけを休ませる。"""
+    別の試験の偽の機械にも重なって手を出し、電源を切る頼みが 2 回になった（2027-01-01 の CI）・試験が付けた「ゲーム中」の印が消えた
+    （2027-01-02 の CI）。全部の試験で、裏の見回りだけを休ませる。試験が自分で回す health_loop と probe は、そのまま動く。"""
     import sys
     import threading
 
