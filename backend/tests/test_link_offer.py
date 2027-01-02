@@ -49,7 +49,7 @@ def desk(lender, monkeypatch):  # noqa: F811
     from app.power import lent
     from app.security.rate_limit import api_rate_limiter
 
-    monkeypatch.setattr(lent.host, "wired_ports", dict, raising=False)                      # この機械の電源の道具は呼ばない
+    monkeypatch.setattr(lent.host, "lan_ports", dict, raising=False)                      # この機械の電源の道具は呼ばない
     lender.open_window = lambda **chosen: lender.client.post(WINDOW, json=chosen or EVERYTHING, headers=CSRF_HEADERS).json()["code"]
     lender.window = lambda: lender.client.get(WINDOW).json()
     offer.close_window()
@@ -391,13 +391,14 @@ def test_a_copy_for_checking_never_touches_the_power(switch, monkeypatch):
 
 
 def test_the_values_needed_to_wake_it_are_handed_over(monkeypatch):
-    """有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は渡さない。"""
+    """有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は、起こせない理由と一緒に渡す。"""
     import socket
     from types import SimpleNamespace as N
 
     import psutil
 
     from app.models_mgmt import node_pair
+    from app.platforms.base import LanPort
     from app.power import lent
 
     def nic(mac, ip=None, broadcast=None):
@@ -406,10 +407,10 @@ def test_the_values_needed_to_wake_it_are_handed_over(monkeypatch):
     monkeypatch.setattr(lent.host, "power_abilities", lambda: {"can_suspend": "yes", "can_poweroff": "no"}, raising=False)
     monkeypatch.setattr(psutil, "net_if_addrs", lambda: {"wlan0": nic("AA:AA:AA:AA:AA:01", "192.168.1.7", "192.168.1.255"),
                                                          "eth1": nic("AA:AA:AA:AA:AA:02"), "eth0": nic("AA:AA:AA:AA:AA:03", "192.168.1.8", "192.168.1.255")})
-    monkeypatch.setattr(psutil, "net_if_stats", lambda: {name: N(isup=True) for name in ("wlan0", "eth0", "eth1")})
     for ports, wake, issue in (({"eth0": "", "eth1": ""}, "eth0", ""), ({"eth0": "wakeup_disabled", "eth1": ""}, "", "wakeup_disabled"),
-                               ({"eth1": ""}, "", "no_carrier"), ({}, "", "no_interface")):
-        monkeypatch.setattr(lent.host, "wired_ports", lambda ports=ports: ports, raising=False)
+                               ({"eth1": ""}, "", "no_carrier"), ({"wlan0": "wifi_only", "eth1": ""}, "", "wifi_only"),
+                               ({"wlan0": "wifi_only", "eth0": ""}, "eth0", ""), ({}, "", "no_interface")):
+        monkeypatch.setattr(lent.host, "lan_ports", lambda ports=ports: {name: LanPort("", why, name != "eth1") for name, why in ports.items()}, raising=False)
         read = node_pair.sanitize_network(lent.network())
         assert (read["preferred_wake"] or {}).get("interface", "") == wake and read["wake_reason"] == issue, ports
         if wake:
@@ -417,7 +418,7 @@ def test_the_values_needed_to_wake_it_are_handed_over(monkeypatch):
         assert issue in ("", *node_pair.WAKE_REASONS) and read["power"]["can_suspend"] is True and read["power"]["can_poweroff"] is False
 
 
-def test_linux_reports_the_wired_ports_and_what_logind_allows(monkeypatch, tmp_path):
+def test_linux_reports_its_ports_and_what_logind_allows(monkeypatch, tmp_path):
     from app.platforms import linux
 
     for name, wakeup in (("eth0", "enabled"), ("eth1", "disabled"), ("eth2", None), ("wlan0", "enabled"), ("docker0", None)):
@@ -427,9 +428,11 @@ def test_linux_reports_the_wired_ports_and_what_logind_allows(monkeypatch, tmp_p
         if wakeup:
             (tmp_path / name / "device/power/wakeup").write_text(f"{wakeup}\n")
     (tmp_path / "wlan0/wireless").mkdir()
+    (tmp_path / "eth0/carrier").write_text("1\n")
+    (tmp_path / "eth1/carrier").write_text("0\n")
     monkeypatch.setattr(linux, "NET_CLASS", tmp_path)
     machine, asked = linux.LinuxPlatform(), []
-    assert machine.wired_ports() == {"eth0": "", "eth1": "wakeup_disabled", "eth2": "unknown"}
+    assert machine.lan_ports() == {"eth0": ("", "", True), "eth1": ("", "wakeup_disabled", False), "eth2": ("", "unknown", False), "wlan0": ("", "wifi_only", False)}
     monkeypatch.setattr(machine, "_read", lambda argv: (asked.append(argv[-1]), {"CanSuspend": 's "yes"\n', "CanPowerOff": 's "challenge"\n'}[argv[-1]])[1])
     assert machine.power_abilities() == {"can_suspend": "yes", "can_poweroff": "challenge"}
     monkeypatch.setattr(machine, "_read", lambda argv: "")                                   # systemd の無い機械
@@ -441,14 +444,29 @@ def test_linux_reports_the_wired_ports_and_what_logind_allows(monkeypatch, tmp_p
 
 
 
-def test_a_mac_reports_its_wired_ports(monkeypatch):
+def test_a_mac_reports_its_ports_with_the_real_addresses(monkeypatch):
+    """macOS は常駐のプログラムに MAC を 02:00:00:00:00:00 と隠して返すので、networksetup の答えを使う（2027-01-02 本番の Mac で確かめた）。"""
+    from types import SimpleNamespace as N
+
+    import psutil
+
+    from app.power import lent
     from app.platforms import macos
 
-    listed = "\nHardware Port: Ethernet\nDevice: en0\nEthernet Address: aa\n\nHardware Port: Wi-Fi\nDevice: en1\nEthernet Address: bb\n"
-    answers, ran = {"-listallhardwareports": listed, "-g": " womp                 1\n"}, []
+    listed = "\nHardware Port: Ethernet\nDevice: en0\nEthernet Address: AA:AA:AA:AA:AA:01\n\nHardware Port: Wi-Fi\nDevice: en1\nEthernet Address: aa:aa:aa:aa:aa:02\n"
+    links = "en0: flags=8863<UP,RUNNING> mtu 1500\n\tether 02:00:00:00:00:00\n\tstatus: active\nen1: flags=8863<UP,RUNNING> mtu 1500\n\tstatus: inactive\n"
+    answers, ran = {"-a": links, "-listallhardwareports": listed, "-g": " womp                 1\n"}, []
     monkeypatch.setattr(macos, "_run", lambda *argv, timeout=5.0: (ran.append(argv), (0, answers.get(argv[1], "")))[1])
     machine = macos.MacPlatform()
-    assert machine.wired_ports() == {"en0": ""}
+    assert machine.lan_ports() == {"en0": ("AA:AA:AA:AA:AA:01", "", True), "en1": ("aa:aa:aa:aa:aa:02", "wifi_only", False)}
+    import socket
+
+    monkeypatch.setattr(lent, "host", machine)
+    monkeypatch.setattr(psutil, "net_if_addrs", lambda: {name: [N(family=psutil.AF_LINK, address="02:00:00:00:00:00", broadcast=None),
+                                                                N(family=socket.AF_INET, address="192.168.1.9", broadcast="192.168.1.255")] for name in ("en0", "en1")})
+    told = lent.network()
+    assert told["preferred_wake"] == {"interface": "en0", "mac": "aa:aa:aa:aa:aa:01", "broadcast": "192.168.1.255"}
+    assert [row["mac"] for row in told["interfaces"]] == ["aa:aa:aa:aa:aa:01", "aa:aa:aa:aa:aa:02"]
     answers["-g"] = " womp                 0\n"
-    assert machine.wired_ports() == {"en0": "wakeup_disabled"}
+    assert machine.lan_ports()["en0"].issue == "wakeup_disabled"
     assert machine.power("suspend") == (True, "") and ran[-1] == ("/usr/bin/pmset", "sleepnow")

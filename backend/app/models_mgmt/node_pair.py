@@ -159,12 +159,12 @@ def check_destination(host: str, port: int, *, chosen: bool = True) -> str:
 # ---- 探す ----
 
 async def tailscale(*args: str) -> tuple[dict, str]:
-    """`tailscale … --json` の答えと、状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。"""
+    """`tailscale … --json` の答えと、状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。ping は --json を受けないので、答えは常に空。"""
     exe = platform.tool("tailscale")
     if not exe:
         return {}, "missing"
     try:
-        proc = await asyncio.create_subprocess_exec(exe, *args, "--json", stdin=asyncio.subprocess.DEVNULL,
+        proc = await asyncio.create_subprocess_exec(exe, *args, *(() if args[0] == "ping" else ("--json",)), stdin=asyncio.subprocess.DEVNULL,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                                                     env={**os.environ, "TAILSCALE_BE_CLI": "1"})      # Mac のアプリの中の命令が、画面を開かずに答える
     except OSError:
@@ -187,7 +187,7 @@ async def tailscale(*args: str) -> tuple[dict, str]:
 
 
 async def tailscale_peers() -> tuple[list[dict], str]:
-    """Tailscale のオンラインの相手（[{ip, name, os, dns}]）と状態（ok / missing / error）。"""
+    """Tailscale のオンラインの相手（[{ip, name, os, dns, direct}]）と状態（ok / missing / error）。direct は、いま直に話している住所（家の中なら LAN の住所。休んでいる相手は空）。"""
     status, state = await tailscale("status")
     peers = status.get("Peer") or {}
     found: list[dict] = []
@@ -201,9 +201,23 @@ async def tailscale_peers() -> tuple[list[dict], str]:
             except ValueError:
                 continue
             found.append({"ip": str(ip), "name": str(peer.get("HostName") or peer.get("DNSName") or "")[:60], "os": str(peer.get("OS") or "")[:20],
-                          "dns": str(peer.get("DNSName") or "").rstrip(".").lower()[:200]})
+                          "dns": str(peer.get("DNSName") or "").rstrip(".").lower()[:200],
+                          "direct": str(peer.get("CurAddr") or "").rsplit(":", 1)[0].strip("[]")})
             break
     return found, state
+
+
+async def tailnet_twin(address: str) -> str:
+    """LAN の住所 address の機械の、Tailscale の住所（分からない・2 つ以上あって決められないなら空）。どの機械かは、Tailscale が直に話している住所で決める。
+    休んでいる相手の住所は出ないので、いれば 1 回ずつ呼びかけてから決める（中の仮想の機械も、外からは同じ住所に見える。片方が休んでいる間に、もう片方へ決めない）。"""
+    peers, _ = await tailscale_peers()
+    if quiet := [peer["ip"] for peer in peers if not peer["direct"]]:
+        if len(quiet) > 32:
+            return ""
+        await asyncio.gather(*(tailscale("ping", "--c=3", "--timeout=1s", ip) for ip in quiet))
+        peers, _ = await tailscale_peers()
+    twins = [peer["ip"] for peer in peers if peer["direct"] == address]
+    return twins[0] if len(twins) == 1 else ""
 
 
 async def _info(host: str, port: int, label: str) -> dict | None:
@@ -383,13 +397,16 @@ async def confirm(pending_id: str, *, username: str = "") -> dict:
     if not ok:
         nodes.delete(node["id"])
         raise PairError(502, "confirm_failed", f"相手の機械が確定を受けませんでした（{status}）。登録は取り消しました。新しい番号でやり直してください")
-    return node
+    learn(node["id"], item.get("network"))
+    return nodes.get(node["id"]) or node
 
 
 # ---- 自動で入れる内容（代理の network から決める） ----
 
 _UNKNOWN = "unknown"
 _SKIP_IFACE_PREFIX = ("lo", "tailscale", "docker", "veth", "br-", "virbr", "zt", "wg", "utun")
+WAKE_FIELDS = ("power.wake", "power.mac_address", "power.broadcast", "power.wake_port")
+_NOT_MACS = ("00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff", "02:00:00:00:00:00")           # 本物の機器の値ではない（最後は macOS が隠したとき）
 WAKE_REASONS = {
     "wifi_only": "Wi-Fi だけのため、電源を切った状態からは起こせない見込みです。有線をつなぐと自動で使えます",
     "wakeup_disabled": "この機械の Wake-on-LAN が無効のため起こせません（相手の機械で有効にすると、つなぎ直さずに設定から使えます）",
@@ -478,13 +495,97 @@ def plan_power(network: dict | None) -> tuple[dict, dict, list[str]]:
         pw = network["preferred_wake"]
         try:
             power = nodes.normalize_power({"wake": "wol", "mac_address": pw["mac"], "broadcast": pw["broadcast"], "wake_port": 9})
-            interface, filled = pw["interface"], ["power.wake", "power.mac_address", "power.broadcast", "power.wake_port"]
+            interface, filled = pw["interface"], list(WAKE_FIELDS)
         except nodes.NodeError:
             reason = "invalid"
     else:
         reason = network["wake_reason"] if network["wake_reason"] in WAKE_REASONS else ("no_interface" if not network["interfaces"] else _UNKNOWN)
     return power, {"wake": power["wake"], "wake_interface": interface, "wake_reason": reason, "wake_reason_text": WAKE_REASONS.get(reason, ""),
                    "network_reported": network is not None}, filled
+
+
+def _wake_address(network: dict) -> dict | None:
+    """起こすときに使う口の MAC・送り先と、起こせない理由（空なら起こせる）。起こせる口が無ければ、見せるために、つながっている口 → ほか の順で選ぶ。"""
+    from app.models_mgmt import node_wake
+
+    if pref := network["preferred_wake"]:
+        rows = [{"name": pref["interface"], "mac": pref["mac"], "broadcast": pref["broadcast"], "wired": True, "carrier": True}]
+    else:
+        rows = [i for i in network["interfaces"] if not i["name"].startswith(_SKIP_IFACE_PREFIX)]
+    rows = [{**i, "mac": i["mac"].lower().replace("-", ":")} for i in rows if nodes._MAC_RE.match(i["mac"])]  # noqa: SLF001
+    rows = [i for i in rows if i["mac"] not in _NOT_MACS]
+    if not rows:
+        return None
+    row = min(rows, key=lambda i: (not i["carrier"], not i["wired"]))
+    if row["broadcast"]:
+        try:
+            node_wake.allowed_endpoint(row["broadcast"])
+        except node_wake.WakeError:
+            return None                                       # 家の外へ送らせようとする知らせは、丸ごと使わない
+    reason = "" if pref else network["wake_reason"] if network["wake_reason"] in WAKE_REASONS else _UNKNOWN
+    return {"interface": row["name"], "mac": row["mac"], "broadcast": row["broadcast"], "reason": reason, "sure": bool(pref)}
+
+
+def learn(node_id: str, raw: Any, base_url: str = "") -> None:
+    """機械が知らせてきた network を覚え（wake_seen）、起こし方の MAC・送り先を自動で入れる（入れた値は wake_auto）。
+    入れるのは、「この口で起こせる」と知らせてきた値だけ、人が決めていない欄（nodes.by_hand）にだけ。家のハブで起こす機械の任意の MAC は、試す順が変わるので入れない。
+    つないだとき起こせなかった機械は、起こせるようになった時に Wake-on-LAN を選ぶ（自動で起こす auto_wake は切のまま）。
+    base_url は、聞いた宛先。答えを待つ間に宛先が替わっていたら、前の機械の答えなので使わない。"""
+    from app.models_mgmt import node_wake
+
+    network = sanitize_network(raw)
+    seen = network and _wake_address(network)
+    if not seen:
+        return
+    near = seen["broadcast"] in {str(net.broadcast_address) for net in node_wake._own_networks()}  # noqa: SLF001 - ほかの LAN・1 台の住所へは送らない
+    told = {row["mac"].lower().replace("-", ":") for row in network["interfaces"]} | {seen["mac"]}
+
+    def change(node: dict) -> None:
+        if base_url and node.get("base_url") != base_url:
+            return
+        before, paired = node.get("wake_seen") or {}, node.get("pair_auto")
+        moved = node.pop("wake_moved", False)
+        if before.get("sure") and not seen["sure"]:               # ケーブルが抜けた・起きた直後など。起こす口の値は残し、理由だけ替える
+            node["wake_seen"] = {**before, "reason": seen["reason"]}
+            return
+        node["wake_seen"] = {**seen, "broadcast": seen["broadcast"] or (before.get("broadcast", "") if before.get("mac") == seen["mac"] else "")}
+        try:
+            power = nodes.normalize_power(None, node.get("power"))
+        except nodes.NodeError:
+            return
+        if not (paired or nodes.is_hand(node)):
+            return
+        if not seen["sure"]:
+            if moved and power["wake"] == "wol" and "mac_address" not in nodes.by_hand(node) and power["mac_address"] not in told:
+                node["wake_kept"] = {key: power[key] for key in ("mac_address", "auto_wake", "can_suspend", "idle_action")}
+                node["power"] = {**power, "wake": "none", "mac_address": "", "broadcast": "", "auto_wake": False, "can_suspend": False, "idle_action": "none"}
+                node["wake_auto"] = {"wake": "none"}              # 宛先の先が、起こせない別の機械になった。前の機械へ合図を送らない
+            return
+        if node.get("wake_auto") is None:                         # 前の版の登録。つないだとき自動で入れた欄で、知らせと同じ値なら、自動で入れた値
+            filled = (paired or {}).get("fields") or []
+            node["wake_auto"] = {**({} if "wake" in nodes.by_hand(node) else {"wake": power["wake"]}),
+                                 **{key: power[key] for key, name in (("mac_address", "mac"), ("broadcast", "broadcast"))
+                                    if f"power.{key}" in filled and power[key] == seen[name]}}
+        auto = dict(node["wake_auto"])
+        if power["wake"] == "none" and "wake" not in nodes.by_hand(node):
+            power["wake"] = auto["wake"] = "wol"
+            kept = node.pop("wake_kept", None) or {}
+            if kept.pop("mac_address", "") == seen["mac"]:        # 有線を外していただけの、同じ機械だった
+                power.update(kept)
+            if paired:
+                node["pair_auto"] = {**paired, "wake": "wol", "wake_interface": seen["interface"], "wake_reason": "", "wake_reason_text": "",
+                                     "fields": list(dict.fromkeys([*(paired.get("fields") or []), *WAKE_FIELDS]))}
+        hand = nodes.by_hand(node)
+        if power["wake"] != "wol" or "mac_address" in hand:
+            return
+        power["mac_address"] = auto["mac_address"] = seen["mac"]
+        if near and "broadcast" not in hand:
+            power["broadcast"] = auto["broadcast"] = seen["broadcast"]
+        if power != node.get("power"):
+            logger.info("起こし方の MAC と送り先を、機械が知らせてきた値にしました（%s・%s）", node_id, seen["interface"])
+        node["power"], node["wake_auto"] = power, auto
+
+    nodes.amend(node_id, change)
 
 
 def plan_registration(item: dict) -> dict:

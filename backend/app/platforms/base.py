@@ -10,12 +10,19 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 try:
     import resource
 except ImportError:          # Windows には無い
     resource = None
+
+
+class LanPort(NamedTuple):
+    """本物のネットワークの口（lan_ports）。"""
+    mac: str                # 空なら psutil の値を使う（本物が読める OS）
+    issue: str              # 眠っている間に起こせない理由（node_pair.WAKE_REASONS の名前。空なら Wake-on-LAN で起こせる見込み。Wi-Fi は wifi_only）
+    linked: bool            # ケーブルがつながっているか。住所の有無では決めない（起きた直後・ブリッジの下の口には、住所が無い）
 
 
 @dataclass(frozen=True)
@@ -388,8 +395,8 @@ class HostPlatform:
         """AONEXIS がいまの権限のまま、この機械を眠らせられるか・電源を切れるか（yes・no・challenge＝人の認証が要る・unknown）。"""
         return {"can_suspend": "no", "can_poweroff": "no"}
 
-    def wired_ports(self) -> dict[str, str]:
-        """有線の口の名前と、眠っている間に起こせない理由（node_pair.WAKE_REASONS の名前。空なら Wake-on-LAN で起こせる見込み）。"""
+    def lan_ports(self) -> dict[str, LanPort]:
+        """本物のネットワークの口。仮想の口は入れない。"""
         return {}
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:

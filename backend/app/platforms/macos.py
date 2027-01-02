@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from app.platforms import launchd_web, macos_smc as smc
-from app.platforms.base import HostPlatform, Memory, processes
+from app.platforms.base import HostPlatform, LanPort, Memory, processes
 from app.platforms.launchd_units import registered
 
 
@@ -630,10 +630,13 @@ class MacPlatform(HostPlatform):
     def power_abilities(self) -> dict[str, str]:
         return {"can_suspend": "yes", "can_poweroff": "yes"}         # 電源を切る方は、初回だけこの Mac の画面で許可が要る（power）
 
-    def wired_ports(self) -> dict[str, str]:
-        ports = re.findall(r"Hardware Port: (.+)\nDevice: (\S+)", _run("/usr/sbin/networksetup", "-listallhardwareports")[1])
+    def lan_ports(self) -> dict[str, LanPort]:
+        # macOS は、常駐のプログラムには MAC を 02:00:00:00:00:00 と隠して返す（getifaddrs・ifconfig）。本物は networksetup が答える
+        ports = re.findall(r"Hardware Port: (.+)\nDevice: (\S+)\nEthernet Address: (\S+)", _run("/usr/sbin/networksetup", "-listallhardwareports")[1])
         wakes = re.search(r"^\s*womp\s+1\b", _run("/usr/bin/pmset", "-g")[1], re.M)       # 「ネットワークアクセスによってスリープを解除」
-        return {device: "" if wakes else "wakeup_disabled" for name, device in ports if re.search(r"Ethernet|LAN", name)}
+        linked = {block.split(":", 1)[0] for block in re.split(r"\n(?=\S)", _run("/sbin/ifconfig", "-a")[1]) if "status: active" in block}
+        return {device: LanPort(mac, "wifi_only" if name == "Wi-Fi" else "" if wakes else "wakeup_disabled", device in linked)
+                for name, device, mac in ports if re.search(r"Ethernet|LAN|^Wi-Fi$", name)}
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         """自分に終了の合図を送る。登録（KeepAlive）が起動し直す。登録されていなければ、止まったままになるので断る。"""

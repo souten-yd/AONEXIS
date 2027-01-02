@@ -135,7 +135,7 @@ function NodeGpuLine({ gpu, loaded }: { gpu?: NodeGpu | null; loaded?: string[] 
   );
 }
 
-function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert: boolean; onChanged: () => void; hub?: HubView }) {
+function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert: boolean; onChanged: () => void | Promise<void>; hub?: HubView }) {
   const show = useToasts((s) => s.show);
   const [removing, setRemoving] = useState(false);
   const isLocal = node.id === "local";

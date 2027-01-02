@@ -295,6 +295,26 @@ def _people() -> list[str]:
         ["この機械の画面で使っている人がいる（画面をロックすれば数えません）"] if host.desktop_in_use() else [])
 
 
+NETWORK_EVERY_S = 300.0
+_network: dict[str, Any] = {"at": None, "value": {}}
+
+
+def network_section() -> dict:
+    """起こすのに要る値（MAC・送り先。power/lent.network）。聞いた機械が、起こし方の欄を自動で埋める（node_pair.learn）。
+    健康確認は 30 秒ごとに来るので、OS の道具は 5 分に 1 回だけ呼ぶ。読めなければ空（状態は返す）。"""
+    from app.power import lent
+
+    now = time.monotonic()
+    if _network["at"] is None or now - _network["at"] >= NETWORK_EVERY_S:
+        try:
+            value = {key: part for key, part in lent.network().items() if key != "power"}         # 電源の能力は power の欄が毎回答える
+        except Exception:  # noqa: BLE001
+            logger.warning("ネットワークの口を読めませんでした", exc_info=True)
+            value = {}
+        _network.update(at=now, value=value)
+    return _network["value"]
+
+
 def build(usage: dict | None = None) -> dict:
     """状態の本文。usage はゲートウェイの前景・背景の数（gateway._usage）。"""
     from app.power import lent
@@ -316,6 +336,7 @@ def build(usage: dict | None = None) -> dict:
         "inflight": fg + bg,
         "jobs": {"foreground": fg, "background": bg, "last_foreground_at": usage.get("last_foreground_at")},
         "power": {**{name: answer == "yes" for name, answer in lent.abilities().items()}, "wake": "none"},
+        "network": network_section(),
         "in_use": in_use(),
         "time": time.time(),
     }

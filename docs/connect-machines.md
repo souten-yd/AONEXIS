@@ -63,6 +63,9 @@
 
 - `api_key` は、この相手だけのゲートウェイの鍵（`cdk-….link`）。全体で共通の鍵は渡さない。`secret` は貸し借りの秘密の値で、許可の行はもう許可済み（`docs/addon-lending.md`。二つ目の許可の仕組みは無い）。鍵は許可の行に付くので、取り消すと両方が使えなくなる。
 - `network` は起こすのに要る値（有線の MAC・broadcast）と `can_suspend`・`can_poweroff`。形は代理の物と同じ（`node_pair.sanitize_network`）。
+  つないだ後も、健康確認で読む `GET /llm/v1/node` の `network`（ゲートウェイの鍵が要る。AONEXIS の代理なら `/diag` の `network` を 1 日 1 回）で知らせ続け、
+  受け手（`node_pair.learn`）が起こし方の MAC・送り先を埋める。埋めるのは、人が決めていない欄（`nodes.by_hand`）だけ。人が打った値は変えず、画面に「この値を使う」を出す。
+  家のハブで起こす機械の任意の MAC は、起こす順が変わるので自動では入れない。Wi-Fi の口は、起こせない理由と一緒に値だけを見せる。
 - 使わせる物は `lending.PERMITS`（`teams`・`work`・`desk`・`power`）と Add-on。
 
 手元の順（`link/join.py`。画面からは `POST /api/v1/inference-nodes/pair/link`）:

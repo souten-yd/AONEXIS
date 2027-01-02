@@ -173,7 +173,7 @@ def test_tailscale_reads_online_ipv4_only(monkeypatch, tmp_path):
     fake.chmod(0o755)
     monkeypatch.setattr(shutil, "which", lambda name: str(fake))
     peers, state = run(node_pair.tailscale_peers())
-    assert state == "ok" and peers == [{"ip": "100.64.0.5", "name": "pc", "os": "linux", "dns": "pc.example.ts.net"}]
+    assert state == "ok" and peers == [{"ip": "100.64.0.5", "name": "pc", "os": "linux", "dns": "pc.example.ts.net", "direct": ""}]
 
 
 def test_pair_success_registers_pinned_node_and_confirms(agent):

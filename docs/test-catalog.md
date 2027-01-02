@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 621 ファイル、7823 テスト（目的の未記入 7 ファイル）
-- E2E: 271 spec、806 テスト
+- backend: 622 ファイル、7850 テスト（目的の未記入 7 ファイル）
+- E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
 
@@ -4706,6 +4706,7 @@
 - `test_a_failed_reconnection_restores_the_old_registration`
 - `test_going_down_before_the_other_side_confirms_changes_nothing_here` — 相手が確定するまで、こちらには何も書かない。途中で電源が落ちても、起こし直した後に、使えない登録が残らず、前からのつながりも元のまま。
 - `test_two_connections_to_the_same_machine_at_once` — 両方の機械から同時につなぐと、同じ相手の登録が 2 つ重なる。片方の失敗が、成功した方の登録・許可を消さない。どちらも成功したら、鍵と許可は同じ組になる。
+- `test_a_machine_chosen_not_to_wake_stays_so_when_linked_again` — 「起こさない」と決めた機械は、つなぎ直しても Wake-on-LAN にしない。自動で入っていた MAC は、これからも相手の知らせで直す。
 - `test_the_port_chosen_by_hand_to_wake_it_stays` — つなぎ直しても、手で決めた Wake-on-LAN の番号（ポート）は変えない。相手の機械は、番号を知らせてこない。
 - `test_connecting_again_turns_a_disabled_machine_back_on` — 「無効」にしてある機械も、つなぎ直せば使える。前もって、そうなると分かる（一覧の off）。
 - `test_a_machine_connected_through_an_agent_is_not_added_twice`
@@ -4739,9 +4740,9 @@
 - `test_this_machine_itself_is_refused`
 - `test_the_machine_sleeps_only_when_lent_allowed_and_unused`
 - `test_a_copy_for_checking_never_touches_the_power` — この Mac で並べて動かす検証用の本体（CONTROL_DECK_ISOLATED=1）は、頼まれても機械を止めない。
-- `test_the_values_needed_to_wake_it_are_handed_over` — 有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は渡さない。
-- `test_linux_reports_the_wired_ports_and_what_logind_allows`
-- `test_a_mac_reports_its_wired_ports`
+- `test_the_values_needed_to_wake_it_are_handed_over` — 有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は、起こせない理由と一緒に渡す。
+- `test_linux_reports_its_ports_and_what_logind_allows`
+- `test_a_mac_reports_its_ports_with_the_real_addresses` — macOS は常駐のプログラムに MAC を 02:00:00:00:00:00 と隠して返すので、networksetup の答えを使う（2027-01-02 本番の Mac で確かめた）。
 
 ### backend/tests/test_live_stats.py
 
@@ -6304,6 +6305,30 @@
 - `test_the_check_sees_every_way_of_replacing`
 - `test_no_test_replaces_the_clock_for_the_whole_process`
 
+### backend/tests/test_node_address.py
+
+目的: 機械が知らせてきた MAC と送り先が、起こし方の欄へ自動で入ること（node_pair.learn・node_status.network_section）。 目的: つないだ後も値が自動で入り、変わったら直る。人が打った値・起こす順・自動で起こすかは、勝手に変えない。 評価: 登録の中身を、知らせを受ける前と後で比べる。健康確認は、本物の HTTP の相手（手元の口）で通す。 対象: feature:inference-nodes, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/models_mgmt/node_ops.py 根拠: 2027-01-02 利用者「各機器のMACとブロードキャストアドレスは自動で入力するようにして」。それまでは 6 桁でつないだ瞬間だけ入り、後から有線にしても、機器を替えても変わらなかった。 同じ日の別の組の評価（値の一致で「自動の値」を推し量ると、人の選びを取り消し、宛先を替えた後に固まり、空きの口の MAC へ移った）。
+
+- `test_a_changed_address_follows_but_a_typed_one_stays`
+- `test_a_typed_address_stays_even_after_the_machine_says_the_same` — 人が打った値と同じ値を機械が 1 度知らせても、「自動の値」にはならない。前の版で手で入れた登録も同じ。
+- `test_emptying_the_fields_brings_back_the_reported_address`
+- `test_another_machine_behind_the_address_replaces_the_old_one` — 宛先を別の機械へ替えたら、前の機械の MAC へ合図を送り続けない。
+- `test_a_machine_that_could_not_wake_gets_it_once_it_can`
+- `test_a_machine_a_person_chose_not_to_wake_is_left_alone`
+- `test_the_way_to_wake_is_not_changed` — 家のハブの機械に MAC を入れると Wake-on-LAN を先に試すようになる。手で登録した機械の「起こさない」も、そのまま。
+- `test_a_lost_cable_keeps_the_wired_address` — ケーブルが抜けて Wi-Fi だけになった・起きた直後で有線の口が 1 つも使えない知らせでは、空きの口や Wi-Fi の MAC へ移らない。
+- `test_the_reported_port_is_the_one_with_a_cable_not_the_one_with_an_address` — 起きた直後（まだ住所が無い）と、ブリッジの下（住所はブリッジが持つ）でも、ケーブルのある口を知らせる。
+- `test_an_address_typed_on_the_version_before_stays` — 前の版は印を知らない。上げる前・戻している間に打ち直した値も、上げた後に消えない。
+- `test_an_emptied_field_goes_back_to_automatic` — 手で打った値が、機械の知らせと同じでも、空にして保存すれば自動へ戻り、その後の知らせに付いていく。
+- `test_settings_come_back_with_the_same_wired_port` — USB の有線を外して Wi-Fi の住所へ替えると起こせなくなるが、挿し直せば「自動で起こす」「使わないとき」も戻る。別の機械の口なら戻さない。
+- `test_linking_the_same_machine_again_over_wifi_keeps_how_it_wakes` — つなぎ直し（同じ機械と分かっている）では、宛先が替わっても起こし方を消さない。
+- `test_a_late_answer_from_the_machine_before_is_not_used`
+- `test_a_wifi_only_machine_behind_the_new_address` — 宛先を替えた先が Wi-Fi だけの別の機械なら、前の機械の MAC へ合図を送らない。同じ機械なら（空きの有線の口に同じ MAC がある）、値は残す。
+- `test_useless_reports_change_nothing`
+- `test_a_report_with_a_wrong_destination_is_not_used`
+- `test_the_status_tells_the_address_without_asking_the_os_every_time`
+- `test_an_agent_is_asked_once_a_day_without_holding_up_the_check`
+
 ### backend/tests/test_node_base_url_guard.py
 
 目的: 推論ノード・内部の宛先（base_url）の検証 models_mgmt/nodes.validate_base_url。 目的: ローカルとみなされた宛先へ、守るデータの LLM 呼び出しが向かう。宛先を外部の URL に書き換えられると守るデータが 外へ出るので、loopback か管理者が許した LAN の宛先だけを受ける。 根拠: 2026-11-29 全体の監査 §2.5。この検査は Ollama の宛先の検査（ollama.py）として作られ、Ollama の撤去（2026-12-19）で 推論ノードの登録（nodes.normalize_url）が使う 1 か所として models_mgmt/nodes.py へ移した。検査の規則を変えず、同じ試験で固定する。 対象: feature:models, file:backend/app/models_mgmt/nodes.py
@@ -6471,6 +6496,13 @@
 - `test_power_validation`
 - `test_suggest_prefers_name_match_and_power_devices`
 - `test_api_connect_audit_and_secret_never_leaks`
+- `test_a_hub_out_of_reach_on_the_lan_is_reached_over_tailscale`
+- `test_a_hub_saved_with_the_lan_address_recovers_by_itself` — LAN の住所で保存済みの物（前の版・Linux から写した設定）も、電源ボタンを押すときに別の道でつながる。元の道が戻れば、そちらも使える。
+- `test_the_button_is_not_pressed_twice_over_two_routes` — つながった後の失敗（書いている途中で切れた・返事が来ない）では、もう一方の道へ送り直さない。
+- `test_the_key_goes_only_to_the_same_machine` — どの機械か決められなければ、鍵をほかの住所へ送らず、分かる理由を返す。
+- `test_a_change_made_while_talking_to_the_hub_stays` — 道が切り替わる途中で、切った・鍵を入れ直したら、古い設定へ戻さない。
+- `test_a_second_machine_at_rest_behind_the_same_address_is_noticed` — 同じ住所に見える 2 台のうち、片方が休んでいる間も、もう片方へ鍵を送らない。呼びかけて、住所が分かってから決める。
+- `test_a_resting_machine_is_called_once_before_giving_up` — 休んでいる相手の LAN の住所は、status に出ない。本物の命令の形（ping は --json を受けない）の偽物で通す。
 
 ### backend/tests/test_noesis_docs_sync.py
 
@@ -12598,6 +12630,7 @@
 - Settings: 機械を選んで 6 桁でつなぐ・自動の内容（${width}px）
 - Settings: 電源の情報が無い・使えないときの理由（320px）
 - Settings: 家のハブ（SwitchBot）で起こす（${width}px）
+- Settings: 機械が知らせてきた MAC と送り先を自動で入れる（${width}px）
 - Settings: つないだ後に SwitchBot で起こす（${width}px・普段の画面）
 
 ### frontend/e2e/settings-keys-research.spec.ts
@@ -13101,8 +13134,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 892・試験 8629・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 463 件
+- 試験ファイル 893・試験 8657・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 464 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13339,6 +13372,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_no_global_clock.py`: `file:backend/tests/conftest.py（only_in）`（ファイルが無い）
+  - `backend/tests/test_node_address.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_base_url_guard.py`: `nodes.normalize_url。根拠: 道の付いた宛先を全部断っていて、画面が案内する base_url をそのまま登録できなかった（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
@@ -13586,12 +13620,12 @@
 | `features-registry` | 16 | 34 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 9 |
+| `hardware-tuning` | 1 | 10 |
 | `knowledge` | 29 | 78 |
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 24 | 153 |
+| `models` | 24 | 154 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 8 | 0 |

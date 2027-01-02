@@ -9,6 +9,7 @@
   **forceOff・長押し・on・off・press はどこからも送らない**（電源の操作は power だけ。眠らせる・切るは代理の機能）。
 - 通信は nodes.http_client（loopback 以外は egress の guarded_client＝設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ・リダイレクトは辿らない）。
   宛先は保存の前に nodes.validate_base_url で検査する。
+  LAN の宛先へ届かないときは、同じ機械の Tailscale の住所でつなぐ。両方の道を持ち、つながる方を使う（_reach）。
 - 失敗は日本語で返す: 401 鍵が違う・403 許していない操作・429 誤りが続いて一時停止・つながらない・時間切れ。
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ import logging
 import re
 import time
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -37,9 +38,10 @@ POWER_ACTION = "power"               # 送ってよい操作はこれだけ（fo
 class HubError(ValueError):
     """ハブとの通信の失敗（message は利用者向けの日本語。鍵の値は入れない）。"""
 
-    def __init__(self, message: str, *, code: str = "error", status: int = 502) -> None:
+    def __init__(self, message: str, *, code: str = "error", status: int = 502, unsent: bool = False) -> None:
         super().__init__(message)
         self.message, self.code, self.status = message, code, status
+        self.unsent = unsent                 # つなぐ前に失敗した（頼みは届いていないので、別の道で送ってよい）
 
 
 def _stored() -> dict:
@@ -97,22 +99,24 @@ def _explain(status: int) -> HubError:
     return HubError(f"ハブがエラーを返しました（HTTP {status}）", code="no_reply" if status == 504 else "hub_error")      # 504 は、ハブが機器の返事を待ち切れなかった
 
 
-async def _request(method: str, base_url: str, key: str, path: str, reply_s: float = TIMEOUT_S) -> Any:
-    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。reply_s は返事を待つ秒（つなぐのを待つのは、いつも TIMEOUT_S）。"""
+async def _request(method: str, base_url: str, key: str, path: str, reply_s: float = TIMEOUT_S, *, linked: list[str] | None = None) -> Any:
+    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。reply_s は返事を待つ秒（つなぐのを待つのは、いつも TIMEOUT_S）。
+    linked は、設定に書いていなくても出てよい、このハブの Tailscale の住所（道 routes が持つ）。"""
     url = base_url.rstrip("/") + path
     try:
-        async with nodes.http_client({}, base_url, timeout=httpx.Timeout(TIMEOUT_S, read=reply_s)) as client:
+        async with nodes.http_client({"linked": linked or []}, base_url, timeout=httpx.Timeout(TIMEOUT_S, read=reply_s)) as client:
             response = await client.request(method, url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
     except httpx.ReadTimeout as exc:         # 頼みは届いた。返事だけが来ない
         raise HubError("ハブの応答がありません（時間切れ）", code="no_reply") from exc
     except (httpx.ReadError, httpx.RemoteProtocolError) as exc:      # 頼みは届いた。返事の前か途中で切れた
         raise HubError("ハブの返事が途中で切れました", code="no_reply") from exc
     except httpx.TimeoutException as exc:
-        raise HubError("ハブの応答がありません（時間切れ）", code="timeout") from exc
+        raise HubError("ハブの応答がありません（時間切れ）", code="timeout", unsent=isinstance(exc, httpx.ConnectTimeout)) from exc
     except httpx.HTTPError as exc:
         # 例外の文には宛先が入ることがあるが、鍵は入らない（ヘッダーは出さない）。種類だけ記録する
         logger.info("ハブへつながりません: %s", exc.__class__.__name__)
-        raise HubError("ハブへつながりません（宛先・LAN・egress.lan_allowed_hosts を確かめてください）", code="unreachable") from exc
+        raise HubError("ハブへつながりません（宛先・LAN・egress.lan_allowed_hosts を確かめてください。ハブの機械に Tailscale が入っていれば、100. で始まる住所でもつなげます）",
+                       code="unreachable", unsent=isinstance(exc, httpx.ConnectError)) from exc
     if response.status_code >= 400:
         raise _explain(response.status_code)
     try:
@@ -121,23 +125,84 @@ async def _request(method: str, base_url: str, key: str, path: str, reply_s: flo
         return None
 
 
+def _routes(cfg: dict) -> list[dict]:
+    """保存したハブへの道（[{url, linked}]。先頭が、前につながった道）。1 本だけ持つ前の版の設定も読む。"""
+    return [dict(route) for route in cfg.get("routes") or []] or [{"url": str(cfg.get("base_url") or ""), "linked": []}]
+
+
+async def _reach(routes: list[dict], key: str, method: str, path: str, reply_s: float = TIMEOUT_S) -> tuple[Any, list[dict]]:
+    """道を順に試し、答えと、つながった道を先頭にした道の並びを返す。次の道へ進むのは、つなぐ前に失敗したときだけ（ボタンを 2 度押さない）。
+    知っている道が全部だめなら、LAN の住所と同じ機械の Tailscale の住所を探す。macOS は、常駐のプログラムが家の LAN へ出るのを断る
+    （Tailscale の住所へは出られる）ので、利用者が LAN の住所を入れてもつながるようにする。"""
+    from app.models_mgmt import node_pair
+
+    failed: HubError | None = None
+    waiting, looked = list(routes), False
+    while waiting or not looked:
+        if not waiting:
+            looked = True
+            for route in [route for route in routes if not route["linked"]]:
+                parts = urlsplit(route["url"])
+                twin = await node_pair.tailnet_twin(parts.hostname or "")
+                other = {"url": f"{parts.scheme}://{twin}" + (f":{parts.port}" if parts.port else ""), "linked": [twin]}
+                if twin and other["url"] not in [known["url"] for known in routes]:
+                    waiting.append(other)
+                    routes = [*routes, other]
+            continue
+        route = waiting.pop(0)
+        try:
+            answer = await _request(method, route["url"], key, path, reply_s, linked=route["linked"])
+        except HubError as exc:
+            if not exc.unsent:
+                raise
+            failed = failed or exc
+            continue
+        return answer, [route, *(one for one in routes if one["url"] != route["url"])]
+    assert failed is not None
+    raise failed
+
+
+def _save(cfg: dict, routes: list[dict], **more: Any) -> None:
+    nodes.put_raw_setting(SETTING, {**cfg, **more, "base_url": routes[0]["url"], "routes": routes})
+
+
+def _keep(cfg: dict, routes: list[dict], **more: Any) -> None:
+    """ハブと話した後の保存。話している間に、切った・鍵を入れ直した・つなぎ先を替えたなら、そちらを残す（cfg は話す前の設定）。"""
+    now = _stored()
+    if (now.get("key"), now.get("base_url")) == (cfg.get("key"), cfg.get("base_url")):
+        _save(now, routes, **more)
+
+
+async def _own_address(root: str) -> list[str]:
+    """利用者が入れた宛先が、いまオンラインの、自分の Tailscale の相手の住所ならその住所（設定に書かなくても出てよい）。"""
+    from app.models_mgmt import node_pair
+
+    host = urlsplit(root).hostname or ""
+    return [host] if nodes.in_tailnet(host) and host in {peer["ip"] for peer in (await node_pair.tailscale_peers())[0]} else []
+
+
 async def connect(base_url: str, key: str) -> dict:
     """宛先と鍵を確かめて（GET /api/devices）保存する。確かめに通らなければ保存しない。"""
     text = str(base_url or "").strip().rstrip("/")
     if "://" not in text:
         text = "http://" + text
+    linked: list[str] = []
     try:
-        root = nodes.validate_base_url(text)
+        try:
+            root = nodes.validate_base_url(text)
+        except ValueError:
+            if not (linked := await _own_address(text)):
+                raise
+            root = nodes.validate_base_url(text, linked)
     except ValueError as exc:
         raise HubError(str(exc), code="bad_url", status=422) from exc
     token = str(key or "").strip()
     if not KEY_RE.match(token):
         raise HubError("鍵は hh_ で始まる文字列です（QnapHomeHub の管理画面で作った鍵を貼ってください）", code="bad_key", status=422)
-    devices = normalize_devices(await _request("GET", root, token, "/api/devices"))
+    answer, routes = await _reach([{"url": root, "linked": linked}], token, "GET", "/api/devices")
     from app.security.crypto import encrypt_text
 
-    nodes.put_raw_setting(SETTING, {"id": HUB_ID, "base_url": root, "key": encrypt_text(token), "devices": devices,
-                                    "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    _save({"id": HUB_ID, "key": encrypt_text(token)}, routes, devices=normalize_devices(answer), checked_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
     return view()
 
 
@@ -146,8 +211,8 @@ async def refresh() -> dict:
     cfg = _stored()
     if not configured():
         raise HubError("家のハブがつながっていません", code="not_configured", status=422)
-    devices = normalize_devices(await _request("GET", str(cfg["base_url"]), _key(cfg), "/api/devices"))
-    nodes.put_raw_setting(SETTING, {**cfg, "devices": devices, "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    answer, routes = await _reach(_routes(cfg), _key(cfg), "GET", "/api/devices")
+    _keep(cfg, routes, devices=normalize_devices(answer), checked_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
     return view()
 
 
@@ -164,11 +229,13 @@ async def press_power(device_id: str) -> bool:
     if not nodes._DEVICE_ID_RE.match(str(device_id or "")):  # noqa: SLF001
         raise HubError("ハブの機器の指定が正しくありません", code="bad_device", status=422)
     try:
-        await _request("POST", str(cfg["base_url"]), _key(cfg), f"/api/devices/{quote(device_id, safe='')}/{POWER_ACTION}", PRESS_TIMEOUT_S)
+        _, routes = await _reach(_routes(cfg), _key(cfg), "POST", f"/api/devices/{quote(device_id, safe='')}/{POWER_ACTION}", PRESS_TIMEOUT_S)
     except HubError as exc:
         if exc.code != "no_reply":
             raise
         return False
+    if routes != _routes(cfg):
+        _keep(cfg, routes)                   # 次からは、つながった道を先に使う
     return True
 
 
