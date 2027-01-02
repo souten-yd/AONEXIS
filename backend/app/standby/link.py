@@ -47,6 +47,7 @@ _after_work = False
 
 class StandbyLink(remote.Link):
     prefix, header, refused = "/lend/standby", peer.HEADER, "standby_not_approved"
+    who = wake.BOOKED                  # 毎日の写しは、「休んでいる機械」の設定で止めない
 
     def record(self) -> dict[str, Any]:
         return _peer() or {}
@@ -359,7 +360,7 @@ async def _reach(link: StandbyLink, say: Callable[[str], None]) -> dict[str, Any
     except RemoteError as exc:
         if not exc.transient:
             raise
-        await remote.rouse(link.node, str(exc), say, who=wake.BOOKED)         # 毎日の写しは、「休んでいる機械」の設定で止めない
+        await remote.rouse(link.node, str(exc), say, who=link.who)
     until = time.monotonic() + 90
     while True:                                            # 起きた直後は、代理だけが先に答える
         try:

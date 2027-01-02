@@ -177,6 +177,7 @@ class Link:
     """貸す側 1 台への通信。`async with` の間、接続を使い回す。控え（standby/link.py）は、道・見出し・許可の記録だけを替えて使う。"""
 
     prefix, header, refused = "/lend", SECRET_HEADER, "lend_not_approved"
+    who = ""                           # だれの頼みか（起こしてよいかの表 placement/wake.py。空なら、いまの仕事から分かる）
 
     def record(self) -> dict[str, Any]:
         return permission(self.node)
@@ -191,7 +192,8 @@ class Link:
         self.node = node
         self.name = str(node["name"])
         self.reconnect_s: float | None = None        # 切れてから待ち直す長さ（None なら RECONNECT_S）
-        self.rouses = True             # この AONEXIS が休ませた機械なら、待つ間に起こす
+        self.rouses = True             # 種類ごとの「起こしてよい」（設定「休んでいる機械」を選ぶ前だけ効く）
+        self.owner: int | None = None  # 起こす前に聞く相手
         self._asking = asking          # 最初に頼むときだけ、秘密の値がまだ無い
         self._sealed = self._secret = ""
         self._client: httpx.AsyncClient | None = None
@@ -246,9 +248,10 @@ class Link:
     async def patiently(self, method: str, path: str, *, say: Callable[[str], None] | None = None,
                         through_busy: bool = False, once: Callable[..., Awaitable[Any]] | None = None, **request: Any) -> Any:
         """通信が切れても、RECONNECT_S までは待ち直す。through_busy は、始めた後の一時的な「使用中」も待つ
-        （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。once は 1 回分の頼み方（既定は call）。"""
+        （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。once は 1 回分の頼み方（既定は call）。
+        この AONEXIS が休ませた機械なら、起こしてよいかの表に聞き、よければ 1 回だけ起こす。だめなら切れた線として待ち、訳を say と終わりの文に出す。"""
         lost_at: float | None = None
-        delay, roused = RETRY_S, False
+        delay, roused, why = RETRY_S, False, ""
         while True:
             try:
                 return await (once or self.call)(method, path, **request)
@@ -258,32 +261,46 @@ class Link:
                 now = time.monotonic()
                 lost_at = lost_at or now
                 if now - lost_at >= (self.reconnect_s or RECONNECT_S):
-                    raise RemoteError("lender_lost", f"{self.name} との通信が切れたまま戻りません（{exc}）") from exc
+                    raise RemoteError("lender_lost", f"{self.name} との通信が切れたまま戻りません（{exc}）{why}") from exc
                 resting = not roused and exc.code == "lender_unreachable" and await self._resting()
             if resting:
-                roused = True
-                if say is not None:
-                    say("起こしています")
-                if (await node_wake.wake(self.node))["ok"]:
-                    lost_at, delay = None, RETRY_S
-                    continue
+                answer, why = await asyncio.to_thread(self._may_wake, say is not None)
+                if answer.ok:
+                    roused = True
+                    if say is not None:
+                        say(_waking(answer))
+                    woken = await node_wake.wake(self.node, **({"why": answer.need} if answer.need else {}))
+                    if woken["ok"]:
+                        lost_at, delay = None, RETRY_S
+                        continue
+                    why = f"。起こせませんでした: {woken['error']}"
+            elif not roused:
+                why = ""
             if say is not None:
-                say(cut(self.name))
+                say(cut(self.name) + why)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 5.0)
 
     async def _resting(self) -> bool:
         """この AONEXIS が自動で休ませた機械で、いま応答が無いか。眠る直前に受けた仕事は、起こせば続きから動くので、切れた線として長く待たない。"""
         node = await asyncio.to_thread(nodes.get, self.node.get("id") or "")
-        if not self.rouses or node is None or not await asyncio.to_thread(node_ops.rests_by_us, node["id"]):
-            return False
-        power = nodes.normalize_power(None, node.get("power"))
-        if not nodes.can_wake(power) or node_wake.backing_off(node["id"]) or nodes.games(node) is True and not power["auto_wake"]:
+        if node is None or not await asyncio.to_thread(node_ops.rests_by_us, node["id"]):
             return False
         try:
             return not await nodes.machine_alive(node, ALIVE_S)
         except egress.EgressRejected:
             return False
+
+    def _may_wake(self, heard: bool) -> tuple[wake.Answer, str]:
+        """起こしてよいかの表の答えと、起こさない訳の文（よければ空）。聞く決まりなら問いを残す。heard は、様子を伝える相手がいるか（いない片づけの頼みでは聞かない）。"""
+        node = nodes.get(self.node["id"]) or self.node
+        answer = wake.ask(node, self.who or node_router.work_for(), wake.WORK, allowed=self.rouses, need=f"受けた仕事が、{self.name} にしかありません")
+        if answer.ok:
+            return answer, ""
+        if not (answer.ask and heard):
+            return answer, f"。{answer.text}"
+        asked = asks.wake(node, answer, owner=self.owner)
+        return answer, f"。{answer.text}。よければ、その機械の「起こす」を押してください" if asked else f"。{node_words.NO_WAKE['declined']}"
 
     @contextlib.asynccontextmanager
     async def fetch(self, path: str, offset: int) -> AsyncIterator[httpx.Response]:
@@ -433,6 +450,10 @@ async def lender(machine: str) -> dict:
     return node
 
 
+def _waking(answer: wake.Answer) -> str:
+    return f"起こしています（{answer.need}）" if answer.need else "起こしています"
+
+
 async def rouse(node: dict, reason: str, say: Callable[[str], None], *, who: str = "", owner: int | None = None, need: str = "") -> None:
     """応答しない機械を、寝ていれば起こす。使用中・起こせない・起こす前に聞く決まりなら理由を上げる。who はだれの頼みか（wake の表。空なら、いまの仕事から分かる）。
     need は、ゲームをする機械が要る訳。"""
@@ -451,7 +472,7 @@ async def rouse(node: dict, reason: str, say: Callable[[str], None], *, who: str
             raise RemoteError("lender_wake_failed", f"{node['name']} をさっき起こせませんでした: {node_wake.last_result(node['id']).get('error', '')}", 503)
         if not answer.ok:
             raise RemoteError("lender_unreachable", f"{reason}。{answer.text}", 503)
-        say(f"起こしています（{answer.need}）" if answer.need else "起こしています")
+        say(_waking(answer))
         result = await node_wake.wake(node, **({"why": answer.need} if answer.need else {}))
         if not result["ok"]:
             raise RemoteError("lender_wake_failed", f"{node['name']} を起こせませんでした: {result['error']}", 503)
@@ -460,7 +481,7 @@ async def rouse(node: dict, reason: str, say: Callable[[str], None], *, who: str
 
 async def ready(link: Link, say: Callable[[str], None], *, owner: int | None = None, need: str = "") -> None:
     """頼める状態にする。寝ていれば起こして待つ。使用中なら待たずに理由を返す。need は、ゲームをする機械が要る訳。"""
-    node = link.node
+    node, link.owner = link.node, owner
     say("つないでいます")
     try:
         await _confirm(link)

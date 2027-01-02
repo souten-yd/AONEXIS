@@ -278,6 +278,7 @@ async def _carry(team_id: str) -> None:
             if not team["remote"].get("team"):
                 await _begin(team_id, node)
             async with Link(node) as link:
+                link.owner = team.get("owner_user_id")
                 if _live.get(team_id, {}).get("lost"):
                     await _rouse(link, team)
                 await _follow(team_id, link)

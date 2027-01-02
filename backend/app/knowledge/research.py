@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import threading
 from datetime import datetime, timezone
@@ -43,6 +44,7 @@ MAX_EVIDENCE = 40
 BODY_MAX = 200_000
 EXCERPT_MAX = 1_500
 _lock = threading.Lock()
+logger = logging.getLogger(__name__)
 _SENTENCE = re.compile(r"(?<=[。．！？!?])|(?<=[.])\s+")
 _MARK = re.compile(r"[\[【]\s*([A-Za-z]{1,2}\d{1,4}|[A-Za-z]{1,2}[0-9a-z]{1,3})\s*[\]】]")
 
@@ -599,19 +601,22 @@ def evidence_from_chat(web_sources: list[dict], tool_log: list[dict], answer: st
 
 
 def _reference_excerpts(conversation_id: str, ids: list[str]) -> dict[str, str]:
+    """この会話で読んだ Web ページの抜き書き（会話の文献の控え）。発言の文は入っていない。"""
     if not conversation_id or not ids:
         return {}
+    from sqlalchemy import select
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.database import SessionLocal
+    from app.models import ChatReference
+
     try:
-        from sqlalchemy import select
-
-        from app.db.models import ChatReference
-        from app.db.session import SessionLocal
-
         with SessionLocal() as db:
             rows = db.execute(select(ChatReference).where(ChatReference.conversation_id == conversation_id,
                                                           ChatReference.short_id.in_(ids))).scalars().all()
             return {r.short_id: (r.excerpt or "") for r in rows}
-    except Exception:  # noqa: BLE001 - 抜き書きが読めなくても調査は入れる
+    except SQLAlchemyError:          # 抜き書きが読めなくても調査は入れる
+        logger.warning("会話の文献の控えを読めません（調査は、抜き書きなしで残します）", exc_info=True)
         return {}
 
 

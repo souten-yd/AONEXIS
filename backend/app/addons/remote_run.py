@@ -105,7 +105,7 @@ class _Watch:
         if self.job.status not in ("queued", "running"):
             raise RemoteError("canceled", "Job が取り消されました", 409)
         if self._writes and self.job.resource_broker is None:
-            self.job.set_progress(*self._shown, machine=self.machine, lost=self._shown[0] == remote.cut(self.machine))
+            self.job.set_progress(*self._shown, machine=self.machine, lost=self._shown[0].startswith(remote.cut(self.machine)))
 
     def log(self, message: str, code: str) -> None:
         """理由を Job に残す。書ける Job が無ければ、符号だけをサーバーのログへ（ファイルの名前や Add-on の文は書かない）。"""

@@ -546,6 +546,56 @@ def test_work_taken_just_before_the_machine_was_rested_goes_on_after_waking_it(f
     assert report.rows[0].tries == (1 if by == "auto" else 2)
 
 
+@pytest.mark.parametrize(("want", "games", "more", "code"), [
+    ("auto", False, {}, ""), ("auto", True, {}, ""),                       # ゲームをする機械でも、受けた仕事はそこにしか無い
+    ("never", False, {}, "never"), ("ask", False, {}, "ask"), ("ask", True, {}, "ask"),
+    ("auto", False, {"skip": True}, "skip"), ("auto", False, {"tried": 12}, "limit"), ("auto", False, {"kept": True}, "kept"),
+])
+def test_waking_it_again_asks_the_same_table(farm, monkeypatch, tmp_path, want, games, more, code):
+    """目的: 仕事を受けたまま眠った機械の起こし直しも、起こしてよいかの表（wake.judge）が「よい」と言う時だけにすること。だめなら、切れた線として待ち、起こさない訳を利用者に見せること。
+    評価: 設定・「起こさずに」の頼み・その日の回数・機械ごとの切り替えを変え、起こす合図の数・残った問い・待っている間の文と終わりの文を見る。対象: file:backend/app/addons/remote.py（Link.patiently）
+    根拠: 2027-01-02 の別のチームの点検。この道だけが表を通らず、どの設定でも起こした。"""
+    from app.addons import remote
+    from app.models_mgmt import node_ops, node_wake, node_words, nodes
+    from app.placement import asks, prefs, store
+    from app.power import policy
+
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    asks.reset_for_tests()
+    store.put_raw("prefs", {"wake": want})
+    pc, sent, said = farm.add("pc", power={**WAKE, "keep_asleep": more.get("kept", False)}), [], []
+    nodes.remember("pc", "games", games)
+    nodes.remember("pc", "wake_tries", [{"at": time.time() - 60, "by": ""}] * more.get("tried", 0))
+    pc.die_at = 1
+    monkeypatch.setattr(remote, "RECONNECT_S", 30 if not code else 1)
+    monkeypatch.setattr(node_wake, "SETTLE_S", 0.1)
+
+    def send(*args):
+        sent.append(args)
+        pc.die_at, pc.down = 0, False
+
+    async def alive(*_):
+        if pc.down:
+            node_ops.log_power("pc", "sleep", "auto")
+        return not pc.down
+
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(node_wake, "_send_udp", send)
+    node_ops.log_power("pc", "sleep", "auto")
+    token = prefs._skip.set(more.get("skip", False))  # noqa: SLF001
+    try:
+        report = farm.run(units(1, needs=Needs(os="linux")), on_change=lambda now: said.append(now.machines["pc"]["said"]))
+    finally:
+        prefs._skip.reset(token)  # noqa: SLF001
+    questions = asks.listing(0, manager=True)
+    asks.reset_for_tests()
+    assert len(sent) == (not code) and report.passed == (not code)
+    assert bool(questions) == (code in ("ask", "kept"))
+    if code:
+        why = node_words.NO_WAKE[code].format(limit=policy.DAILY_LIMIT, addon=0)
+        assert any(one.startswith(remote.cut("pc")) and why in one for one in said) and why in report.rows[0].result.message, (said, report.rows[0].result.message)
+
+
 @pytest.mark.parametrize(("command", "state", "code", "tries", "machine"), [
     ("bad", "failed", "", 1, "pc"),                            # コマンドの答え。やり直さない
     ("work_timeout", "error", "work_timeout", 1, "pc"),

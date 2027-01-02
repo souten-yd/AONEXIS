@@ -137,6 +137,25 @@ def test_the_table_names_real_entries_and_catches_no_others():
     assert not caught
 
 
+def test_a_request_not_to_wake_reaches_the_other_machine(two, monkeypatch):
+    """目的: ほかの機械の画面から「起こさずに」と頼んだ事が、その機械の中でも効く。付けなければ、付けない頼みのまま。評価: 見出しを付けた・付けない頼みを中継し、中の API で見える設定を比べる。対象: desk.PASSED・prefs.ReadSkip"""
+    from app.addons import desk
+    from app.placement import prefs
+
+    seen = []
+
+    async def app(scope, receive, send):
+        seen.append(prefs.wanted() == prefs.SKIP)
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    monkeypatch.setattr(desk, "_app", prefs.ReadSkip(app))
+    for more in ({"headers": {prefs.NO_WAKE_HEADER: "no"}}, {}):
+        assert two.ask("GET", "chat/conversations", **more).status_code == 200
+        assert two.ask("POST", "chat/conversations", json={}, **more).status_code == 200
+    assert seen == [True, True, False, False]
+
+
 CLOSED = ("users", "settings", "inference-nodes", "addon-lending", "addon-borrow", "audit", "power/shutdown", "updates", "standby", "models", "llm/v1/models", "at", "at/pc/files/roots",
           "auth/me", "llm/v1/lend/desk/api", "opencode/settings", "files", "files/list/", "files/../users", "files//roots", "project-view/1/", "")
 

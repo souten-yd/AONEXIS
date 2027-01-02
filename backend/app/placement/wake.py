@@ -119,12 +119,12 @@ def _before(one: Facts, who: str, way: str, named: bool, allowed: bool) -> str:
     return "" if one.auto else "off"
 
 
-def ask(node: dict[str, Any], who: str, way: str = WORK, *, named: bool = False, by: str = "", need: str = "", model: str = "") -> Answer:
+def ask(node: dict[str, Any], who: str, way: str = WORK, *, named: bool = False, allowed: bool = True, by: str = "", need: str = "", model: str = "") -> Answer:
     """機械 1 台について、いまの設定で聞く。by は頼んだ Add-on。会話と割り当ての AI（LLM）では、要る訳を、使いたいモデル（空なら、その機械のどれか）から自分で出す。"""
     one = facts(node, by)
     if way == LLM and who == PERSON and one.games is not False:
         need = need or lone(node, model)
-    return judge(one, who, prefs.wanted(), way, named=named, need=need)
+    return judge(one, who, prefs.wanted(), way, named=named, allowed=allowed, need=need)
 
 
 def on(node: dict[str, Any]) -> bool:

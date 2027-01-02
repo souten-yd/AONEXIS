@@ -47,13 +47,18 @@ def wanted() -> str | None:
     return SKIP if _skip.get() else wake()
 
 
+def skip(on: bool) -> None:
+    """この task の仕事を、「起こさずに」動かすか（順番を待った Job は、頼みの文脈の外で始まる。jobs/service.py の _run_job）。"""
+    _skip.set(on)
+
+
 def skip_header() -> dict[str, str]:
     """この頼みから出す内部の依頼にも、「起こさずに」を伝える見出し。"""
     return {NO_WAKE_HEADER: "no"} if _skip.get() else {}
 
 
 class ReadSkip:
-    """頼みの見出し（NO_WAKE_HEADER）を、その頼みの間だけ覚える。頼みから始めた裏の仕事（会話の回・Job・チーム）も、同じ決まりで動く。"""
+    """頼みの見出し（NO_WAKE_HEADER）を、その頼みの間だけ覚える。頼みから始めた裏の仕事（会話の回・Job・チーム）も、同じ決まりで動く（Job は自分で覚える）。"""
 
     def __init__(self, app: Any) -> None:
         self.app = app

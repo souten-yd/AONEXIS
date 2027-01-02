@@ -15,12 +15,14 @@ import threading
 from collections.abc import Iterable
 from typing import Any
 
+from app import http_body
 from app.addon_runtime import grants
 from app.addons import lending
 from app.security import keystore
 
 TALK, BOX, SERVER = "talk:", "box:", "server:"           # 印を付ける物: 会話の id・作業場の名前・会話のサーバーの番号
 _TALKS, _BOXES = "chat/conversations/{conv_id}/", "opencode/workspaces/{name}/"
+_PLAIN = {"title", "archived"}           # 会話の設定のうち、後の送信の力を変えない物。ほか（AI チームの入切と、これから増える物）は、触ったとみなす
 _LOCK = threading.Lock()
 UNKNOWN = "?"            # 控えが壊れて、だれが触ったか分からない。触れる機械の全部に端末を許しているときだけ、制限しない
 logger = logging.getLogger(__name__)
@@ -53,9 +55,10 @@ def _add(kept: dict[str, Any], what: str, ids: Iterable[str]) -> bool:
     return bool(new)
 
 
-def note(borrower: str, method: str, shape: str, values: dict[str, str]) -> None:
-    """借り手が、会話か作業場を変えようとしている。中へ渡す前に控える。"""
-    if method == "GET" or not shape.startswith((_TALKS, _BOXES)):
+def note(borrower: str, method: str, shape: str, values: dict[str, str], asked: dict[str, Any]) -> None:
+    """借り手が、会話か作業場を変えようとしている。中へ渡す前に控える。asked は会話の頼みの本文。"""
+    sets = method == "PATCH" and f"{shape}/" == _TALKS and any(value is not None and key not in _PLAIN for key, value in asked.items())
+    if method == "GET" or not (sets or shape.startswith((_TALKS, _BOXES))):
         return
     if shape.startswith(_BOXES):
         touched = [BOX + values["name"]]
@@ -63,9 +66,20 @@ def note(borrower: str, method: str, shape: str, values: dict[str, str]) -> None
         touched = [TALK + values["conv_id"]]
     with _LOCK:
         kept = _load()
-        if shape.startswith(_TALKS):
+        if "conv_id" in values:
             touched += [BOX + run["box"] if run["box"] else SERVER + key for key, run in kept["ran"].items() if values["conv_id"] in run["talks"]]
         if any([_add(kept, one, [borrower]) for one in touched]):
+            keystore.write_json(_path(), kept)
+
+
+def made(borrower: str, shape: str, answer: bytes | bytearray) -> None:
+    """借り手が作業場を作った。中の AI の道具は作る時に選ぶので、後で持ち主が使うときのために控える。名前は、任せたときは答えにだけある。"""
+    given = http_body.json_of(answer) if f"{shape}/{{name}}/" == _BOXES else None
+    if not isinstance(given, dict) or not given.get("name"):
+        return
+    with _LOCK:
+        kept = _load()
+        if _add(kept, BOX + str(given["name"]), [borrower]):
             keystore.write_json(_path(), kept)
 
 

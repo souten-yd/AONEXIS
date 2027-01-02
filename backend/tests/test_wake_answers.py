@@ -383,6 +383,62 @@ def test_a_booked_job_is_still_booked_after_a_restart(monkeypatch, tmp_path):
     assert sorted(seen) == [(False, PERSON), (True, BOOKED)]
 
 
+def test_a_job_keeps_its_own_request_not_to_wake(monkeypatch, tmp_path):
+    """目的: 「起こさずに」は、そう頼んだ Job だけに効く。順番を待っても、再起動の後の続きでも変わらず、前に終わった Job の物が移らない。
+    評価: 1 つずつしか動かない設定で、起こさずに・ふつうを交互に作り、Job の中で見える設定を比べる。止めて続きから始めた Job でも比べる。対象: jobs._run_job・_write_resume_file・resume_after_startup。
+    根拠: 2027-01-02 の別のチームの点検（順番を待った Job が、前に終わった Job の頼み方で動いた）。"""
+    from app.database import SessionLocal
+    from app.jobs import service as jobs
+    from app.models import Job as JobRow
+    from app.placement import prefs
+
+    seen, made, kept = {}, [], {}
+    monkeypatch.setattr(jobs, "MAX_CONCURRENT", 1)
+    monkeypatch.setattr(jobs, "_resume_dir", lambda: tmp_path)
+
+    def saw(name):
+        async def run(_job):
+            seen[name] = prefs.wanted() == prefs.SKIP
+        return run
+
+    monkeypatch.setitem(jobs._resumable_kinds, "test.skip", types.SimpleNamespace(  # noqa: SLF001
+        factory=lambda params: saw(f"続き{params['n']}"), title=lambda _params: "続き", cleanup=None, keep_partial=False))
+
+    async def first():
+        gate = asyncio.Event()
+
+        async def wait(_job):
+            await gate.wait()
+
+        for n, skip in enumerate((True, False, True, False)):
+            token = prefs._skip.set(skip)  # noqa: SLF001
+            try:
+                made.append(jobs.create("test.skip", "頼み", saw(f"{n}") if n else wait, resume={"n": n}))
+            finally:
+                prefs._skip.reset(token)  # noqa: SLF001
+        kept.update({path.name: path.read_text() for path in tmp_path.glob("*.json")})
+        await asyncio.sleep(0)
+        gate.set()
+        while len(seen) < 3:
+            await asyncio.sleep(0.01)
+        await asyncio.gather(*(job.task for job in made if job.task is not None))
+
+    async def again():
+        await jobs.resume_after_startup()
+        while len(seen) < 7:
+            await asyncio.sleep(0.01)
+
+    asyncio.run(asyncio.wait_for(first(), 20))
+    with SessionLocal() as db:                       # 途中で止まった形に戻す
+        for job in made:
+            db.get(JobRow, job.id).status = "interrupted"
+        db.commit()
+    for name, text in kept.items():
+        (tmp_path / name).write_text(text)
+    asyncio.run(asyncio.wait_for(again(), 20))
+    assert seen == {"1": False, "2": True, "3": False, "続き0": True, "続き1": False, "続き2": True, "続き3": False}
+
+
 def test_a_booked_workflow_stays_booked_after_a_pause(monkeypatch):
     """目的: 予約で始まったワークフローが、承認待ち・再起動をはさんで続きから動いても、人の頼みに変わらない。サブフロー（きっかけは subflow）も同じ。古い記録は、きっかけから分かる。
     評価: 一時停止の記録を作って続きを始め、実行に渡る印を見る。対象: engine._resume_pause。"""

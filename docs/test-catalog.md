@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8060 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8066 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -2648,6 +2648,7 @@
 目的: ほかの機械のファイル・プロジェクト・会話を、手元の画面で使う（docs/one-desk.md）。 目的: 許可した機械の画面の API が、手元の /api/v1/at/<機械>/… でそのまま（流れ・途中から・WebSocket も）使え、書いてある道の外・鍵つきの会話・取り消した後には使えないこと。 評価: このアプリを本物の HTTP（127.0.0.1 の uvicorn）で立て、自分自身を「相手」に登録する。手元の口 → 通信（remote.Link）→ 相手の口 → 中の API を、差し替えずに通す。 途中で切れる・取り消す・敵意のある答えは、中のアプリだけを差し替えて作る。2 つの機械と本物の代理での確かめは別に行う（この試験は 1 つのプロセス）。 対象: feature:one-desk, file:backend/app/addons/desk.py, file:backend/app/addons/at.py, file:backend/app/security/deps.py, file:backend/app/addons/remote.py, api:GET /api/v1/at 根拠: 2026-12-28 利用者「推論 PC で開発し、データを読み、プロジェクトを開いて保存する。シームレスにつながっているように」。
 
 - `test_the_table_names_real_entries_and_catches_no_others` — 表の道は全部、本当にある入口と同じ字。{path} の幅で、書いていない入口を巻き込まない。
+- `test_a_request_not_to_wake_reaches_the_other_machine` — 目的: ほかの機械の画面から「起こさずに」と頼んだ事が、その機械の中でも効く。付けなければ、付けない頼みのまま。評価: 見出しを付けた・付けない頼みを中継し、中の API で見える設定を比べる。対象: desk.PASSED・prefs.ReadSkip
 - `test_other_entries_are_not_offered` — 設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデル・/at/ 自身は、管理者が頼んでも通らない。相手の側だけで断る。
 - `test_encoded_dots_do_not_reach_another_entry`
 - `test_consoles_of_the_other_machine_are_listed_but_their_accounts_and_settings_stay_closed` — 目的: ほかの機械で動く Nexarch のコンソール（Claude Code・Codex・OpenCode）の様子を、手元の画面に並べられる。その機械のログインや設定には届かない。
@@ -2747,6 +2748,8 @@
 
 - `test_the_tools_follow_the_permission_of_who_asked` — 画面だけの相手の会話に、強い道具は出ない。許しを変えると、同じ鍵のまますぐ変わる。持ち主の会話は変わらない。
 - `test_reading_and_renaming_leave_no_mark`
+- `test_a_setting_the_owners_next_message_would_use_leaves_a_mark` — 目的: 借り手が、後の持ち主の送信で AI の力が増える設定（AI チームの入切など）を会話に書いたら、印を付ける。持ち主がその会話で送っても、チームの道具は渡らない。
+- `test_a_workspace_made_by_the_borrower_is_marked` — 目的: 作業場の AI の道具は、作る時に選ぶ。借り手が選んで作った作業場を、後で持ち主が使っても、強い道具は出ない。評価: 名前を任せて作り、答えの名前に印が付くか、作れなかったときは付かないかを見る。対象: desk_marks.made
 - `test_the_mark_survives_every_handover`
 - `test_a_forked_conversation_keeps_the_mark_through_the_real_entry`
 - `test_linking_again_hands_the_marks_to_the_new_permission` — 同じ機械がつなぎ直すと、許しの行の id が変わる。前に使っていた会話は、新しい許しで決まる。
@@ -8385,6 +8388,7 @@
 - `test_library_lists_research_with_counts`
 - `test_mcp_tools_save_and_get`
 - `test_from_chat_auto_save_modes` — 目的: 既定（deep）では普通の会話の検索を自動で残さず Deep・コードの前の調べものは残す。all は従来どおり・off は自動なし・force はどのモードでも残す。
+- `test_the_excerpt_comes_from_this_conversation_only` — 目的: 会話で読んだ Web ページの抜き書き（会話の文献の控え）が、調査の根拠に入ること。ほかの人の会話・秘密の会話の控えと、URL の無い手元の資料は混ざらないこと。
 - `test_legacy_auto_save_setting_is_migrated` — 目的: 古い設定 auto_save の真偽を読み替える（入→deep・切→off）。根拠: 今入の人は deep になるのが利用者の決定。
 - `test_deep_save_entry_follows_mode` — 目的: Deep の保存の入口（save_verified_research）は deep で残り、off では残らない。
 - `test_api_endpoints`
@@ -10701,6 +10705,7 @@
 - `test_every_road_that_shows_a_machine_says_the_same_about_it` — 目的: 応答しない機械の様子（言葉・最後に見た時刻・起きるまでの秒）は、どの口でも同じ値。上限と一言もサーバーが作る。設定を変えられない人にも、配り方の口から届く。
 - `test_failed_wakes_are_forgotten_once_the_machine_is_seen_up` — 目的: 起きなかった回で 1 日の回数を使い切らない。人が電源を入れて起きているのを見たら忘れる。見るまでは、同じ回数で止めて、合図を送り続けない。Add-on の 1 日 4 回は忘れない。
 - `test_a_booked_job_is_still_booked_after_a_restart` — 目的: 予約で始まった Job が再起動で止まり、続きから始まっても、人の頼みに変わらない。人が頼んだ Job の続きは、人の頼みのまま。評価: 再開の記録を書いて読み直し、続きの Job の中で見える印を比べる。対象: jobs._write_resume_file・resume_after_startup。
+- `test_a_job_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」は、そう頼んだ Job だけに効く。順番を待っても、再起動の後の続きでも変わらず、前に終わった Job の物が移らない。
 - `test_a_booked_workflow_stays_booked_after_a_pause` — 目的: 予約で始まったワークフローが、承認待ち・再起動をはさんで続きから動いても、人の頼みに変わらない。サブフロー（きっかけは subflow）も同じ。古い記録は、きっかけから分かる。
 - `test_a_key_made_in_a_booked_run_keeps_that_nobody_waits` — 目的: 予約の中で始めたエージェントとチームは、別のプロセスから鍵で呼んでも、人の頼みに変わらない。人が頼み直したチームは、人の頼みに戻る。
 - `test_a_booking_wakes_a_machine_nobody_has_looked_at_yet` — 目的: 予約と控えの写しは、ゲームをする機械かをまだ確かめていない機械でも止まらない（利用者が決めた仕事。前の版のとおり）。
@@ -11000,6 +11005,7 @@
 - `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
 - `test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do` — 目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こしてよいかは wake.judge に聞き、だめなら起こさず、理由を返すこと。
 - `test_work_taken_just_before_the_machine_was_rested_goes_on_after_waking_it` — 目的: この AONEXIS が自動で休ませた機械が、仕事を受けたまま眠ったら、つなぎ直しの上限（3 分）まで待たずに起こし、同じ仕事の続きを待つ（2 度は動かさない）。
+- `test_waking_it_again_asks_the_same_table` — 目的: 仕事を受けたまま眠った機械の起こし直しも、起こしてよいかの表（wake.judge）が「よい」と言う時だけにすること。だめなら、切れた線として待ち、起こさない訳を利用者に見せること。
 - `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
 - `test_protected_work_never_goes_out_for_parts` — 目的: 守る資料の仕事では、この機械で動かす分も部品の配布元へ通信しないこと。支度を前に作ってある機械があれば、そこで動くこと。
 - `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
@@ -13482,7 +13488,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8920・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 試験ファイル 910・試験 8926・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 486 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13987,7 +13993,7 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
 | `distributed-work` | 5 | 9 |
-| `features-registry` | 16 | 36 |
+| `features-registry` | 16 | 37 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 11 |

@@ -93,8 +93,43 @@ def test_the_tools_follow_the_permission_of_who_asked(desk):
 
 def test_reading_and_renaming_leave_no_mark(desk):
     desk.two.ask("GET", f"chat/conversations/{desk.talk}/messages")
-    desk.two.ask("PATCH", f"chat/conversations/{desk.talk}", json={"title": "x"})
+    for harmless in ({"title": "x"}, {"archived": True}, {"title": "x", "code_team": None}):
+        desk.two.ask("PATCH", f"chat/conversations/{desk.talk}", json=harmless)
     assert desk_marks.who(desk_marks.TALK + desk.talk) == []
+
+
+def test_a_setting_the_owners_next_message_would_use_leaves_a_mark(desk, admin_client):
+    """目的: 借り手が、後の持ち主の送信で AI の力が増える設定（AI チームの入切など）を会話に書いたら、印を付ける。持ち主がその会話で送っても、チームの道具は渡らない。
+    評価: 本物の口で設定だけを変え、印・道具・持ち主の送信の答えを見る。会話の設定に項目が増えても、題名としまうことのほかは印が付く。対象: desk_marks.note・desk.Relay
+    根拠: 2027-01-02 の別のチームの点検（設定の書き換えだけは、印が付かなかった）。"""
+    desk.two.allow(desk=True, shell=False)
+    for body in ({"code_team": True}, {"title": "x", "later": "y"}):
+        assert desk_marks.who(desk_marks.TALK + desk.talk) == []
+        assert desk.two.ask("PATCH", f"chat/conversations/{desk.talk}", json=body).status_code == 200
+        assert desk_marks.who(desk_marks.TALK + desk.talk) == [desk.two.id], body
+        if "code_team" not in body:
+            break
+        sent = admin_client.post(f"/api/v1/chat/conversations/{desk.talk}/send", json={"content": "x", "mode": "code", "code_team": True}, headers=CSRF_HEADERS)
+        assert sent.status_code == 403 and "端末を許していない機械" in sent.json()["detail"]
+        desk_marks.ended(desk_marks.TALK + desk.talk)
+
+
+def test_a_workspace_made_by_the_borrower_is_marked(desk, monkeypatch):
+    """目的: 作業場の AI の道具は、作る時に選ぶ。借り手が選んで作った作業場を、後で持ち主が使っても、強い道具は出ない。評価: 名前を任せて作り、答えの名前に印が付くか、作れなかったときは付かないかを見る。対象: desk_marks.made"""
+    from app.addons import desk as relay
+
+    async def app(scope, receive, send, status=201):
+        await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": f'{{"name": "{BOX}"}}'.encode()})
+
+    desk.two.allow(desk=True, shell=False)
+    monkeypatch.setattr(relay, "_app", lambda *a: app(*a, status=422))
+    desk.touch("opencode/workspaces")
+    assert desk_marks.who(desk_marks.BOX + BOX) == []
+    monkeypatch.setattr(relay, "_app", app)
+    desk.touch("opencode/workspaces")
+    assert desk_marks.who(desk_marks.BOX + BOX) == [desk.two.id] and strong(desk, f"sandbox-{BOX}") == set()
+    desk_marks.ended(desk_marks.BOX + BOX)
 
 
 # ---------------------------------------------------------------- 引き継ぎ

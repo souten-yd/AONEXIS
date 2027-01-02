@@ -124,6 +124,7 @@ class Job:
     # 委譲されて作られた Job の印（呼んだ側の id）。どちらも生きている間だけ（DB へは出さない）。
     local_only: bool = field(default=False, repr=False)
     unattended: bool = field(default=False, repr=False)      # 人が待っていない所（予約で始まったワークフローなど）で作った Job。順番を待ってから動いても、起こしてよいかの判定が変わらないように覚える
+    no_wake: bool = field(default=False, repr=False)         # 「起こさずに」と頼まれて作った Job（placement/prefs.py）。同じ訳で覚える
     delegated_by: str | None = field(default=None, repr=False)
     last_external_update_at: float = field(default=0.0, repr=False)
     # 動いている間に最後に DB へ書いた時のイベント番号（イベントだけが増える Job を心拍で DB へ写すため）
@@ -454,6 +455,7 @@ def _write_resume_file(job: Job, params: dict, *, attempts: int, created_at: flo
         "created_at": time.time() if created_at is None else float(created_at),
         "attempts": int(attempts),
         "unattended": job.unattended,
+        "no_wake": job.no_wake,
     }
     text = json.dumps(doc, ensure_ascii=False)
     try:
@@ -686,6 +688,7 @@ async def resume_after_startup() -> list[str]:
                 _resume_attempts=int(item["attempts"]) + (0 if planned else 1),
                 _resume_created_at=float(item["created_at"]),
                 _resume_unattended=item.get("unattended") is True,
+                _resume_no_wake=item.get("no_wake") is True,
             )
         except Exception as exc:  # noqa: BLE001 - 1 件の失敗で起動後の再開全体を止めない
             logger.exception("再開する Job を作れませんでした (%s)", item["job_id"])
@@ -719,13 +722,16 @@ def create(
     _resume_attempts: int = 0,
     _resume_created_at: float | None = None,
     _resume_unattended: bool = False,
+    _resume_no_wake: bool = False,
 ) -> Job:
     """ジョブをpriority queueへ登録する。同一owner/kind/keyの有効結果は再利用する。
 
     resume に、再開に要る引数（JSON にできる平らな値だけ。秘密値は入れない）を渡すと、
     再起動で中断されたときに resume_after_startup() が同じ処理を作り直す。
-    _resume_attempts は自動再開の回数（通常の作成では 0）。_resume_unattended は、予約などで始まった Job の続き（再起動で「人の頼み」に変えない）。
+    _resume_attempts は自動再開の回数（通常の作成では 0）。_resume_unattended は、予約などで始まった Job の続き（再起動で「人の頼み」に変えない）。_resume_no_wake は、「起こさずに」と頼まれた Job の続き。
     """
+    from app.placement import prefs
+
     if idempotency_key:
         if len(idempotency_key) > 160:
             raise ValueError("idempotency_keyは160文字以内です")
@@ -743,6 +749,7 @@ def create(
         id=uuid.uuid4().hex[:12], kind=kind, title=title, owner_user_id=owner_user_id,
         idempotency_key=idempotency_key, priority=priority,
         resumable=resume is not None, unattended=_resume_unattended or _unattended(),
+        no_wake=_resume_no_wake or prefs.wanted() == prefs.SKIP,
     )
     resource_request = resource(job.id) if resource is not None else None
     if resource_request is not None and resource_request.job_id != job.id:
@@ -1043,8 +1050,10 @@ async def _heartbeat(job: Job) -> None:
 async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:
     global _running_count
     from app.models_mgmt import node_router
+    from app.placement import prefs
 
     node_router.attend(not job.unattended)          # 順番を待った Job は、ほかの Job の終わりから始まる。そちらの印を引き継がない
+    prefs.skip(job.no_wake)
     heartbeat = asyncio.create_task(_heartbeat(job))
     try:
         result = await runner(job)

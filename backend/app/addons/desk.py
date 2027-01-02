@@ -30,6 +30,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.addons import desk_marks, desk_started, lending
 from app.addons.lending import LendError, Session
 from app.addons.lending_router import Borrower, LendRoute, Strict, _gateway_key, _read
+from app.placement import prefs
 from app.security.deps import ACTING, Acting
 
 logger = logging.getLogger("control_deck.desk")
@@ -46,7 +47,8 @@ CUT = "aonexis.cut"
 BODY_LIMIT = 8 * 1024 * 1024
 APP_BODY_LIMIT = 16 * 1024 * 1024       # Add-on の画面の本文の上限（proxy.MAX_REQUEST_BYTES と同じ）
 APPS = ("project-view/", "addon-frame/")                # /api/v1/ の外にある、動かしている物（Web アプリの下見・Add-on の画面）自身の通信
-PASSED = ("accept", "accept-language", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since")     # 中へ渡す見出し
+PASSED = ("accept", "accept-language", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since",
+          prefs.NO_WAKE_HEADER.lower())     # 中へ渡す見出し
 RECENT_S = 600.0                        # 最後に使ってからこの間は、この機械を眠らせない
 BEAT_S = 20.0                           # WebSocket に何も流れない間の、生きている印の間
 LEAVE_S = 5.0                           # 線が切れた後、中の WebSocket が片づくのを待つ長さ
@@ -504,10 +506,10 @@ def cut_short(scope: Scope, why: str) -> ConnectionAbortedError:
 class Relay(Response):
     """中の API を呼び、答えを流したまま返す。body は、先に読み終えた本文（GET は None）。"""
 
-    def __init__(self, session: Session, permit: str, method: str, path: str, shape: str, values: dict[str, str], body: bytes | None) -> None:
+    def __init__(self, session: Session, permit: str, method: str, path: str, shape: str, values: dict[str, str], body: bytes | None, asked: dict[str, Any]) -> None:
         super().__init__()
         self.permit = permit
-        self.session, self.method, self.path, self.shape, self.values, self.given = session, method, path, shape, values, body
+        self.session, self.method, self.path, self.shape, self.values, self.given, self.asked = session, method, path, shape, values, body, asked
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         started: dict[str, Any] | None = None
@@ -548,7 +550,7 @@ class Relay(Response):
                 _refused_use(use)
                 await _refusal(await asyncio.to_thread(_gone, use))(scope, receive, send)
                 return
-            await asyncio.to_thread(desk_marks.note, self.session.id, self.method, self.shape, self.values)
+            await asyncio.to_thread(desk_marks.note, self.session.id, self.method, self.shape, self.values, self.asked)
             done = False
             try:
                 await _app(inner, read, answer)
@@ -557,7 +559,10 @@ class Relay(Response):
                 with anyio.CancelScope(shield=True):
                     if self.method != "GET" and not self.shape.startswith(_NOT_LOGGED):
                         await asyncio.to_thread(_log, self.session, "desk.change", started["status"] if started and done else 500, method=self.method, path=self.path)
-                    if (starts and started and started["status"] < 300 and await desk_started.note(self.session, self.permit, self.shape, self.values, copy)
+                    begun = starts and started is not None and started["status"] < 300
+                    if begun:
+                        await asyncio.to_thread(desk_marks.made, self.session.id, self.shape, copy)
+                    if (begun and await desk_started.note(self.session, self.permit, self.shape, self.values, copy)
                             and not await asyncio.to_thread(_still_allowed, self.session.id, self.permit)):          # 始めている間に取り消された。取り消しの片づけは、もう済んでいる
                         await desk_started.stop(self.session.id, self.permit)
         if use.scope.cancelled_caught:
@@ -773,10 +778,11 @@ async def desk_api(request: Request, session: Borrower) -> Response:
             pass
         except RecursionError:                              # 確かめられない物は、中へ渡さない
             raise LendError(422, "invalid_request", "頼みの入れ子が深すぎます") from None
-    await asyncio.to_thread(_guard, shape, values, request.url.query, asked if isinstance(asked, dict) else {})
+    asked = asked if isinstance(asked, dict) else {}
+    await asyncio.to_thread(_guard, shape, values, request.url.query, asked)
     if "job_id" in values and shape.startswith("jobs/"):
         await _see_job(values["job_id"], session)
-    return Relay(session, permit, request.method, path, shape, values, body)
+    return Relay(session, permit, request.method, path, shape, values, body, asked)
 
 
 @router.post("/sockets")
