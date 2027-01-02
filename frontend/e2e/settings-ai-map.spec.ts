@@ -427,3 +427,50 @@ test("早見表: 切の行は札だけ・盤の番号は出す分だけで 1 か
   await expect(page.getByTestId("ai-map-panel-sort_pc").locator(".am-hops li").filter({ hasText: "いま" })).toHaveCount(0);
   await shot(page, "off-next-away-1440-dark");
 });
+
+// 長い名前・候補 5 つ・動かない従う先・読めなかった行とまとまり
+const LONG = "とても長い名前の推論用ワークステーション";      // 20 字
+const HARD = {
+  places: [
+    { ...MAP.places[0], name: LONG },
+    { ...MAP.places[1], name: "控えの機械", state: "ready", note: "ゲーム中" },
+    ...MAP.places.slice(2, 6),
+    { id: "zen", name: "OpenCode Zen", type: "cloud", state: "ready", note: "", can_wake: false, role: null },
+  ],
+  warnings: 1,
+  groups: [
+    { id: "talk", label: "会話と開発", rows: [
+      row("five", "候補が 5 つ", { mode: "auto", now: now("gemma-4-26b-a4b-long-name", "local"), fallback: [fb(G, "pc"), fb(G, "game"), fb("a/b:free", "openrouter"), fb("Sonnet", "claude"), fb("GLM", "zen")], outside: "allowed" }),
+      row("lead", "会話", { chosen: m("GPT-5 Codex", "codex"), now: now(null, "codex", "Codex が入っていません"), warn: { kind: "other", text: "Codex が入っていません" } }),
+      row("follow", "題名", { mode: "inherit", inherit_from: "lead", now: { model: "GPT-5 Codex", place: "codex", reason: "会話が動かせません", ok: false } }),
+      row("broken", "読めない行", { error: "読めませんでした" }),
+    ] },
+    { id: "news", label: "ニュース", rows: [], error: "読めませんでした" },
+  ],
+};
+for (const s of [{ w: 320, h: 568 }, { w: 390, h: 844 }, { w: 1440, h: 900 }]) {
+  test(`早見表 ${s.w}: 20 字の機械の名前と候補 5 つでもモデル名が残る・動かない従う先は塗らない・読めない所は「読めませんでした」`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    await openMap(page, { ...s, theme: "dark", expert: true, data: HARD });
+    const five = page.getByTestId("ai-map-row-five");
+    // モデル名に幅が残り、場所の名前は欄の中で省略される（下へ潜らない）
+    const box = async (sel: string) => (await five.locator(sel).first().boundingBox())!;
+    const md = await box(".am-md"), pn = await box(".am-now .am-pn"), cell = await box(".am-now");
+    expect(md.width).toBeGreaterThanOrEqual(56);
+    expect(pn.x + pn.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5);
+    expect(await five.locator(".am-now .am-pn").evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === "ellipsis")).toBe(true);
+    await expect(five.locator(s.w < 768 ? ".am-next .am-g" : ".am-mx .am-g:not([data-k='now'])")).toHaveCount(5);
+    // 従う先が動かせない行: 塗らず破線
+    const follow = page.getByTestId("ai-map-row-follow");
+    await expect(follow.locator(".am-g[data-k='now']")).toHaveCount(0);
+    await expect(follow.locator(".am-now .am-g[data-k='held']")).toHaveCount(1);
+    // 札の補足は文字で読める
+    await expect(page.getByTestId("ai-map-place-pc")).toContainText("ゲーム中");
+    // 読めなかった行・まとまり
+    await expect(page.getByTestId("ai-map-row-broken")).toContainText("読めませんでした");
+    await expect(page.getByTestId("ai-map-group-error-news")).toContainText("読めませんでした");
+    await quality(page);
+    await shot(page, `hard-${s.w}-dark`);
+  });
+}
