@@ -105,11 +105,18 @@ def _load() -> dict:
     if not isinstance(data, dict):
         data = {}
     nodes = data.get("nodes")
-    data["nodes"] = [n for n in nodes if isinstance(n, dict) and n.get("id")] if isinstance(nodes, list) else []
+    data["nodes"] = [_shaped(n) for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str) and n["id"]] if isinstance(nodes, list) else []
     settings = data.get("settings")
     data["settings"] = settings if isinstance(settings, dict) else {}
     _cache = (str(path), mtime, copy.deepcopy(data))
     return data
+
+
+def _shaped(node: dict) -> dict:
+    """手で直した・途中で切れた登録でも、読む側が落ちない形にする（欠けた欄は、いちばん控えめな値）。"""
+    texts = {"name": node["id"], "base_url": "", "kind": "linux", "trust": "external"}
+    return {**node, **{key: node[key] if isinstance(node.get(key), str) and node[key] else value for key, value in texts.items()},
+            **({} if isinstance(node.get("models"), list) else {"models": []})}
 
 
 def _save(data: dict) -> None:
@@ -679,7 +686,8 @@ def auth_headers(node: dict) -> dict[str, str]:
 
 class State:
     __slots__ = ("stat", "fetch", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
-                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used")
+                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used",
+                 "in_use", "answered_at", "stood", "turned_at", "system", "game", "busy_since")
 
     def __init__(self) -> None:
         self.stat = Stat()
@@ -704,6 +712,19 @@ class State:
         self.switch_cost_ms = 0.0               # 切り替えの費用の見積り（ms。遅延に足して比べる）
         self.ca_verified = False                # ピン留めなしの https で、CA の検証つきの接続が成功した（健康確認）
         self.last_used = 0.0                    # 最後に要求を振った時刻（monotonic。使われていないときの自動の眠りの起点。node_ops.idle_tick）
+        self.in_use: list[str] = []             # 相手の AONEXIS が言った「いま使われている理由」（/node の in_use。ホームに出す）
+        self.answered_at = 0.0                  # 最後に答えた時刻（last_checked は、答えが無かった確認でも進む）
+        self.system: dict | None = None         # 相手の AONEXIS が言った CPU・メモリ（古い版と代理は言わない）
+        self.game: str | None = None            # 代理が言った、動いているゲームの名前（分からなければ None）
+        self.busy_since = 0.0                   # 代理が言った、ゲーム・配信が始まった時刻（言わなければ 0）
+        self.stood = ""                         # いまの様子（答える・答えない・使えない理由）。turned_at が変わり目を知るのに使う
+        self.turned_at = 0.0                    # その様子になった時刻（0 = この AONEXIS が始まる前からなので、分からない）
+
+    def turn(self) -> None:
+        """様子が変わったら、その時刻を覚える（ホームの「いつから」）。busy・healthy を変えた所で呼ぶ。"""
+        now = self.busy_reason or "busy" if self.busy else "down" if self.healthy is False else "up"
+        if now != self.stood:
+            self.stood, self.turned_at = now, time.time() if self.stood else 0.0
 
 
 _states: dict[str, State] = {}
@@ -748,6 +769,7 @@ def report_failure(node: dict, error: str = "") -> None:
         st.cooldown_until = time.monotonic() + COOLDOWN_SECONDS
         if st.fails >= _fail_threshold(node):
             st.healthy = False
+            st.turn()
     logger.warning("推論ノード %s の失敗を記録しました（%d 回目）: %s", node["id"], st.fails, error[:120])
 
 
@@ -763,6 +785,7 @@ def report_busy(node: dict, reason: str = "gaming") -> None:
     st = state(node["id"])
     with _lock:
         st.busy, st.busy_reason = True, str(reason or "busy")[:40]
+        st.turn()
     logger.warning("推論ノード %s は busy（%s）なので外しました", node["id"], st.busy_reason)
 
 
@@ -771,6 +794,7 @@ def report_success(node: dict, ms: float, status: int = 200) -> None:
     with _lock:
         st.stat.observe(ms, status, count_slow=False)
         st.fails, st.healthy, st.cooldown_until = 0, True, 0.0
+        st.turn()
 
 
 def _merge_v1_context(model_info: list | None, v1_data: list) -> list | None:
@@ -825,6 +849,7 @@ def parse_status(body: Any) -> dict:
     if "busy" in body:
         out["busy"] = bool(body.get("busy"))
         out["reason"] = str(body.get("reason") or "")
+        out.update(_playing(body))
     if "loaded" in body and isinstance(body["loaded"], list):
         out["loaded"] = [str(m) for m in body["loaded"]]
     if "available" in body and isinstance(body["available"], list):
@@ -836,10 +861,32 @@ def parse_status(body: Any) -> dict:
     for key in ("gpu", "vram", "models", "slots"):
         if key in body:
             out[key] = body[key]
+    if isinstance(body.get("system"), dict):
+        out["system"] = {key: value for key in ("cpu_percent", "memory_used_mb", "memory_total_mb")
+                         if isinstance(value := body["system"].get(key), (int, float)) and not isinstance(value, bool) and 0 <= value < 1e9}
+    if isinstance(body.get("in_use"), list):
+        out["in_use"] = [str(one)[:200] for one in body["in_use"][:20]]
     if "fetch" in body:
         f = body["fetch"]
         out["fetch"] = ({k: f.get(k) for k in ("queued", "running", "state", "target", "bytes_done", "bytes_total", "speed_bps", "eta_s", "paused_reason", "message")}
                         if isinstance(f, dict) else None)
+    return out
+
+
+def _playing(body: dict) -> dict:
+    """ゲーム中の代理が言う、ゲームの名前と始まった時刻。配信（steamshine）の名前は、ゲームの名前ではない。"""
+    from datetime import datetime
+
+    game, out = body.get("game"), {}
+    if isinstance(game, dict) and isinstance(game.get("name"), str) and game.get("source") != "steamshine" and game["name"].strip():
+        out["game"] = game["name"].strip()[:80]
+    try:
+        at = body.get("since")
+        began = float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else datetime.fromisoformat(at).timestamp() if isinstance(at, str) else 0.0
+    except (ValueError, OverflowError):
+        began = 0.0
+    if 0 < began <= time.time() + 60:
+        out["busy_since"] = began
     return out
 
 
@@ -1060,6 +1107,12 @@ async def _get(client: httpx.AsyncClient, url: str, headers: dict, timeout: floa
     return response.status_code, http_body.json_of(response.content), (time.monotonic() - started) * 1000
 
 
+def _replaced(node: dict) -> bool:
+    """確かめている間に、登録の宛先か証明書が変わったか。前の宛先の答えで、新しい登録の様子を上書きしないために見る。"""
+    now = get(node["id"])
+    return now is not None and any((now.get(key) or "") != (node.get(key) or "") for key in ("base_url", "tls_fingerprint"))
+
+
 async def probe(node: dict) -> dict:
     """1 台の健康確認（/v1/models と /health を並べて読む）。結果を状態へ反映し、読んだ内容を返す。"""
     st = state(node["id"])
@@ -1107,14 +1160,17 @@ async def probe(node: dict) -> dict:
             if sl_status == 200 and isinstance(sl_body, list):
                 slots_total = len(sl_body)
                 st.slots_busy_remote = sum(1 for s in sl_body if isinstance(s, dict) and s.get("is_processing"))
-    st.last_checked = time.time()
     result: dict = {"ok": False, "ms": round(m_ms, 1), "busy": False}
+    if await asyncio.to_thread(_replaced, node):
+        return {**result, "error": "確かめている間に登録が変わりました"}
+    st.last_checked = time.time()
     if (parsed.get("info") or {}).get("agent_version"):
         st.info = parsed.get("info")
         from app.models_mgmt import node_ops
 
         await node_ops.after_probe(node, parsed)       # 代理の出来事（ゲーム・配信・異常・戻し）を拾い、板と通知へ。失敗しても健康確認は続ける
     if parsed.get("busy"):
+        st.answered_at, st.game, st.busy_since = time.time(), parsed.get("game"), parsed.get("busy_since") or 0.0
         report_busy(node, parsed.get("reason") or "busy")
         result.update(busy=True, reason=st.busy_reason)
         return result
@@ -1141,6 +1197,9 @@ async def probe(node: dict) -> dict:
             st.model_info = _merge_v1_context(parsed["models"] if isinstance(parsed.get("models"), list) else None, m_body["data"])
             st.loaded = parsed.get("loaded")
             st.fetch = parsed.get("fetch")
+            st.in_use, st.answered_at = parsed.get("in_use") or [], time.time()
+            st.system, st.game, st.busy_since = parsed.get("system"), None, 0.0
+            st.turn()
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
         infer = await _probe_infer(node, base, headers)

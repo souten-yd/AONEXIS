@@ -54,7 +54,7 @@ function useHomeNews(): { items: NewsItem[] | undefined; digests: DigestsRespons
 /** テロップだけの部品。自分でニュース・まとめを読み、流す文字が変わったときだけ Marquee へ新しい項目を渡す。
  *  ホームの 3 秒ごとの更新・カードの他の部分（記事の行・画像）の描き直しとは切り離してある（カードは中の部品を描き直さない）。
  *  データの取り直しはニュースの設定の間隔（既定 15 分）・ニュースの操作のときだけ。3 秒ごとには取らない。 */
-export const NewsTelop = memo(function NewsTelop({ prefer = "digest" }: { /** "headlines": まとめを隣に出している所では、見出しを流す（同じ文を 2 つ並べない） */ prefer?: "digest" | "headlines" } = {}) {
+export const NewsTelop = memo(function NewsTelop({ prefer = "digest", pauseMs }: { /** "headlines": まとめを隣に出している所では、見出しを流す（同じ文を 2 つ並べない） */ prefer?: "digest" | "headlines"; /** 頭で止まる時間（既定 1 秒）。ホームは、開いた時に頭から読めるよう長めにする */ pauseMs?: number } = {}) {
   useEffect(() => countRender("NewsTelop"));
   // 取り直しの間隔はカード本体が持つ（同じ query を見る）。ここでは取り直しの時計を持たない
   const { items, digests } = useHomeNews();
@@ -68,7 +68,7 @@ export const NewsTelop = memo(function NewsTelop({ prefer = "digest" }: { /** "h
     <div className="nw-ticker nwh-telop" data-testid="home-telop" role="group" aria-label="テロップ">
       <span className="nw-ticker-label">NEWS</span>
       {/* 流す項目は配列。複数なら 1 件ずつ流して縦にめくり、1 件ならそれを流し続ける（共通の Marquee）。ニュースの「動きを減らす」は CSS（data-reduce）で流れを止めて省略表示にする */}
-      <Marquee className="min-w-0 flex-1 text-[.85rem]" items={telopItems} />
+      <Marquee className="min-w-0 flex-1 text-[.85rem]" items={telopItems} pauseMs={pauseMs} />
     </div>
   );
 });

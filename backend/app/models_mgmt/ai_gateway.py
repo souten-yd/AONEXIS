@@ -134,19 +134,23 @@ def _process_target(runtime: str, capability: AICapability) -> AITarget:
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
+def _mlx_serving(capability: AICapability) -> str:
+    """Splash が止まっている間に載っている、この仕事のできる MLX のモデル（無ければ空）。"""
+    from app.models_mgmt import mlx, splash
+
+    if not mlx.installed() or splash.running() is not None:
+        return ""
+    return next((item["alias"] for item in mlx.list_instances()
+                 if item["loaded"] and (capability != "vision.analyze" or item.get("vision"))), "")
+
+
 async def _mlx_instead_of_splash(capability: AICapability, wait: bool) -> Literal["", "loading", "ready"]:
     """Splash が止まっていて、この仕事のできる MLX のモデルが載っているか。読み込みの途中なら、決まるまで待つ:
     失敗して Splash が戻るときに、載らなかった MLX をもう一度起こして Splash をまた止めない。
     wait=False（状態を見せるだけの窓口）では待たず、途中なら loading と答える。"""
-    from app.models_mgmt import mlx, model_turn, splash
+    from app.models_mgmt import mlx, model_turn
 
-    def loaded() -> str:
-        if not mlx.installed() or splash.running() is not None:
-            return ""
-        return next((item["alias"] for item in mlx.list_instances()
-                     if item["loaded"] and (capability != "vision.analyze" or item.get("vision"))), "")
-
-    alias = await asyncio.to_thread(loaded)
+    alias = await asyncio.to_thread(_mlx_serving, capability)
     if not alias:
         return ""
     if wait:
@@ -210,21 +214,11 @@ async def resolve_ai_target(capability: AICapability, *, wait: bool = True) -> A
     if upstream:
         return await _upstream_target(upstream)
     runtime = str(get_policy().selected_runtime)
-    if runtime == "llama.cpp":
-        return await asyncio.to_thread(_llama_target, capability)
-    if runtime == "strata":
-        return await asyncio.to_thread(_strata_target, capability)
     if runtime == "splash":
         # MLX のモデルを使っている間は Splash を止めてある。内部の仕事（会話の題など）で載せ替えず、載っている方が答える
         state = await _mlx_instead_of_splash(capability, wait)
         target = await asyncio.to_thread(_process_target, "mlx" if state else runtime, capability)
         return replace(target, loading=state == "loading")
-    if runtime == "mlx":
-        return await asyncio.to_thread(_process_target, runtime, capability)
-    if runtime == "radiance":
-        return await asyncio.to_thread(_radiance_target, capability)
-    if runtime == "sly-radiance":
-        return await asyncio.to_thread(_sly_radiance_target, capability)
     if runtime == "maya-s":
         from app.models_mgmt import maya_s
         alias = await asyncio.to_thread(maya_s.running_alias)
@@ -241,7 +235,42 @@ async def resolve_ai_target(capability: AICapability, *, wait: bool = True) -> A
                 raise AITargetUnavailable("設定で画像の読み取りを入にしたあと、まだ起動し直していません（停止して起動してください）")
             raise AITargetUnavailable("Mayaの画像入力が設定されていません（再セットアップで有効になります）")
         return AITarget(base_url=instance["base_url"], model=instance["alias"], gateway_managed=True)
+    return await asyncio.to_thread(_runtime_target, runtime, capability)
+
+
+def _runtime_target(runtime: str, capability: AICapability) -> AITarget:
+    """選んだランタイムの登録から、答えるモデルを決める（動いているエンジンへ聞かずに決まる物）。"""
+    if runtime == "llama.cpp":
+        return _llama_target(capability)
+    if runtime == "strata":
+        return _strata_target(capability)
+    if runtime in ("mlx", "splash"):
+        return _process_target(runtime, capability)
+    if runtime == "radiance":
+        return _radiance_target(capability)
+    if runtime == "sly-radiance":
+        return _sly_radiance_target(capability)
     raise AITargetUnavailable(f"選択中 runtime {runtime!r} は AI gateway に未対応です")
+
+
+def glance(capability: AICapability) -> AITarget:
+    """resolve_ai_target の、登録だけを見て答える形（AI の早見表用）。起動を待たない・エンジンや上流へ聞かない。Maya だけは、動いているエンジンが
+    画像を読めるかを登録の設定で答える。"""
+    from app.models_mgmt.runtime_policy import get_policy
+
+    if capability == "vision.table":
+        return _table_target()
+    if _upstream():
+        raise AITargetUnavailable("上流の機械が選びます")
+    runtime = str(get_policy().selected_runtime)
+    if runtime == "maya-s":
+        from app.models_mgmt import maya_s
+
+        instance = maya_s.get_instance(maya_s.running_alias())
+        if capability == "vision.analyze" and not instance.get("vision"):
+            raise AITargetUnavailable("Mayaの画像入力が設定されていません（再セットアップで有効になります）")
+        return AITarget(base_url=instance["base_url"], model=instance["alias"], gateway_managed=True)
+    return _runtime_target("mlx" if runtime == "splash" and _mlx_serving(capability) else runtime, capability)
 
 
 async def capability_available(capability: AICapability) -> bool:

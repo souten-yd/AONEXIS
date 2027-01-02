@@ -21,6 +21,10 @@ for (const [label, width, height] of [["pc-1440", 1440, 900], ["phone-390", 390,
     const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
     await page.goto("/");
+    // Home は、この機械を押して開いた所に出る（盤の下のシステムのカードと、開いた段の温度）
+    await page.getByTestId("home-machine-local").click();
+    if (now.cpu.temperature_c != null || now.gpu?.temperature_c != null) await expect(page.getByTestId("home-machine-detail")).toContainText(/\d+°C/);
+    await expect(page.getByTestId("home-machine-detail")).not.toContainText("N/A");
     const tile = page.getByTestId("home-tile-cpu");
     await expect(tile).toBeVisible();
     if (now.cpu.temperature_c != null) await expect(tile).toContainText(/\d+°C/);

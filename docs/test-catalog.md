@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 622 ファイル、7850 テスト（目的の未記入 7 ファイル）
-- E2E: 271 spec、807 テスト
+- backend: 625 ファイル、7921 テスト（目的の未記入 7 ファイル）
+- E2E: 273 spec、837 テスト
 
 ## backend（backend/tests）
 
@@ -624,6 +624,41 @@
 
 - `test_agent_tool_job_kind_carries_the_addon_and_tool` — kind は `addon.agent_tool.{addon_id}.{contribution_id}`。
 - `test_listing_filters_agent_tool_jobs_by_prefix` — 前方一致で add-on ツールだけを取り出せること。
+
+### backend/tests/test_ai_map.py
+
+目的: AI の早見表（GET /api/v1/models/ai-map・app/models_mgmt/ai_map.py）。 目的: 作業ごとに「いま頼むと、どこの何で動くか」が、本番の選び方のとおりに出ること。読むだけで、起動・通信・起こすことをしないこと。秘密が混ざらないこと。 評価: 機械・モデル・割り当て・クラウドの設定を作り物で置き、行と場所の形を確かめる。機械への通信・起こす・モデルの起動は、呼んだら落ちる物に替える。 対象: feature:ai-gateway, api:GET /api/v1/models/ai-map, file:backend/app/models_mgmt/ai_map.py 根拠: 2027-01-02 利用者「サマリーとして表形式で設定事項をまとめるよう依頼しているができているか」（docs/design-ai-map.md）。自動の行き先を書き写すと本番とずれる、 開くだけで寝ている機械が起きる、鍵やアカウントの名前が出る、変える所が開かない、を落とす。
+
+- `test_every_group_is_built_and_counts_warnings` — 6 つのまとまりのうち、拡張機能の無い「作る」以外が全部でき、warnings は困りごとのある行の数。id は重ならず、従う先の行は必ずある。
+- `test_auto_goes_where_the_gateway_would_send_it` — 「自動」は、いま選ばれるモデルの名前・文脈・並列まで出す。行き先は本番の選び方（node_router.look）の答えで、用途を渡して聞く。
+- `test_sleeping_machine_says_whether_it_wakes_or_is_replaced` — 寝ている機械を指定した行は、起こして使う決まりなら困りごとにせず、起こさない機械なら「この機械で動く」と言って印を付ける。
+- `test_children_follow_the_parent_row` — 割り当ての無い用途は親の行に従い、困りごとは従う先の行にだけ出る（同じ 1 つの原因を何件にも数えない）。自分の割り当てがあれば指定になる。
+- `test_same_usage_rows_follow_and_lost_machines_are_told` — 同じ用途の中の作業（翻訳・ニュースの各作業）は、用途の割り当てに「従う」。登録を消した機械を指したままの割り当ては、困りごとに数える。
+- `test_opencode_roles_and_cloud_limits` — OpenCode は役ごとの子を持つ。外のモデルを選んだ役は、場所・上限・外へ出る印が付く。許可を外すと、未指定と同じに動くことと、その理由が出る。
+- `test_missing_key_login_and_model` — 鍵が無い・ログインしていない・登録の無いモデルは、それぞれの種類の印になり、場所の札もそう見える。
+- `test_team_member_falls_to_the_next_usable_hand` — 役は、使える最初の担い手で動く。最初の担い手が使えなければ次へ移り、理由と印が付く。
+- `test_switched_off_usage_is_a_warning_but_one_task_is_a_choice` — 用途を切ると印が付く。自動の作業を 1 つだけ切ってあるのは利用者の選択なので、切とだけ見せて数えない。
+- `test_addon_rows_come_from_the_registry` — 拡張機能は登録から読む。AI を使う物は割り当て、使わない物は動かす機械だけを出す。AI も GPU も使わない物は出さない。
+- `test_a_machine_in_a_game_is_not_a_warning` — ゲーム中の機械を選んだ行は、終われば使えるので困りごとに数えず、どうなるかを理由で言う。選んだモデルが無い・電源が切れているは、これまでどおり印が付く。
+- `test_auto_shows_where_it_spills_over` — 自動がこの機械で動く行は、埋まったときに回る手元の機械を次の候補に出す。受けられない機械は、モデルを言わず usable=false で後ろ。
+- `test_places_tell_the_same_role_as_the_home` — 場所の役は、ホームの機械の区画と同じ。機械でない物は null。
+- `test_builtin_team_roles_use_the_words_of_the_screen` — 組み込みの役は、チームの画面と同じ呼び名。利用者が付けた名前はそのまま。
+- `test_opencode_is_looked_up_once_per_table_and_never_kept` — OpenCode が入っているかは確かめるたびにプロセスが起きるので、1 回の表で 1 度だけ聞く。次の表では聞き直す（入れた・外した直後に古い様子を出さない）。
+- `test_no_secrets_and_only_admins` — 鍵・MAC・宛先・アカウントのフォルダの名前を返さない。アカウントは付けた呼び名、無ければ番号。設定の権限が無い人には返さない。
+- `test_edit_targets_exist_in_the_settings_registry` — 「変える」で開く面と名前が、設定の目次（registry.ts）にあり、送り先の枠が画面のどこかにある。
+- `test_rerank_on_a_machine_that_cannot_be_reached_says_what_happens_instead` — 並べ替えを持つ機械が使えない間は、行き先はそのまま、理由に「検索の順のまま出します」（控えは無い。困りごとには数えない）。使えるようになれば理由は消える。
+- `test_table_says_the_place_the_gateway_sends_to` — 割り当て（無し・次へ・断る）× 機械の様子 × この機械が読み込み済みか で、表の「いま使う物」と、本番の順で決めた行き先が同じ。起こせない機械で比べる。
+- `test_work_without_a_person_does_not_wake_or_stand_in` — ニュース・Noesis・予定で始まるワークフローは、眠っている機械を起こさない。名指しのモデルが使えなければ、この機械で代わりに答えず動かない（本番は 503）。
+- `test_conditions_are_checked` — 「ゲーム中でない」「空きあり」を付けた機械は、合わない間は使わない。困りごとには数えず、理由に条件の名前を書く。ホームが使う destination も同じ答え。
+- `test_noesis_jobs_use_the_models_of_digest_and_gist` — Noesis の仕事は、まとめ用・一言要約用のモデルで動く（hub_jobs）。片方でもクラウドなら、外へ出る行として見せる。引き受けない種類は数えない。
+- `test_paid_agents_that_are_only_for_special_work_are_not_the_next_choice` — 特別な能力が要る仕事でだけ呼ぶ担い手（only_if_needed）は、次の候補に出さず、詳しい中身にだけ書く。候補は、仕事を始めるときの列（usable_chain）と同じ。
+- `test_reading_follows_the_model_that_really_reads` — 資料の読み取りは、本番が画像に使うモデル（vision.analyze）を出す。表専用のモデルは、表だけと分かる形で添える。
+- `test_speech_and_small_models_say_when_they_are_not_installed` — 聞き取りは、実際に使うエンジン（控えを含む）を出す。入っていない読み上げ・ニュース用の小さいモデルは、動くと言わない。
+- `test_rows_that_follow_say_when_the_parent_cannot_run` — 「会話に従う」行は、従う先が動かせないとき、場所があっても ok: false。困りごとは親の行だけが持つ。
+- `test_one_broken_piece_marks_only_itself` — 設定の 1 つが壊れていても、残りの行は出る。読めなかった行・まとまり・元の設定には印が付く（黙って消さない）。
+- `test_settings_of_another_shape_do_not_fail_the_page` — 欠けた・形の違う設定のファイルでも、早見表もホームも 500 にならない。
+- `test_looking_leaves_no_trace` — 見るだけの関数（node_router.look）は、振り分けの記録・続きの会話の行き先・使用中の印を残さず、この依頼の印（背景・代わり）も元へ戻す。
+- `test_look_follows_the_order_of_the_gateway` — node_router.look は、ゲートウェイの順の写しではなく同じ部品を呼ぶが、並べる順は 2 か所にある。片方だけ変えたら落ちるように、機械の様子 × 起こせるか × 読み込み × 割り当ての最後の手段
 
 ### backend/tests/test_alerts.py
 
@@ -3920,6 +3955,25 @@
 - `test_tool_registered_and_answer_shape`
 - `test_inkling_repos_map_to_the_inkling_family` — Inkling 2 Mini の Unsloth の置き場は Strata の inkling-2-mini 系列（strata-inkling、0.2.19〜）として出す。
 
+### backend/tests/test_home_machines.py
+
+目的: ホームの「機械」の区画（GET /api/v1/home/summary の machines・app/home/machines.py）。 目的: 3 台の役・様子・載っているモデル・いまの仕事が、覚えてある値だけから正しく出ること。相手へ聞きに行かないこと、宛先・MAC・鍵を出さないこと。 評価: 登録した機械と、健康確認が覚える値（nodes.State）を作り物で置き、区画の返す形を確かめる。通信の口は、呼んだら落ちる物に替える。 対象: feature:shell, api:GET /api/v1/home/summary, file:backend/app/home/machines.py, file:backend/app/models_mgmt/nodes.py 根拠: 2027-01-02 利用者「PC の状況がわかるようにして」（docs/design-home-three-machines.md 4）。寝ている機械を起こす・秘密が混ざる・毎回 ETag が変わると、 ホームを開いておくだけで害が出るので、そこを落とす。
+
+- `test_roles_and_states` — 役は控え・ゲーム・司令塔、クラウドの GPU とこの機械の中の実行環境は機械に数えない。寝た・ゲーム中・切・つながらないを言い分ける。
+- `test_working_models_and_uses` — 働いている機械は、載っているモデルだけと、いまの仕事を出す。相手の言う「この機械」は名前に替える。いつもある理由は仕事に数えない。
+- `test_stale_values_are_hidden_when_not_answering` — 答えていない機械の GPU・モデル・仕事は、前に見た値が残っていても出さない。
+- `test_nothing_private_in_the_answer` — 宛先・IP・MAC・鍵は、どの様子でも出さない。
+- `test_small_changes_keep_the_etag` — 使用率や温度の小さな揺れ・数秒の時間では、本文が変わらない（ETag が効く）。
+- `test_cpu_and_memory_of_the_others` — ほかの機械の CPU・メモリは、相手の AONEXIS が言った物だけ。言わない古い版・欠けた値・答えていない間は null。
+- `test_the_game_and_its_start` — ゲーム中だけ、代理が言った名前と始まった時刻を出す。名前が分からなければ null。モデルの読み込み中は、ゲーム中と言わない。
+- `test_order_is_here_standby_others_games` — 並びは 手元 → 控え → ほか → ゲーム。登録の順や様子が変わっても動かない。
+- `test_standby_copy_age` — 写しは、間隔の 2 倍を過ぎたら遅れ。控えが寝ている間は写せないので、1 日まで待つ。まだ写していなければ none、控えが無ければ null。
+- `test_health_answer_keeps_the_uses` — /node の in_use は、健康確認の答えから読む（新しく聞きに行かない）。形の違う物は捨て、長さを切る。
+- `test_standing_reasons_match_the_real_words` — 「仕事ではない」理由の見分けは、node_status が本当に言う文に当たる（文が変わったら、ここで気づく）。
+- `test_section_needs_system_view` — API から読め、区画は system.view が要る。この機械の使用中の理由の元（machine_uses）は、応答に出さない。
+- `test_since_tells_when_the_state_began` — 「いつから」は、見ていた変わり目の時刻。この AONEXIS が始まる前からの様子は、電源の記録があるときだけ分かる。頼みに失敗を返しただけの間は、起きた時刻を出さない。
+- `test_local_speed_is_the_models_own` — tps は、そのモデルが直前に書いた速さ。同じ口で前に動いた別のモデルの値は出さない。
+
 ### backend/tests/test_home_notice.py
 
 目的: Home の通知の 1 行（/home-notices）の順位・解決で消える・閉じる。 目的: - 未解決の元（監視の警報・更新の失敗）を、重要度（エラー > 警告 > 注意 > 情報）→ 新しさの順に返す。 - 元が解決したら（警報の解除・次の更新の成功）一覧から消え、次に重要なものが先頭に来る。 - 「閉じる」は本人の画面だけ。閉じた件は出ず、元が解決した後は印も掃除される。 - 何も無ければ空（画面は行ごと出さない）。外へは出ない（承認・アプリ・更新の状態はモック）。 根拠: 2026-11-23 利用者「ホーム画面に最終的な通知の内容…重要度でインフォメーション、アテンション、ワーニング、エラー…解決されたら消して次に優先度の高い内容を表示」。
@@ -3948,6 +4002,34 @@
 - `test_stats_and_load_metrics_and_diagnose`
 - `test_diagnose_flags_slow_section_and_broken_reuse`
 - `test_apps_section_keeps_degraded_from_health_check` — 目的: 要約のアプリの区画でも、健康確認で不調（DEGRADED）のアプリを RUNNING と見せない。
+- `test_a_section_that_never_returns_does_not_stop_the_home` — 固まったディスクなどで 1 つの区画が返らなくても、ほかの区画は出る。前の値が無ければ errors、あれば前の値と stale。同じ計算の 2 本目は始めず、2 回目からは待たない。
+- `test_a_section_that_stops_later_shows_the_last_value` — 前に読めた区画が返らなくなったら、前の値を出し、stale に名前を入れる（古い値を、いまの値と見せない）。
+- `test_sections_made_from_an_old_section_are_marked_too` — 前の値で出すアプリから作った要対応・返らない「使用中の理由」から作った機械の区画にも stale を付け、stale_at は元の値を取った時刻（秒）。使い回している間も印は残り、読めれば消える。
+
+### backend/tests/test_home_work.py
+
+目的: ホームの「作業と分岐」の区画（GET /api/v1/home/summary の work・app/home/work.py）。 目的: 動いている作業が 1 件ずつ、分かれた仕事（子エージェント・チームの仕事・配ったコマンド）と機械・モデル・git の枝つきで出ること。本人の物だけが見え、秘密の会話の中身が出ないこと。 評価: Job・会話・チーム・配ったコマンドの記録を作り物で置き、返す形を確かめる。git は試験のフォルダに作った本物のリポジトリで読む。 対象: feature:shell, api:GET /api/v1/home/summary, file:backend/app/home/work.py, file:backend/app/home/branches.py 根拠: 2027-01-02 利用者「実行中の作業や分岐状況や PC の状況がわかるようにして」（docs/design-home-three-machines.md 4）。ほかの人の作業・秘密の会話の題・作業場所の道が ホームへ漏れる、git が固まってホームが止まる、分からない値を作って出す、を落とす。
+
+- `test_code_chat_with_children_and_branch` — OpenCode の会話は、返事を作っている機械・git の枝・予定の進みを持ち、子エージェントが枝になる。
+- `test_waiting_chat_and_auto_model` — 許可・質問で止まっている会話は「待っている」。まだ返事が無く「自動」で頼んだ会話のモデルは null（作り話をしない）。
+- `test_secret_chat_shows_no_words` — 秘密の会話は、題・予定・子の仕事の文を出さない。会話の記録が読めないときも、発言の頭が入った Job の題は出さない。
+- `test_users_do_not_see_each_other` — ほかの人の物は、管理者にも見せない。だれの物でもない物は、管理者にだけ見せる。
+- `test_recent_and_order` — 動いている → 待っている → 直前に終わった物（30 分以内・3 件まで）。取り消した物・いつ始まるか分からない自動の物は出さない。
+- `test_addon_tool_is_one_item` — Add-on の道具は、Add-on の側が作る Job と 2 つに見せない。借りている Add-on は、動く機械を出す。
+- `test_work_run_splits_by_machine` — 配ったコマンドは、仕事ごとに動いている機械が付く。まだ決まっていない仕事の機械は空。
+- `test_team_parts_and_remote_team` — チームは仕事ごとに枝・モデルを持つ。手元の枝は変わった数まで読み、ほかの機械で動くチームは、その機械と枝の名前だけ（数は null）。
+- `test_lent_team_and_secret_team` — ほかの機械から任されたチームは管理者にだけ lent で出す。秘密の会話から作ったチームは、名前も仕事の題も出さない。
+- `test_terminals_skip_idle_consoles` — 端末は管理者にだけ見せる。開いたままの AI の CLI は、画面が動いている間だけ数える。道は出さない。
+- `test_git_is_reused_and_bounded` — git は 60 秒使い回し、1 回の時間切れは 2 秒。時間を使い切ったら、残りは読まない。
+- `test_one_broken_source_keeps_the_rest` — 1 つの元が壊れていても、ほかの作業は出る。形の壊れた会話の記録は、題を伏せて残す。
+- `test_outside_model_is_told` — 機械の外で動くモデルは、機械を偽らず、どこの物か（via）を添える。
+- `test_ask_times_and_links` — 質問・許可で止まっている会話は、何を待っているかを ask に出す（命令の中身は出さない。秘密の会話は決まり文句だけ）。分かれた仕事は、始まりと終わりの時刻と、開く画面を持つ。
+- `test_finished_work_reaches_back_a_day_only_when_idle` — 終わった物は、動いている物があれば 30 分以内の 3 件、無ければ 24 時間以内の 6 件。
+- `test_hung_disk_is_left_alone` — 外付けが固まり、フォルダの確認も返らないとき: 要約は返り、枝は null。同じディスクの 2 つ目の場所や次の要約では触らない（スレッドは 1 本のまま）。別の場所は読める。
+- `test_git_time_is_shared_by_the_calls` — git の時間切れは、1 回ごとに満額ではなく、残りの時間を渡す（遅い git が 3 回続いても、決めた時間で終わる）。
+- `test_reading_git_does_not_write_the_users_index` — git status は、見るついでに .git/index を書き直す。ホームが読んでも、利用者の索引は 1 バイトも・更新時刻も変わらない。
+- `test_running_auto_is_drawn_where_it_runs` — 「自動」の会話・OpenCode・子エージェントは、実際に送った機械に描く。次の依頼の行き先（node_router.look）が別の機械でも、動いている作業は動かさない。
+- `test_old_branch_is_marked` — 読み直せない間の枝は、前の値に stale: true を付ける（いまの値と見せない）。読めれば印は消える。
 
 ### backend/tests/test_hub_expand.py
 
@@ -4030,6 +4112,7 @@
 - `test_requests_given_up_on_the_way_do_not_fill_the_shared_connections` — 寝た機械（つなぐのが終わらない）へ、時間切れでやめる頼みが重なっても、起きた後はすぐ通る（束に、空かない接続が残らない）。
 - `test_requests_given_up_while_the_answer_is_closing_do_not_fill_the_shared_connections` — 起きている機械への頼みを、答えを閉じている瞬間に時間切れでやめても、接続も頼みも束に残らない。
 - `test_tls_pin_match_mismatch_and_unpinned_self_signed`
+- `test_late_answer_of_the_old_address_does_not_touch_the_new_registration` — 目的: 宛先を変えた直後に、前の宛先の健康確認が遅れて成功しても、新しい登録の様子を「使える」にしないこと。
 - `test_unpinned_self_signed_https_is_not_hand`
 - `test_ca_verified_https_is_hand`
 
@@ -6430,6 +6513,9 @@
 - `test_build_survives_missing_gpu_and_models`
 - `test_endpoint_requires_the_gateway_key`
 - `test_probe_reads_full_controldeck_node`
+- `test_the_machine_tells_its_cpu_and_memory_from_what_it_remembers` — system は、監視が覚えている標本だけから作る（cpu は 5 きざみ）。標本がまだ無ければ null で、測りに行かない。
+- `test_probe_remembers_the_system_and_the_game` — 健康確認は、相手の AONEXIS の system と、ゲーム中の代理のゲームの名前・始まった時刻を覚え、終わったら忘れる。古い版は None のまま。
+- `test_odd_game_answers_are_dropped` — 代理の game と since は、形が違えば捨てる。配信の名前は、ゲームの名前にしない。
 - `test_probe_still_reads_node_agent_shape`
 - `test_probe_old_node_without_any_status_still_up`
 - `test_probe_reads_ctx_of_v1_models_as_context_length` — 目的: 代理の /v1/models の ctx（約束の名前）が model_info の context_length に入り、Add-on の一覧の context_tokens に出る。
@@ -11739,6 +11825,34 @@
 - 資料の区分: エキスパートでは条件・順番・行の追加が出て、足した行を保存できる
 - 資料の区分: 行を開いて取得の処理と保護の方針を変える・カスタムの印・行ごとに既定へ戻す・緩める変更は確認（${width}px）
 
+### frontend/e2e/home-board.spec.ts
+
+目的: 目的: ホームの盤（docs/design-home-three-machines.md）が、機械と作業の枝分かれを 1 画面で見せ、決まりを守ること。 - 忙しい（3 台・4 つに枝分かれ・質問待ち 1 件）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ × 1440×900・390×844・320×568 × 暗い・明るい: 横のはみ出し 0・PC はスクロールなし・機械と行と見出しが出る・押す所は 44px（スマホ）。 - エキスパートの切: 細かい計器（GPU とモデル・システム・動いているもの・次の一手）は出ない。入: 出る。機械を押すと、その場で開く。 - 要対応が 2 件以上なら、見出しのボタンで一覧が開く。1 件なら、ボタンがその行き先へ。 - machines・work の区画が無い本体（古い版）でも、この機械 1 台の盤で崩れない。 - 動き: 進行中は光と脈が動き、控えめ・画面が隠れた時は止まる。静かな時は動く物が無い。 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。 写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
+
+- 盤: ${state} ${w}x${h} ${scheme}
+- 盤: 機械を押すとその場で開き、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる
+- 盤: エキスパートでは細かい計器が下に出る（1440 と 390・横のはみ出し 0）
+- 盤: 要対応が 2 件以上なら見出しから一覧が開き、1 件ならボタンがその行き先へ
+- 盤: machines・work の区画が無い本体でも、この機械 1 台の盤になる（仕事は jobs から）・落ちたアプリは帯に出る
+- 盤の動き: 進行中は光と脈が動き、画面が隠れると止まり、控えめでは動かない
+- 盤の描き直し: 2 秒ごとの値では、枝の絵を作り直さない
+- 盤: 本物の要約（作り物なし・機械 1 台の使い捨ての AONEXIS）でも崩れない
+- 盤: 作業が無い時は機械が主役 ${w}x${h} ${scheme}
+- 盤: 作業が 1 件だけの時は、盤の高さを中身に合わせ、機械の列を畳まない（空白が画面の半分を占めない）
+- 盤: 作業の区画を読めなかった時は、jobs から作り直さず「読めませんでした」（静かですと言わない）
+- 盤: 機械の区画を読めなかった時は「読めませんでした」。前の画面の値があれば、古い印を付けて残す
+- 盤: 前の値を返した区画（stale）は、値を出したまま「◯分前の値」。帯の区画が読めない時は、その場所だけ
+- 盤: ${n} 台・${state}・長い名前でも崩れない（1440 と 390）
+- ひとこと: 要対応を読めなかった時・要約が 500 の時も「読み込み中」のままにせず、作業を始められる。古い要対応には印
+- ひとこと: 順番待ちだけ・外の AI だけの時に「静かです」と言わない
+- ひとこと: 台数は、実行中で機械の中で動き、どの機械か分かる物だけ。外の AI・未定の作業を手元に数えない
+- ひとこと: 要対応があっても質問は消えない（件数に足し、質問を先に、ボタンは「答える」）。1 件だけの要対応は × で閉じられる
+- 盤: 最初の応答が届くまでは骨組み（「この機械・空いている」「モデルは載っていません」と言い切らない）
+- 盤: 控えの側で開いた時、司令塔が答えない・写しが遅れているのに「静かです」と言わない
+- 盤: 「起こす」は静かな時も作業中も同じ条件（寝ている・電源オフ・つながらないで起こせる機械）。使わない設定の機械・設定を変えられない人には出さない
+- 盤: 作業が多い時は機械ごとに「ほか n」（押すと開く）。1440×900 で 1 画面を大きく超えない。常駐の言葉は事実どおり
+- 静かな形: 1024 幅で 4 台でも名前と値が重ならない。1 台だけの時は役を言わない。線は流さない
+
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
 目的: ホームのテロップを「実機のモバイルに近い条件」（390x844・DPR 3・タッチ・CPU を遅く）で 15 秒測る。API・WebSocket はモック。 目的: 3 秒ごとのメトリクス更新と重なっても、①テロップの DOM が 1 件も作り直されない（mutation 0・animate の付け直し 0） ②長いコマ（> 33ms）の数と最大が小さい ③transform が流れの途中で巻き戻らない。結果は test-results/home-marquee-mobile-*.json。 根拠: 2026-11-25 利用者「まだ 3 秒ごとっていうのが直ってない気がする」（モバイルでだけカクつく）。 */
@@ -11974,11 +12088,11 @@
 
 ### frontend/e2e/lux-desktop.spec.ts
 
-目的: 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の型が守られていること。 - 殻: 中身は 1 枚の舞台（角のある板）に載り、サイドバーのまとまりは畳めて（端末に覚える・いまいる所の行は残る）、畳んだ姿でも行き先の名前が読める。機械の脈が出る。 - Home（盤）: 主役は「機械の今」の 1 枚（GPU とシステムが横に並ぶ）。要対応が無ければ「次の一手」が出て、あれば要対応へ列を譲る。 1440×900・1920×1080・2560×1440 でスクロールなし・カードの中の切れなし・横にはみ出さない。携帯では包みが消えて前と同じ並び（次の一手・目盛りは出ない）。 - Knowledge（一覧＋詳細）: 幅 1360px〜 の「資料」は左に一覧・右に詳細。選んでいないときは右に「書庫の今」（空のままにしない）。 選ぶと一覧を残したまま右に資料が開き、行に印が付き、Esc で閉じる。「探す」は中央に探す列・脇に書庫の今。1280px では前のまま（1 列）。 - 携帯（390px）では色の土台が変わらない（zinc の染め直しは 768px〜 だけ）。 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。 API は Home だけ模擬（要約とメトリクス）。Knowledge は検証用インスタンスの見本データ。 画面写真: SHOTS_DIR を指定すると、そこへ撮る（コミットしない）。 対象: file:frontend/src/styles/lux.css, file:frontend/src/layouts/AppLayout.tsx, feature:home, feature:knowledge
+目的: 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の型が守られていること。 - 殻: 中身は 1 枚の舞台（角のある板）に載り、サイドバーのまとまりは畳めて（端末に覚える・いまいる所の行は残る）、畳んだ姿でも行き先の名前が読める。機械の脈が出る。 - Home（盤・docs/design-home-three-machines.md）: 主役は機械と作業の枝の 1 枚。その上にひとこと、下に帯（AI・常駐・ニュース、1600px〜 は線も）。 1440×900・1920×1080・2560×1440 でスクロールなし・横にはみ出さない。エキスパートでは計器が盤の下に並び、カードの中は切れない。携帯では次の一手を出さない。 - Knowledge（一覧＋詳細）: 幅 1360px〜 の「資料」は左に一覧・右に詳細。選んでいないときは右に「書庫の今」（空のままにしない）。 選ぶと一覧を残したまま右に資料が開き、行に印が付き、Esc で閉じる。「探す」は中央に探す列・脇に書庫の今。1280px では前のまま（1 列）。 - 携帯（390px）では色の土台が変わらない（zinc の染め直しは 768px〜 だけ）。 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。 API は Home だけ模擬（要約とメトリクス）。Knowledge は検証用インスタンスの見本データ。 画面写真: SHOTS_DIR を指定すると、そこへ撮る（コミットしない）。 対象: file:frontend/src/styles/lux.css, file:frontend/src/layouts/AppLayout.tsx, feature:home, feature:knowledge
 
-- Home の盤 ${w}x${h} ${theme}: 機械の今が 1 枚・次の一手・スクロールなし
-- Home の盤: 要対応があるときは、次の一手の列を要対応へ譲る（エキスパート入でも切れない）
-- Home: 携帯では包みが消え、次の一手・目盛りは出ない。色の土台は前のまま
+- Home の盤 ${w}x${h} ${theme}: ひとこと・盤・帯が 1 枚に収まり、スクロールなし
+- Home の盤: エキスパートでは、要対応の一覧が盤の上・計器が盤の下に出る（GPU とシステムが横に並び、切れない）
+- Home: 携帯では次の一手・目盛りは出ない。色の土台は前のまま
 - Home の流れ: 電力を読めない機械では「メモリ」、読める機械では「電力」（1 回読めないだけでは替えない）
 - Ctrl+K: 選んだ行の印が行から行へ動き、Esc で閉じる（PC）。広い Home には流れの区画が出る
 - 殻: まとまりを畳める（端末に覚える・いまいる所は残る）・畳んだ姿でも名前が読める・機械の脈
@@ -12175,12 +12289,11 @@
 
 ### frontend/e2e/new-home.spec.ts
 
-目的: 目的: 新しいホーム（ホームの作り直し 段 3 で作り、段 4 で既定にした）が、見本どおりに 1 画面へ収まり、動きの決まりを守ること。 - 320・390・1280×720・1440×900 × ライト・ダーク × エキスパート切・入 × 動き「控えめ」: 横にはみ出さない・PC はスクロールなし・ カードの中の切れが無い・主要な testid（home-status・home-notice・home-notice-pos・metrics-dual・capacity・home-telop・home-digest・home-lead・home-rows）が見える。 - 既定は新しい画面。切にすると旧い画面（1 リリースだけ）・切が保存されている端末は一度だけ入に読み替える。文字が「…」で切れていない。ニュースの訳した題。エキスパートで足す項目（今月の電気代など）が出る・切では隠れる。 - 祝い: 要対応が 0 になった時に粒 12 個。10 秒に 1 回まで・最初の表示・設定を切った時・控えめでは出ない。 - 画面が隠れたら動く CSS アニメーションがゼロになる（data-paused）。控えめでは繰り返しの動きが無い。 根拠: docs/design-home-redesign.md 2・3・4・5.3・6・7 章（利用者の決定 2026-12-01）。API は要約とメトリクスを模擬（実体と開いて 1 分の間の呼び出しは home-summary-calls.spec.ts（新旧どちらの画面も））。 画面写真: SHOTS_DIR を指定すると、見本 docs/ui-mock-home/shots と同じ組をそこへ撮る（コミットしない）。
+目的: 目的: ホームの細かい計器（GPU とモデル・システム・要対応・動いているもの・ニュース・次の一手）が、盤の下で今までどおり読めて、動きの決まりを守ること。 盤そのもの（機械・作業の枝・見出し・帯）は home-board.spec.ts。ここは、ふだんは隠してエキスパート（と機械を開いた時）で出すカードの中身を守る。 - 320・390・1280×720・1440×900 × ライト・ダーク × エキスパート入 × 動き「控えめ」: 横にはみ出さない・カードの中の切れが無い・ 主要な testid（home-notice・home-notice-pos・metrics-dual・capacity・home-telop・home-digest・home-lead・home-rows）が見える。切では計器を出さない（PC はスクロールなし）。 - 文字が「…」で切れていない。ニュースの訳した題。今月の電気代・通信の速さ・外部 AI の費用。旧い画面と切り替えは無い。 - 祝い: 要対応が 0 になった時に粒 12 個。10 秒に 1 回まで・最初の表示・設定を切った時・控えめでは出ない。 - 画面が隠れたら動く CSS アニメーションがゼロになる（data-paused）。控えめでは繰り返しの動きが無い。見えていないカードは止まる。 - 要対応は、見出しから開いた一覧でも × で閉じられる（承認待ちは除く）。 根拠: docs/design-home-three-machines.md 2・5、docs/design-home-redesign.md 3・4（見た目と動きの決まり）。API は要約とメトリクスを模擬（実体は home-summary-calls.spec.ts）。
 
-- 新しいホーム ${w}x${h} ${scheme} エキスパート${expert ?
-- 新しいホーム: 要対応が無い時の写真（1440 ライト・iPhone 390 ダーク）
+- ホームの計器 ${w}x${h} ${scheme} エキスパート入（動き: 控えめ）
+- ホームの計器 ${w}x${h} エキスパート切: 計器は出さず、見出しは切れない${w >= 1280 ?
 - 新しいホーム: ニュースの見出しは、記事にすでに訳した題があればそれ（原題は title 属性）、無ければ原題
-- 新しいホーム: 縦長の写真（iPhone 390・全体。ニュースが動いているものより上・今月の費用・入口なし）
 - 新しいホーム: 動きを出す設定（いつも動かす）でも 1280×720 でスクロールなし・切れなし
 - 新しいホーム: 旧い画面は無い。保存済みの newHome:false（前の版で切にした端末）も新しい画面で開き、設定に切り替えは無く祝いの切り替えだけある
 - 新しいホーム: 要対応が 0 になると祝い（粒 12 個）。10 秒に 1 回まで・最初の表示では出ない
@@ -12188,10 +12301,8 @@
 - 新しいホーム: 画面が隠れたら動きが止まり、戻ると再開する／控えめでは繰り返しの動きが無い
 - 新しいホーム: 見えていないカード（iPhone の画面の外）は繰り返しの動きを止める
 - 新しいホーム: 要対応は普段の表示でも × で閉じられる（承認待ちは除く）
-- 新しいホーム: 要対応が溢れたら「ほか n 件」・エキスパートで閉じるボタン
+- 新しいホーム: 要対応が多くても切れず（6 件まで並ぶ）・エキスパートで閉じるボタン
 - 新しいホーム: 動きが控えめなら繰り返しの動きが無い（テロップ・小さな明滅を除く）
-- 状態の帯: ${w}x${h} ${scheme} は 1 行で細く、切れ・はみ出しが無い
-- 状態の帯: 要対応を押すと要対応のカードへ移る・チップの優先（LLM が最後まで残る）
 
 ### frontend/e2e/news-digest-strip.spec.ts
 
@@ -12589,6 +12700,21 @@
 
 - Settings: Add-on をほかの機械へ貸す（${width}px）
 
+### frontend/e2e/settings-ai-map.spec.ts
+
+目的: 目的: 設定 › AI の使い方 › 早見表（どの作業が、どのモデル・どこで動くかを 1 枚で見渡す）が守られていること。 - 普通: まとまりごとの行。PC（768px〜）は真ん中が配線の盤（場所ごとに 1 列。塗り＝いま・数字の輪＝次の候補・破線＝指定だが今は使えない）。 携帯は盤を出さず 1 行 2 段。外へ出ない行の「外・上限」は空欄。エキスパートが切の間は expert の行を隠す（確かめる行は隠さない）。 - 絞る: 場所の札を押すと、その場所に頼る作業だけが残り、そこしか無い行に「ここだけ」。「全部を見る」は題と同じ行に残る。 - 確かめる: 困りごとのある行だけを上に詰めて出し、開いておく。 - 場所が 1 つだけ（機械 1 台・家の外も無い）なら、札も盤も出さない。 - 行を押すとその場で開き、「〜で変える」で変える面へ（目当ての枠まで送る）。値を変える部品は無い。 - 置き場: 「AI の使い方」の最初の面。/settings/aitasks は今までどおり入り切り。今の様子・検索から 1 回で開く。 - いま動く場所が頼むまで決まらない行は、盤に「いま」の印を置かず、理由を短く出す。 - 取得は開いた時と 30 秒ごと。 - 本物の応答（使い捨ての AONEXIS の GET /models/ai-map）でも崩れない。 横のはみ出し 0・文字 11px 以上・押す所 44px を、1440・1280・390・320 の幅、暗い・明るい、エキスパートの切と入で見る。 根拠: 2027-01-02 利用者「各設定の割り当てが多くなってきたので、サマリーとして表形式で設定事項をまとめる…みやすくクールな感じで」（docs/design-ai-map.md）。 応答は作り物（page.route）。本物の設定・機械・外のサービスには触れない。 対象: file:frontend/src/features/settings/AiMapSettings.tsx, file:frontend/src/features/settings/aimap.css, file:frontend/src/api/aiMap.ts, file:frontend/src/features/machines/MachineIcon.tsx, file:frontend/src/styles/machines.css, file:frontend/src/features/settings/registry.ts, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/SettingsOverview.tsx 撮影は test-results/ai-map/*.png。
+
+- 早見表 ${s.w}x${s.h} ${s.theme}${s.expert ?
+- 早見表を場所で絞る ${s.w} ${s.theme}: その場所に頼る作業だけが残り、そこしか無い行に「ここだけ」
+- 早見表の確かめる ${s.w} ${s.theme}: 困りごとのある行だけを上に詰めて、開いて出す
+- 早見表 機械が 1 台だけ ${s.w} ${s.theme}: 場所の札も盤も出さない
+- 早見表の行を開いて、変える面へ ${s.w} ${s.theme}
+- 早見表の置き場: AI の使い方の最初の面・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す
+- 早見表 本物の応答 ${s.w} ${s.theme}: 使い捨ての AONEXIS の今の設定で、表が出て崩れない
+- 早見表 1440 でメニューをたたむと「細かい値」の列が出る・下へ送っても表の見出しは上に残る
+- 早見表: 切の行は札だけ・盤の番号は出す分だけで 1 から・つながらない機械は塗らない
+- 早見表 ${s.w}: 20 字の機械の名前と候補 5 つでもモデル名が残る・動かない従う先は塗らない・読めない所は「読めませんでした」
+
 ### frontend/e2e/settings-ai-tasks.spec.ts
 
 目的: 設定 › AI を使う作業。入切を 1 枚で変える・ニュースのモデルをその場で選ぶ・メインの Noesis と行き先（AONEXIS／OpenRouter）を選ぶ。 対象: AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。 根拠: 2026-12-23 利用者「LLM を使う作業については入り切りをまとめて設定できるように」「複数の Noesis があってもメインの Noesis のみ」「OpenRouter の LLM も選べるように」。 撮影は test-results/settings-ai-tasks-*.png。 */
@@ -12749,7 +12875,7 @@
 
 ### frontend/e2e/settings-ux.spec.ts
 
-目的: Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。 目的: - 左の一覧が 11 カテゴリで並び、AI の使い方（入り切り／チャットと記憶／調査／資料／開発／AI チーム）と AI を動かす場所（この機械／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。 - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。 - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 1280px・390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を 整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
+目的: Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。 目的: - 左の一覧が 11 カテゴリで並び、AI の使い方（早見表／入り切り／チャットと記憶／調査／資料／開発／AI チーム）と AI を動かす場所（この機械／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。 - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。 - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 1280px・390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を 整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
 
 - Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）
 - Settings: 前の URL が全部、正しい面に着く
@@ -13134,8 +13260,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 893・試験 8657・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 464 件
+- 試験ファイル 898・試験 8758・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13214,6 +13340,7 @@
   - `backend/tests/test_addon_screen.py`: `addons/at.py の _said・told`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/screen.py の state。根拠: 2027-01-01 の評価（ゲーム中に「つながりません」と出た）。`（ファイルが無い）
   - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
+  - `backend/tests/test_ai_map.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
   - `backend/tests/test_assistant_anywhere.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -13273,6 +13400,7 @@
   - `backend/tests/test_home_notice.py`: `home_notice._collect、addons/lending・standby/peer の許可の表。`（ファイルが無い）
   - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_inference_nodes.py`: `file:backend/app/models_mgmt/nodes.py。評価: 前の登録での確認は結果を捨て、新しい登録の失敗が残る。`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `file:backend/app/security/hosts.py file:backend/app/security/hosts_router.py file:backend/app/main.py`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `hosts.known。根拠: 今使えている開き方を、更新で止めない。`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `hosts._learn。根拠: 見る人だけの利用者が名前を足せると、その名前でほかの人を攻められる。`（ファイルが無い）
@@ -13589,6 +13717,7 @@
   - `frontend/e2e/one-desk-make.spec.ts`: `route:/opencode-v2`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-ai-map.spec.ts`: `file:frontend/src/features/settings/SettingsOverview.tsx 撮影は test-results/ai-map/*.png。`（ファイルが無い）
   - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
   - `frontend/e2e/settings-features-tidy.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-node-cache.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
@@ -13606,7 +13735,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 37 |
+| `addons` | 39 | 38 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
@@ -13616,8 +13745,8 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
-| `distributed-work` | 4 | 6 |
-| `features-registry` | 16 | 34 |
+| `distributed-work` | 4 | 7 |
+| `features-registry` | 16 | 35 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 10 |
@@ -13625,9 +13754,9 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 24 | 154 |
+| `models` | 25 | 156 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 57 |
+| `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
 | `opencode` | 4 | 40 |
 | `patents` | 1 | 10 |
@@ -13635,14 +13764,14 @@
 | `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 133 |
-| `settings` | 2 | 27 |
-| `shell` | 3 | 1 |
+| `self-update` | 7 | 134 |
+| `settings` | 2 | 28 |
+| `shell` | 5 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 7 | 5 |
+| `standby` | 7 | 6 |
 | `system` | 6 | 15 |
-| `terminal` | 11 | 9 |
+| `terminal` | 11 | 10 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 97 |
 

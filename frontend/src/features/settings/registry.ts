@@ -13,7 +13,7 @@
 export type Can = (permission: string) => boolean;
 export type GroupId = "personal" | "ai" | "system";
 export type CategoryId = "account" | "appearance" | "companion" | "aitasks" | "models" | "guard" | "news" | "gpu" | "notifications" | "features" | "system";
-export type FaceId = CategoryId | "usage" | "research" | "library" | "dev" | "team" | "nodes" | "placement" | "runpod" | "cloud" | "modelshare" | "keys"
+export type FaceId = CategoryId | "ai-map" | "usage" | "research" | "library" | "dev" | "team" | "nodes" | "placement" | "runpod" | "cloud" | "modelshare" | "keys"
   | "hardware" | "machine" | "schedule" | "extensions" | "skills" | "users";
 export type IconName = "switches" | "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
 
@@ -34,7 +34,8 @@ export interface SettingsCategory {
   /** 検索で拾う語（カテゴリの名前に当たらないとき、左の一覧に「一致: …」と出す）。 */
   keywords: string[];
   allowed: (can: Can) => boolean;
-  /** 面が 2 つ以上あるカテゴリだけ。最初の面の id はカテゴリの id と同じ。 */
+  /** 面が 2 つ以上あるカテゴリだけ。カテゴリの id と同じ id の面が、カテゴリの URL で開く面
+   *  （AI の使い方だけは、最初の面が早見表 ai-map で、/settings/aitasks は今までどおり入り切りを開く）。 */
   faces?: SettingsFace[];
 }
 
@@ -60,11 +61,12 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     keywords: ["コンパニオン", "StopWatch", "CoreS3", "M5Stack", "腕時計", "時計", "機器", "組み付け", "USB", "ランチャー", "ChaosWatch", "ChaosHead", "SplashBox", "ファームウェア"],
     allowed: runs },
 
-  { id: "aitasks", group: "ai", label: "AI の使い方", summary: "作業ごとの AI の入・切とモデル、会話・調査・資料・開発・AI チームの使い方", icon: "switches",
-    keywords: ["入り切り", "入切", "オン", "オフ", "止める", "まとめて", "自動", "作業", "機械", "割り当て", "ニュース", "日刊", "週刊", "下ごしらえ", "一言要約", "Noesis", "メイン", "翻訳",
+  { id: "aitasks", group: "ai", label: "AI の使い方", summary: "どの作業がどのモデル・どこで動くかの早見表、作業ごとの AI の入・切とモデル、会話・調査・資料・開発・AI チームの使い方", icon: "switches",
+    keywords: ["早見表", "サマリー", "一覧", "配線", "どこで動く", "フロンティア", "OpenRouter", "Claude Code", "Codex", "RunPod", "入り切り", "入切", "オン", "オフ", "止める", "まとめて", "自動", "作業", "機械", "割り当て", "ニュース", "日刊", "週刊", "下ごしらえ", "一言要約", "Noesis", "メイン", "翻訳",
       "AI アシスタント", "AI の記憶", "記憶", "メモリ", "名前", "圧縮", "Deep Research", "調査", "根拠", "Knowledge", "資料", "取り込み", "品質", "開発", "OpenCode", "役割", "隔離", "権限", "Nexarch", "AI チーム", "チームリーダー", "担い手", "LLM"],
     allowed: manageOrRuns,
     faces: [
+      { id: "ai-map", label: "早見表", summary: "", allowed: manage },
       { id: "aitasks", label: "入り切り", summary: "作業ごとの AI の入・切とモデル。動かす機械も見渡せます。", allowed: manage },
       { id: "usage", label: "チャットと記憶", summary: "アシスタントの名前・長い会話の自動圧縮・会話をまたぐ記憶", allowed: runs },
       { id: "research", label: "調査", summary: "Deep Research が集める根拠の量・かけてよい時間・読み取りの決まり", allowed: runs },
@@ -205,6 +207,11 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "コンパニオン機器（時計）の登録・診断", face: "companion", was: "アカウント › コンパニオン機器", keywords: ["組み付け", "コード", "StopWatch", "CoreS3", "腕時計"] },
   { label: "USB でつないで登録", face: "companion", keywords: ["USB", "Wi-Fi", "prov"] },
   { label: "時計のアプリ（目録・取り込み）", face: "companion", keywords: ["ChaosWatch", "ChaosHead", "SplashBox", "ランチャー", "Release", "取り込み"] },
+
+  // AI の使い方 › 早見表
+  { label: "AI の早見表（どの作業が、どのモデル・どの機械で動くか）", face: "ai-map", anchor: "[data-testid='ai-map-table']", keywords: ["早見表", "サマリー", "まとめ", "表", "一覧", "割り当て", "LLM", "モデル", "OpenCode", "AI アシスタント", "Nexarch", "OpenRouter", "フロンティア", "Claude", "Codex", "RunPod", "次の候補", "自動", "指定"] },
+  { label: "場所ごとに、頼っている作業を見る（推論 PC を止めると何が止まるか）", face: "ai-map", anchor: "[data-testid='ai-map-places']", keywords: ["絞る", "推論 PC", "ゲーム PC", "この機械", "止まる", "ここだけ", "寝ている", "別の機械"] },
+  { label: "確かめる AI の設定（鍵が無い・寝ている機械だけの指定・切）", face: "ai-map", anchor: "[data-testid='ai-map-check']", keywords: ["確かめる", "鍵が無い", "寝ている", "使えない", "要対応"] },
 
   // AI の使い方 › 入り切り
   { label: "自動で動く AI の作業をまとめて止める", face: "aitasks", anchor: "[data-testid='ai-auto-power']", was: "AI を使う作業", keywords: ["入り切り", "入切", "一括", "全部止める", "オフ"] },

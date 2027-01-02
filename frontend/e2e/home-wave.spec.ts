@@ -16,7 +16,7 @@ const sample = (t: number) => ({ timestamp: new Date(t).toISOString(), cpu_perce
 
 async function open(page: Page, samples: (now: number) => ReturnType<typeof sample>[], stepMs = 2000) {
   await page.setViewportSize({ width: 390, height: 844 });
-  await presetNewHome(page, { motion: "calm", celebrate: false });
+  await presetNewHome(page, { motion: "calm", celebrate: false, expert: true });      // 線の計器は、エキスパート（か、この機械を開いた時）に出る
   let t = 0;      // 届くのは速く（250ms ごと）、値の時刻は 2 秒ずつ進める
   await mockNewHome(page, {}, { everyMs: 250, make: () => { t += stepMs; const s = snapshot(); s.timestamp = new Date(t).toISOString(); s.cpu.percent = cpuAt(t); s.memory.percent = 60; return s; } });
   await page.route("**/api/v1/system/metrics/history**", (route) => { const now = Math.floor(Date.now() / 2000) * 2000; t ||= now; return route.fulfill({ json: { resolution: "raw", samples: samples(now) } }); });

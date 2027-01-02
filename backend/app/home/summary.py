@@ -8,6 +8,9 @@
 2. single-flight: 同じ鍵の計算が走っている間に来た要求は、その結果を待つ（同時に何台で開いても計算は 1 回）。
 3. 重い読み取りは `asyncio.to_thread`（イベントループを止めない。AGENTS.md 絶対ルール 9）。
 
+固まったディスクでは、ファイルに触るだけの呼び出しも返らない。1 つの区画が止まってもホーム全体を止めないよう、区画ごとに待つ時間を区切る:
+間に合わなければ前の値を出し（応答の `stale` に名前、`stale_at` に取った時刻）、無ければその区画を抜く（`errors`）。前の値から作った区画にも同じ印を付ける。返らない計算は走らせたまま、同じ物をもう 1 本は出さない。
+
 誰も見ていなければ何も計算しない（読まれた時だけ計算する）。応答は ETag（本文の hash）と `Cache-Control: private, no-cache` で、
 `If-None-Match` が合えば 304。毎回変わる値（稼働時間・時刻）は本文に入れない（起動時刻 `host.boot_time` を渡し、端末で数える）。
 区画ごとの計算の回数・所要時間・使い回しの回数を数え、負荷の記録（`home.<区画>.*`）と診断（`diagnose()`）へ出す。
@@ -15,6 +18,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import logging
@@ -37,6 +41,8 @@ SLOW_SECONDS = 1.0          # 区画の計算がこれを超えたら遅い（�
 WINDOW_SECONDS = 60.0       # 計算回数を数える窓（診断）
 DIAG_WINDOW_SECONDS = 300.0  # 遅さを見る窓（診断）
 _PRUNE_ABOVE = 200          # キャッシュの項目がこれを超えたら、期限切れを掃除する
+SECTION_SECONDS = 4.0       # 1 つの区画を待つ秒（ほかの区画の中から読むときは、その半分）
+MAX_STUCK = 6               # 間に合わないまま残っている計算の上限。超えたら新しい計算を始めない（スレッドを使い切らない）
 _BALANCE_TTL = 300.0        # OpenRouter の残高（外部への問い合わせ）は 5 分使い回す
 
 
@@ -68,6 +74,9 @@ SECTIONS: dict[str, Section] = {s.name: s for s in (
     Section("news", None, 60, 60, per_user=True),
     Section("addons", None, 300, 300, revision=lambda: _addon_revision(), max_age=300),
     Section("host", "system.view", 0, 0),
+    Section("machines", "system.view", 10, 5),
+    Section("work", "workflows.run", 10, 5, per_user=True),
+    Section("machine_uses", "system.view", 20, 20, expose=False),          # この機械の使用中の理由（OS にも聞くので、長めに使い回す）
     Section("cloud_balance", "settings.manage", _BALANCE_TTL, _BALANCE_TTL, expose=False),
 )}
 
@@ -161,9 +170,10 @@ def diagnose() -> tuple[bool | str, str]:
                 limit = keys * (int(WINDOW_SECONDS // ttl) + 1)
                 if len(minute) > limit:
                     over.append(f"{name} {len(minute)} 回/分（上限 {limit}）")
-    if not seen:
+    hung = _hung()
+    if not seen and not hung:
         return True, "要約はまだ使われていません"
-    problems = []
+    problems = ["読み取りが返らない（ディスクが固まっているおそれ）: " + "、".join(hung)] if hung else []
     if slow:
         problems.append("計算が遅い: " + "、".join(slow))
     if over:
@@ -177,13 +187,22 @@ def diagnose() -> tuple[bool | str, str]:
 
 # 鍵 -> (期限, 値, 作った時刻, revision)。端末の間で共有する。
 _cache: dict[tuple[str, int | None], tuple[float, Any, float, Any]] = {}
+_taken: dict[tuple[str, int | None], tuple[int, int | None]] = {}          # 鍵 -> (値を取った時刻, 元にした古い区画の時刻。古い物から作っていなければ None・時刻が分からなければ 0)
+_borrowed: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar("home_summary_borrowed", default=None)          # いまの計算が使った、古い区画 -> 取った時刻
 _inflight: dict[tuple[str, int | None], asyncio.Task] = {}
+_began: dict[tuple[str, int | None], float] = {}          # 走っている計算が始まった時刻
+
+
+class Unread(Exception):
+    """区画を時間内に読めず、前の値も無い。"""
 
 
 def reset() -> None:
     """使い回しと計数を空にする（試験用）。"""
     _cache.clear()
+    _taken.clear()
     _inflight.clear()
+    _began.clear()
     _stats.reset()
 
 
@@ -197,6 +216,10 @@ def _is_busy(name: str, value: Any) -> bool:
         return int(value.get("running") or 0) > 0
     if name == "cloud":
         return bool(value.get("running"))
+    if name == "machines":
+        return any(item["state"] in ("working", "waking") for item in value.get("items", []))
+    if name == "work":
+        return bool(value.get("running") or value.get("waiting"))
     return False
 
 
@@ -205,10 +228,14 @@ def _prune(now: float) -> None:
         return
     for key in [k for k, (expires, *_rest) in _cache.items() if expires <= now]:
         _cache.pop(key, None)
+        _taken.pop(key, None)
 
 
-async def _get(name: str, user: User | None) -> Any:
+async def _get(name: str, user: User | None, *, wait: float = SECTION_SECONDS / 2, stale: dict[str, int] | None = None) -> Any:
+    """区画の値。wait 秒で読めなければ前の値、それも無ければ Unread。古い値（前の値・古い区画から作った値）なら、stale に名前と取った時刻を入れる
+    （区画の計算の中から呼んだときは、その区画も古いと覚える）。"""
     section = SECTIONS[name]
+    stale = _borrowed.get() if stale is None else stale
     key = (name, user.id if (section.per_user and user is not None) else None)
     now = _now()
     hit = _cache.get(key)
@@ -219,27 +246,62 @@ async def _get(name: str, user: User | None) -> Any:
             fresh = revision == section.revision() and (section.max_age is None or now - made < section.max_age)
         if fresh:
             _stats.reused(name)
+            _mark(key, stale)
             return value
     task = _inflight.get(key)
+    left = min(wait, SECTION_SECONDS - (time.monotonic() - _began[key])) if task is not None else wait
+    if left <= 0 or task is None and len(_hung()) >= MAX_STUCK:          # 返らない計算を、読むたびに待たない
+        return _last(key, hit, stale)
     if task is None:
         task = asyncio.ensure_future(_compute(section, key, user))
-        _inflight[key] = task
+        _inflight[key], _began[key] = task, time.monotonic()
         task.add_done_callback(lambda t, k=key: _finished(k, t))
     else:
         _stats.reused(name)   # 走っている計算の結果を受け取る（同じ計算を始めない）
-    return await asyncio.shield(task)
+    done, _ = await asyncio.wait({task}, timeout=left)          # 待つのをやめても、計算は続く（次の要求が結果を使う）
+    if done:
+        value = task.result()
+        _mark(key, stale)
+        return value
+    logger.warning("要約の区画 %s が %.1f 秒で返りません", name, left)
+    return _last(key, hit, stale)
+
+
+def _hung() -> list[str]:
+    """待つ時間を過ぎても返らない計算の区画。"""
+    now = time.monotonic()
+    return sorted(key[0] for key, at in _began.items() if now - at >= SECTION_SECONDS)
+
+
+def _mark(key: tuple[str, int | None], stale: dict[str, int] | None) -> None:
+    """この区画の値が、古い区画から作った物なら、stale に入れる。"""
+    source = _taken.get(key, (0, None))[1]
+    if stale is not None and source is not None:
+        stale[key[0]] = source
+
+
+def _last(key: tuple[str, int | None], hit: tuple | None, stale: dict[str, int] | None) -> Any:
+    if stale is not None and (hit is not None or _borrowed.get() is stale):          # 計算の中から読めなかったときは、値が無くても「欠けた物から作った」と覚える
+        at, source = _taken.get(key, (0, None))
+        stale[key[0]] = at if source is None else source
+    if hit is None:
+        raise Unread(f"{key[0]} を時間内に読めませんでした")
+    return hit[1]
 
 
 def _finished(key: tuple[str, int | None], task: asyncio.Task) -> None:
     if _inflight.get(key) is task:
         _inflight.pop(key, None)
+        _began.pop(key, None)
     if not task.cancelled():
         task.exception()   # 待つ人が居なくなっても「取り出されなかった例外」の警告を出さない
 
 
 async def _compute(section: Section, key: tuple[str, int | None], user: User | None) -> Any:
-    started = time.monotonic()
+    started, old = time.monotonic(), {}
+    _borrowed.set(old)          # この計算だけの控え（計算は 1 つずつ別の task で走る）
     value = await _COMPUTE[section.name](user)
+    _taken[key] = (int(time.time()), min(old.values()) if old else None)
     seconds = time.monotonic() - started
     _stats.computed(section.name, f"{key[0]}:{key[1]}", seconds)
     if section.ttl_idle > 0:
@@ -376,12 +438,37 @@ async def _host(user: User | None) -> dict:
     # 稼働時間のような毎回変わる値は入れない（ETag が毎回変わる）。起動時刻を渡し、端末で数える。
     from app.server_mode import service as server_mode
 
-    return {"boot_time": int(psutil.boot_time()), "server_mode": bool(server_mode.read_state().get("enabled"))}
+    state = await asyncio.to_thread(server_mode.read_state)
+    return {"boot_time": int(psutil.boot_time()), "server_mode": bool(state.get("enabled"))}
+
+
+async def _machine_uses(user: User | None) -> list[str]:
+    from app.models_mgmt import node_status
+
+    return await asyncio.to_thread(node_status.in_use)
+
+
+async def _machines(user: User | None) -> dict:
+    from app.home import machines
+
+    try:
+        uses = await _get("machine_uses", None)
+    except Exception:  # noqa: BLE001 - 使用中の理由が読めなくても、機械の様子は出す
+        logger.warning("この機械の使用中の理由を読めません", exc_info=True)
+        uses = []
+    return await asyncio.to_thread(machines.collect, uses)
+
+
+async def _work(user: User | None) -> dict:
+    from app.home import work
+
+    return await asyncio.to_thread(work.collect, user.id, admin="settings.manage" in user_permissions(user))
 
 
 _COMPUTE: dict[str, Callable[[User | None], Awaitable[Any]]] = {
     "runtimes": _runtimes, "apps": _apps, "attention": _attention, "jobs": _jobs, "cloud": _cloud,
     "cloud_balance": _cloud_balance, "news": _news, "addons": _addons, "host": _host,
+    "machines": _machines, "work": _work, "machine_uses": _machine_uses,
 }
 
 # 要対応の行ごとの権限（元の権限のとおり。`home_notice._collect` の印と同じ）。ここに無い種類は管理者だけに出す。
@@ -397,11 +484,14 @@ async def build(user: User) -> dict:
     """利用者の権限で見える区画だけを組み立てる。計算は区画ごとに使い回され、同時の要求では 1 回になる。"""
     perms = user_permissions(user)
     wanted = [s for s in SECTIONS.values() if s.expose and (s.perm is None or s.perm in perms)]
-    results = await asyncio.gather(*(_get(s.name, user) for s in wanted), return_exceptions=True)
+    stale: dict[str, int] = {}
+    results = await asyncio.gather(*(_get(s.name, user, wait=SECTION_SECONDS, stale=stale) for s in wanted), return_exceptions=True)
     sections: dict[str, Any] = {}
     errors: list[str] = []
     for s, value in zip(wanted, results, strict=True):
-        if isinstance(value, BaseException):
+        if isinstance(value, Unread):
+            errors.append(s.name)          # 読むたびに来るので、記録は計算の側に任せる
+        elif isinstance(value, BaseException):
             logger.warning("要約の区画 %s を作れませんでした: %s", s.name, type(value).__name__, exc_info=value)
             errors.append(s.name)
         else:
@@ -418,6 +508,9 @@ async def build(user: User) -> dict:
     body: dict[str, Any] = {"busy": busy, "sections": sections}
     if errors:
         body["errors"] = sorted(errors)
+    if stale:
+        body["stale"] = sorted(stale)
+        body["stale_at"] = {name: at for name, at in sorted(stale.items()) if at}          # 取った時刻が分からない物は入れない
     return body
 
 

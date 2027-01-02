@@ -120,7 +120,7 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "patents/**", _F + "pages/Patents.tsx", _F + "pages/PatentCase.tsx", _F + "features/patents/**", _F + "api/patents.ts"]),
     _f("models", "Models", "ai", "ローカル LLM の登録・起動・設定（llama・Strata・Radiance・Maya など）とモデルの取得",
        api=["/models"],
-       code=[_B + "models_mgmt/**", _B + "schemas/models.py", _F + "pages/Models.tsx", _F + "features/models/**", _F + "api/models.ts"],
+       code=[_B + "models_mgmt/**", _B + "schemas/models.py", _F + "pages/Models.tsx", _F + "features/models/**", _F + "api/models.ts", _F + "api/aiMap.ts"],
        docs=["*model*.md", "design-llama-multi-instance.md", "design-local-llm-runtimes.md", "design-maya-s-optional-addon.md", "strata-r9700-acceptance.md",
              "design-llm-runtime-chat-contract.md", "design-opencode-extended-stack.md"],
        addons=["llama-cpp", "maya-s", "radiance", "sly-radiance", "strata", "mlx"]),

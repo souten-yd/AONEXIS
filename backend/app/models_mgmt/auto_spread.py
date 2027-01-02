@@ -92,11 +92,16 @@ def _fits(payload: dict, node: dict, model: str) -> bool:
     return not (payload.get("tools") and not fact.get("tools") or node_router._has_images(payload) and not fact.get("vision"))  # noqa: SLF001
 
 
+def _may_take(node: dict) -> bool:
+    """「自動」の依頼を回してよい、手元のほかの機械か（いま使えるかは見ない）。"""
+    return not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
+
+
 def _elsewhere(payload: dict, *, unloaded: bool = False) -> list[Candidate]:
     """回してよい、手元の機械のモデル（1 台に 1 つ）。読み込み済みで、空いていて速い順。unloaded なら、まだ読み込んでいないモデルも（読み込み済みの後ろ）。"""
     found = []
     for node in nodes.list_nodes():
-        if node.get("provider") or not nodes.is_hand(node) or nodes.on_this_machine(node) or not nodes.is_available(node):
+        if not _may_take(node) or not nodes.is_available(node):
             continue
         fitting = [model for model in node.get("models") or [] if _fits(payload, node, model)]
         for model in sorted(fitting, key=lambda name: not nodes.has_loaded(node, name)):
@@ -153,6 +158,16 @@ def _open(asked: str, usage: str) -> bool:
     return not placed["chain"] and placed["last"] == "auto"
 
 
+def helpers(model: str, usage: str) -> list[tuple[dict, str | None]]:
+    """「自動」の仕事を、この機械が埋まっている・まだ読み込んでいないときに受ける手元の機械 (機械, そこでのモデル)。見るだけ。
+    いま受けられない機械（寝ている・ゲーム中・読み込み済みの空きが無い）は、モデルを None にして後ろへ並べる。"""
+    if not _open(model, usage):
+        return []
+    able = [(cand.node, cand.model) for cand in _elsewhere({"messages": []}, unloaded=_heavy(usage)) if cand.node is not None]
+    known = {node["id"] for node, _ in able}
+    return [*able, *((node, None) for node in nodes.list_nodes() if node["id"] not in known and node.get("enabled", True) and node.get("models") and _may_take(node))]
+
+
 def spare(model: str, usage: str) -> int:
     """「自動」の仕事を並べるとき、この機械のほかに使える空き枠の数（調査の観点ごとの要約など、同時に流す本数を決めるため）。"""
     return sum(max(0, _free(cand)) for cand in _elsewhere({"messages": []})) if _open(model, usage) else 0
@@ -183,10 +198,21 @@ def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str
     found = _choose(payload, plan, asked=asked, usage=usage)
     if found is None:
         return plan
-    local, others, chosen = found
-    place = chosen.id if chosen else nodes.LOCAL_ID
+    place = found[2].id if found[2] else nodes.LOCAL_ID
     _remember(_thread(payload), place)
     swap_scheduler.expect(place)
+    node_router.note_answer(usage, asked, place)          # 読み込みや長い文の下読みの間も、ホームが行き先を描けるように（答え始めたら、ゲートウェイが書き直す）
+    return _queue(plan, found)
+
+
+def spread(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> list[Candidate] | None:
+    """widen と同じ答え。見るだけで、行き先を覚えない・使用中に数えない（node_router.look が使う）。"""
+    found = _choose(payload, plan, asked=asked, usage=usage)
+    return plan if found is None else _queue(plan, found)
+
+
+def _queue(plan: list[Candidate] | None, found: tuple[Candidate, list[Candidate], Candidate | None]) -> list[Candidate] | None:
+    local, others, chosen = found
     if chosen is None:
         return plan
     back = plan or [Candidate(nodes.LOCAL_ID, None, local.loaded, local.free, 0.0, False, local.switch_cost_ms, True)]

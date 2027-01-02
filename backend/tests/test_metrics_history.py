@@ -168,8 +168,10 @@ def test_metrics_history_fills_the_part_before_a_restart_with_minutes(admin_clie
         body = admin_client.get("/api/v1/system/metrics/history?minutes=15").json()
         assert body["resolution"] == "raw"
         # 40 分前は期間の外、1 分前は生の値があるので使わない。16 分前は、線が左の端まで届くための 1 点
-        assert [s["cpu_percent"] for s in body["samples"]] == [16, 14, 5, 50, 50, 50]
-        times = [datetime.fromisoformat(s["timestamp"]) for s in body["samples"]]
+        # （試験の間もアプリの収集は動いていて、いまの値を足すことがある。用意した時刻までを見る）
+        samples = [s for s in body["samples"] if datetime.fromisoformat(s["timestamp"]) <= now]
+        assert [s["cpu_percent"] for s in samples] == [16, 14, 5, 50, 50, 50]
+        times = [datetime.fromisoformat(s["timestamp"]) for s in samples]
         assert all(t.tzinfo for t in times) and times == sorted(times)
     finally:
         _clean_metrics()

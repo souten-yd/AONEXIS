@@ -16,6 +16,7 @@ import type { AgentToolJob } from "./addonTools";
 import type { CloudAccount, CloudSummary } from "./cloudModels";
 import type { EndpointCapacity, FailedInstance, LastLocal, LlmPower } from "./models";
 import type { Digest, NewsItem } from "./news";
+import type { HomeMachines, HomeWorkSection } from "../features/home/board/model";
 
 export type NoticeLevel = "error" | "warning" | "attention" | "info";
 export interface HomeNotice { key: string; level: NoticeLevel; title: string; message: string; to: string; at: number }
@@ -34,9 +35,13 @@ export interface HomeSections {
   news?: { digests: { daily: Digest | null; weekly: Digest | null }; items: NewsItem[] };
   addons?: { revision: number; items: { id: string; name: string; state: string; pending: number }[] };
   host?: { boot_time: number; server_mode?: boolean };
+  /** 機械の様子と、実行中の作業（docs/design-home-three-machines.md 4）。古い本体・権限の無い人には無い */
+  machines?: HomeMachines;
+  work?: HomeWorkSection;
 }
 
-export interface HomeSummary { busy: boolean; sections: HomeSections; errors?: string[] }
+/** stale = 間に合わず前の値を返した区画、errors = 読めずに抜けた区画、stale_at = 前の値を取った時刻（秒。あれば） */
+export interface HomeSummary { busy: boolean; sections: HomeSections; errors?: string[]; stale?: string[]; stale_at?: Record<string, number> }
 
 export const HOME_SUMMARY_KEY = ["home-summary"] as const;
 
@@ -70,11 +75,16 @@ export function useAttentionSelect() {
   const show = useUxPrefs((s) => s.homeTestFailures);
   return useCallback((s: HomeSummary) => filterAttention(s.sections.attention, show), [show]);
 }
+/** 区画ごとの読めた・古い（全体は止めず、その場所だけに出す） */
+export const selectHealth = (s: HomeSummary) => ({ errors: s.errors ?? [], stale: s.stale ?? [], staleAt: s.stale_at ?? {} });
 export const selectApps = (s: HomeSummary) => s.sections.apps;
 export const selectRuntimes = (s: HomeSummary) => s.sections.runtimes;
 export const selectCloud = (s: HomeSummary) => s.sections.cloud;
 export const selectJobs = (s: HomeSummary) => s.sections.jobs;
 export const selectHost = (s: HomeSummary) => s.sections.host;
+export const selectMachines = (s: HomeSummary) => s.sections.machines ?? null;
+export const selectWork = (s: HomeSummary) => s.sections.work ?? null;
+export const selectAddons = (s: HomeSummary) => s.sections.addons;
 /** 区画が無い（権限が無い・作れなかった）ときは null、まだ届いていないときは undefined（data が無い）。 */
 export const selectNews = (s: HomeSummary) => s.sections.news ?? null;
 

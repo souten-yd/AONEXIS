@@ -427,6 +427,7 @@ def test_gateway_end_to_end_routes_to_node(admin_client, mocks):
     reply = admin_client.post("/api/v1/llm/v1/chat/completions", headers=auth,
                               json={"model": "mock-m", "messages": [{"role": "user", "content": "hi"}]})
     assert reply.status_code == 200 and reply.json()["choices"][0]["message"]["content"] == "from-mock"
+    assert node_router.answering("other", "mock-m", 0) == "mac"          # 答えた機械の記録（ホームが、動いている作業の機械を描く）
     # 守る資料の要求（機密の印）は手元のノードへ。手元が落ちたらクラウドへ逃がさず 503
     conf = {**auth, "x-control-deck-confidential": "1"}
     assert admin_client.post("/api/v1/llm/v1/chat/completions", headers=conf, json={"model": "mock-m", "messages": []}).status_code == 200
@@ -618,6 +619,19 @@ def test_tls_pin_match_mismatch_and_unpinned_self_signed(mocks, selfsigned):
 
     with pytest.raises(HTTPException):
         _plan(confidential=True)                                            # 合わないノードへ守る資料は行かない
+
+
+def test_late_answer_of_the_old_address_does_not_touch_the_new_registration(mocks, monkeypatch):
+    """目的: 宛先を変えた直後に、前の宛先の健康確認が遅れて成功しても、新しい登録の様子を「使える」にしないこと。
+    根拠: 2027-01-02 全部の試験で、裏の健康確認が、証明書を変えた後の失敗を成功で上書きした。
+    対象: feature:models, file:backend/app/models_mgmt/nodes.py。評価: 前の登録での確認は結果を捨て、新しい登録の失敗が残る。"""
+    m = mocks()
+    old = nodes.create(name="late", base_url=m.url, api_key="k")
+    nodes.update("late", {"base_url": "http://127.0.0.1:9/v1"})
+    nodes.report_failure(nodes.get("late"), "x")
+    result = asyncio.run(nodes.probe(old))
+    st = nodes.state("late")
+    assert not result["ok"] and "登録が変わりました" in result["error"] and st.fails == 1 and st.healthy is not True
 
 
 def test_unpinned_self_signed_https_is_not_hand(mocks, selfsigned):

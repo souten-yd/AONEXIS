@@ -14,7 +14,7 @@ const TONES = ["var(--cd-accent)", "var(--cd-ram)", "var(--cd-ok)", "var(--cd-fa
 const toneOf = (key: string) => TONES[[...key].reduce((s, c) => s + c.charCodeAt(0), 0) % TONES.length];
 
 /** 見出し: 記事にすでに訳した題（title_ja）があればそれ、無ければ原題。訳したときは原題を title 属性に残す。 */
-function Headline({ item }: { item: NewsItem }) {
+export function Headline({ item }: { item: NewsItem }) {
   const ja = item.title_ja?.trim();
   if (!ja || ja === item.title) return <>{item.title}</>;
   return <span title={item.title} data-original={item.title}>{ja}</span>;
@@ -35,7 +35,7 @@ export function NewsCard() {
   return (
     <HomeCard title="ニュース" titleId="h-news" to="/news" moreLabel="開く" index={5} className="hm-news" testId="home-news">
       {data && (
-        <div {...newsRootProps({ ...DEFAULT_PREFS.display, design: "text" })} className="nw nwh"><NewsTelop prefer={pc && digest ? "headlines" : "digest"} /></div>
+        <div {...newsRootProps({ ...DEFAULT_PREFS.display, design: "text" })} className="nw nwh"><NewsTelop prefer={pc && digest ? "headlines" : "digest"} pauseMs={2500} /></div>
       )}
       {digest && (
         <Link to="/news" className="hm-digest" data-testid="home-digest" aria-label={`${digest.label}: ${digest.lines.join(" ")}`}>

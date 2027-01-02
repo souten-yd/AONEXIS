@@ -66,7 +66,7 @@ def fake(monkeypatch):
         "runtimes": {"endpoints": [], "failed": []}, "apps": {"total": 0, "running": 0, "failed": 0, "items": []},
         "attention": [], "jobs": {"items": [], "running": 0}, "cloud": {"running": []},
         "cloud_balance": None, "news": {"digests": {}, "items": []}, "addons": {"revision": 1, "items": []},
-        "host": {"boot_time": 1},
+        "host": {"boot_time": 1}, "machines": {"items": [], "standby": None}, "work": {"items": [], "running": 0, "waiting": 0},
     }
     patched = {}
     for name in values:
@@ -333,3 +333,119 @@ def test_apps_section_keeps_degraded_from_health_check(admin_client, monkeypatch
         with SessionLocal() as db:
             db.query(ManagedApplication).delete()
             db.commit()
+
+
+@pytest.mark.parametrize("name", ["addons", "apps", "work", "machines"])
+def test_a_section_that_never_returns_does_not_stop_the_home(fake, monkeypatch, name):
+    """固まったディスクなどで 1 つの区画が返らなくても、ほかの区画は出る。前の値が無ければ errors、あれば前の値と stale。同じ計算の 2 本目は始めず、2 回目からは待たない。
+    返れば元に戻り、印は消える。診断には区画の名前が出る。"""
+    import threading
+
+    gate, runs = threading.Event(), []
+
+    def stuck(_user=None):
+        runs.append(1)
+        gate.wait(20)
+        return {"items": [], "late": True}
+
+    async def compute(user):
+        return await asyncio.to_thread(stuck, user)
+
+    monkeypatch.setattr(summary, "SECTION_SECONDS", .3)
+    monkeypatch.setitem(summary._COMPUTE, name, compute)
+
+    async def go():
+        user = _user(1)
+        first = await summary.build(user)
+        began = time.monotonic()
+        second = await summary.build(user)
+        quick = time.monotonic() - began
+        told = summary.diagnose()
+        gate.set()
+        await asyncio.sleep(.2)
+        return first, second, quick, told, await summary.build(user)
+
+    first, second, quick, told, after = asyncio.run(go())
+    assert name in first["errors"] and name not in first["sections"] and len(first["sections"]) >= 4
+    assert name in second["errors"] and quick < .25 and len(runs) == 1
+    assert told[0] is not True and name in told[1]
+    assert after["sections"][name]["late"] is True and name not in after.get("errors", []) and "stale" not in after
+
+
+def test_a_section_that_stops_later_shows_the_last_value(fake, monkeypatch):
+    """前に読めた区画が返らなくなったら、前の値を出し、stale に名前を入れる（古い値を、いまの値と見せない）。"""
+    import threading
+
+    gate, hang = threading.Event(), [False]
+
+    async def compute(user):
+        if hang[0]:
+            await asyncio.to_thread(gate.wait, 20)
+        return {"items": [], "n": 1}
+
+    clock = Clock()
+    monkeypatch.setattr(summary, "_now", clock)
+    monkeypatch.setattr(summary, "SECTION_SECONDS", .3)
+    monkeypatch.setitem(summary._COMPUTE, "machines", compute)
+
+    async def go():
+        fresh = await summary.build(_user(1))
+        hang[0], clock.t = True, clock.t + 3600
+        old = await summary.build(_user(1))
+        gate.set()
+        await asyncio.sleep(.1)
+        return fresh, old
+
+    fresh, old = asyncio.run(go())
+    assert "stale" not in fresh and old["stale"] == ["machines"] and old["sections"]["machines"] == fresh["sections"]["machines"] and "errors" not in old
+
+
+def test_sections_made_from_an_old_section_are_marked_too(fake, monkeypatch):
+    """前の値で出すアプリから作った要対応・返らない「使用中の理由」から作った機械の区画にも stale を付け、stale_at は元の値を取った時刻（秒）。使い回している間も印は残り、読めれば消える。
+    使用中の理由を一度も読めていなければ、機械の区画は印だけで、時刻は入れない。"""
+    import threading
+
+    gate, hang, clock = threading.Event(), [True], Clock()
+    monkeypatch.setattr(summary, "_now", clock)
+    monkeypatch.setattr(summary, "SECTION_SECONDS", .3)
+
+    def source(value):
+        async def compute(user):
+            if hang[0]:
+                await asyncio.to_thread(gate.wait, 10)
+            return value
+        return compute
+
+    async def attention(user):
+        await summary._get("apps", None, wait=.1)
+        return []
+
+    async def machines(user):
+        try:
+            await summary._get("machine_uses", None, wait=.1)
+        except summary.Unread:
+            pass
+        return {"items": [], "standby": None}
+
+    for name, compute in {"apps": source({"items": [], "n": 1}), "machine_uses": source([]), "attention": attention, "machines": machines}.items():
+        monkeypatch.setitem(summary._COMPUTE, name, compute)
+
+    async def go():
+        first = await summary.build(_user(1))          # 一度も読めていない
+        gate.set()
+        await asyncio.sleep(.1)
+        hang[0], clock.t = False, clock.t + 3600
+        fresh, taken = await summary.build(_user(1)), int(time.time())
+        gate.clear()
+        hang[0], clock.t = True, clock.t + 3600
+        old, again = await summary.build(_user(1)), await summary.build(_user(1))
+        gate.set()
+        await asyncio.sleep(.1)
+        hang[0], clock.t = False, clock.t + 3600
+        return first, fresh, taken, old, again, await summary.build(_user(1))
+
+    first, fresh, taken, old, again, after = asyncio.run(go())
+    assert first["stale"] == ["machines"] and first["stale_at"] == {} and {"apps", "attention"} <= set(first["errors"])
+    assert "stale" not in fresh and "stale_at" not in fresh and "stale" not in after
+    assert old["stale"] == again["stale"] == ["apps", "attention", "machines"] and old["stale_at"] == again["stale_at"]
+    assert set(old["stale_at"]) == {"apps", "attention", "machines"} and all(abs(at - taken) <= 1 for at in old["stale_at"].values())

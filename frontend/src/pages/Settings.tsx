@@ -76,6 +76,7 @@ const LibrarySettings = lazy(() => import("../features/settings/LibrarySettings"
 const ScheduleSettings = lazy(() => import("../features/settings/ScheduleSettings").then((m) => ({ default: m.ScheduleSettings })));
 const NexarchDefaultsPanel = lazy(() => import("../features/commander/NexarchDefaultsPanel"));
 const CloudProviders = lazy(() => import("../features/models/FrontierModelsPanel").then((m) => ({ default: m.FrontierModelsGroup })));
+const AiMapSettings = lazy(() => import("../features/settings/AiMapSettings"));
 const SettingsOverview = lazy(() => import("../features/settings/SettingsOverview"));
 const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}>{children}</Suspense>;
 
@@ -296,7 +297,7 @@ function SettingsLayout() {
             </header>
             <div className="st-body space-y-6" ref={bodyRef}>
               {faces.length > 1 && <FaceTabs category={shown} faces={faces} active={faceId!} attention={attention} pc={pc} />}
-              {faces.length > 1 && face && (
+              {faces.length > 1 && face && (face.summary || (moved && !moved.quiet)) && (
                 <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-face-summary>
                   {face.summary}{moved && !moved.quiet && <span data-face-was>（前の名前: {moved.was}）</span>}
                 </p>
@@ -310,7 +311,7 @@ function SettingsLayout() {
             </div>
           </>}
         </main>
-        {pc && !searching && !overview && shown && <FaceToc root={bodyRef} face={faceId!} />}
+        {pc && !searching && !overview && shown && faceId !== "ai-map" && <FaceToc root={bodyRef} face={faceId!} />}
       </div>
     </div>
   );
@@ -402,6 +403,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "skills": return <RecommendedSkills />;
 
     // AI の使い方。各面の頭に、その作業の入・切と機械（「入り切り」と同じ行）
+    case "ai-map": return <Lazy><AiMapSettings /></Lazy>;
     case "aitasks": return <AiTasksSettings />;
     case "usage": return <>
       <UsageRows ids={["assistant"]} />

@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="ja" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AONEXIS Home — 3 台の見本</title>
+<!--
+  ホームの見本（docs/design-home-three-machines.md）。外の物は何も読まない。
+  切り替え: ?state=busy|quiet|gaming|single  ?theme=dark|light  ?open=local|pc|game（スマホで機械を開く） ?motion=reduce
+  キー: 1〜4 = 状態、t = 明暗
+
+  本物の画面（frontend/src/features/home/board/）との違い:
+  - 機械の色は 1 台に 1 色（青・紫・珊瑚）。様子は色でなく明るさ・形・言葉（見本は様子で色を替えていた）。
+  - 仕事の無い機械の列は畳み、静かな時はその日に終わった作業を灰色の図で出す。1 台だけの時は下にその機械の線。
+  - 細かい計器（温度・CPU の線・電気代など）は、この機械を開いた時かエキスパートで盤の下に出る。帯の AI に早見表への行き先。
+-->
+<style>
+/* ---- 色と寸法。名前は lux.css（--lx-*）の写し。実装ではそちらを使う ---- */
+:root {
+  --bg-0: #ebe7de; --bg-1: #f8f6f1; --bg-2: #ffffff; --bg-3: #f0ede6;
+  --line: rgba(27, 26, 24, .09); --line-2: rgba(27, 26, 24, .17);
+  --ink: #1b1a18; --ink-2: #54514a; --ink-3: #6c685f;
+  --metal: #86703f;
+  --accent: #2563eb; --accent-ink: #1d4ed8; --accent-soft: rgba(59, 130, 246, .11);
+  --ok: #0f9f6e; --ok-ink: #047857;
+  --warn: #d98a06; --warn-ink: #8f5206; --warn-soft: rgba(217, 138, 6, .12);
+  --err: #dc2626; --err-ink: #b91c1c;
+  --game: #7c3aed; --game-ink: #6d28d9; --game-soft: rgba(124, 58, 237, .07);
+  --idle: #a09c92; --comet: #0b2a6b;
+  --shadow: 0 1px 2px rgba(30, 24, 10, .06), 0 14px 32px -22px rgba(30, 24, 10, .35);
+  --r-panel: 14px; --r-ctl: 9px;
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --headw: 244px; --labw: 330px; --trk: 50px;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg-0: #090a0c; --bg-1: #0e1013; --bg-2: #16191d; --bg-3: #22262c;
+  --line: rgba(255, 255, 255, .075); --line-2: rgba(255, 255, 255, .14);
+  --ink: #ecebe6; --ink-2: #a5a39b; --ink-3: #918f88;
+  --metal: #cdb98f;
+  --accent: #60a5fa; --accent-ink: #93c5fd; --accent-soft: rgba(96, 165, 250, .14);
+  --ok: #34d399; --ok-ink: #6ee7b7;
+  --warn: #fbbf24; --warn-ink: #fcd34d; --warn-soft: rgba(251, 191, 36, .12);
+  --err: #f87171; --err-ink: #fca5a5;
+  --game: #a78bfa; --game-ink: #c4b5fd; --game-soft: rgba(167, 139, 250, .08);
+  --idle: #5d6066; --comet: #ffffff;
+  --shadow: inset 0 1px 0 rgba(255, 255, 255, .04), 0 18px 36px -26px rgba(0, 0, 0, .9);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+  font-size: 13px; line-height: 1.45; color: var(--ink); background: var(--bg-0);
+  -webkit-font-smoothing: antialiased; overflow-x: clip;
+}
+ul { list-style: none; padding: 0; }
+a { color: inherit; text-decoration: none; cursor: pointer; }
+button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; }
+svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.num, code { font-variant-numeric: tabular-nums; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.ic { width: 16px; height: 16px; stroke-width: 1.7; }
+
+/* ---- 殻（今ある殻の写し） ---- */
+.shell { display: flex; height: 100dvh; }
+.rail { width: 248px; flex: none; padding: 18px 14px; display: flex; flex-direction: column; gap: 2px; }
+.wordmark { font-size: 13px; font-weight: 650; letter-spacing: .2em; padding: 2px 8px 14px; }
+.search { height: 36px; border: 1px solid var(--line); border-radius: var(--r-ctl); color: var(--ink-3); display: flex; align-items: center; gap: 10px; padding: 0 10px; margin-bottom: 10px; }
+.nav-g { font-size: 11px; color: var(--metal); padding: 12px 10px 4px; }
+.nav { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: var(--r-ctl); color: var(--ink-2); }
+.nav.on { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+.stage { flex: 1; min-width: 0; display: flex; flex-direction: column; margin: 8px 8px 8px 0; border: 1px solid var(--line); border-radius: var(--r-panel); background: var(--bg-1); box-shadow: var(--shadow); overflow: hidden; }
+.top { height: 48px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 18px 0 8px; border-bottom: 1px solid var(--line); }
+.top h1 { font-size: 15px; font-weight: 650; }
+.icon-btn { width: 44px; height: 44px; display: grid; place-items: center; color: var(--ink-2); }
+.icon-btn svg { width: 20px; height: 20px; stroke-width: 1.8; }
+.grow { flex: 1; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-3); }
+.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.expert { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-3); }
+.expert i { width: 30px; height: 18px; border-radius: 9px; background: var(--bg-3); border: 1px solid var(--line-2); position: relative; }
+.expert i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink-3); }
+
+/* ---- ホーム（PC）: ひとこと → 盤（機械の列 × 時間）→ 帯 ---- */
+.home { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 16px 20px 14px; }
+
+.lead { display: grid; grid-template-columns: 3px minmax(0, 1fr) auto; column-gap: 14px; align-items: center; min-height: 46px; flex: none; }
+.lead .mark { width: 3px; grid-row: 1 / 3; align-self: stretch; border-radius: 2px; background: var(--ok); }
+.lead h2, .lead p { grid-column: 2; }
+.lead .btn { grid-column: 3; grid-row: 1 / 3; }
+.lead p b { margin-right: 1em; }
+.lead[data-tone="wait"] .mark, .lead[data-tone="warn"] .mark { background: var(--warn); }
+.lead[data-tone="calm"] .mark { background: var(--idle); }
+.lead h2 { font-size: 21px; font-weight: 650; letter-spacing: .01em; line-height: 1.25; }
+.lead p { color: var(--ink-2); font-size: 13px; margin-top: 1px; }
+.lead p b { color: var(--ink); font-weight: 600; }
+.btn { height: 40px; padding: 0 18px; border-radius: var(--r-ctl); font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; transition: transform 140ms var(--ease); }
+.btn:active { transform: scale(.96); }
+.btn.pri { background: var(--accent); color: #fff; }
+:root[data-theme="dark"] .btn.pri { color: #0b1220; }
+.btn.sub { border: 1px solid var(--line-2); color: var(--ink); height: 34px; padding: 0 14px; font-size: 12px; }
+
+.board { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-panel); box-shadow: var(--shadow); overflow: hidden; }
+.board::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--metal) 18%, var(--metal) 82%, transparent); opacity: .55; }
+.axis, .lane { display: grid; grid-template-columns: var(--headw) minmax(0, 1fr) var(--labw); }
+.axis { height: 30px; flex: none; align-items: center; font-size: 11px; color: var(--ink-3); border-bottom: 1px solid var(--line); }
+.axis > span { padding: 0 16px; }
+.axis .ax-g { position: relative; height: 100%; padding: 0; }
+.axis .ax-g span { position: absolute; top: 7px; transform: translateX(-50%); white-space: nowrap; }
+.axis .ax-now { color: var(--ink-2); padding-left: 0; margin-left: -12px; }
+.lane { flex: var(--n, 1) 1 0; min-height: max(calc(var(--n, 1) * var(--trk) + 14px), 128px); border-bottom: 1px solid var(--line); }
+.lane:last-of-type { border-bottom: 0; }
+.lane[data-state="gaming"] { background: linear-gradient(90deg, var(--game-soft), transparent 42%); }
+
+.mhead { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 12px; align-content: center; padding: 8px 12px 8px 16px; border-right: 1px solid var(--line); min-width: 0; }
+.mdraw { width: 48px; height: 48px; stroke-width: 1.5; color: var(--ink-2); grid-row: span 2; align-self: center; }
+.mhead > :not(.mdraw) { grid-column: 2; }
+.mdraw .led { fill: var(--idle); stroke: none; }
+[data-state="working"] .mdraw { color: var(--ink); }
+[data-state="working"] .mdraw .led { fill: var(--accent); animation: led 2.2s ease-in-out infinite; }
+[data-state="ready"] .mdraw .led { fill: var(--ok); }
+[data-state="gaming"] .mdraw { color: var(--game-ink); }
+[data-state="gaming"] .mdraw .led { fill: var(--game); }
+[data-state="asleep"] .mdraw, [data-state="off"] .mdraw { color: var(--idle); }
+[data-state="unreachable"] .mdraw { color: var(--ink-3); stroke-dasharray: 3 3.5; }
+[data-state="unreachable"] .mdraw .led { fill: var(--warn); }
+.mname { font-size: 15px; font-weight: 650; line-height: 1.2; align-self: end; white-space: nowrap; }
+.mname small { font-size: 11px; font-weight: 500; color: var(--metal); margin-left: 6px; }
+.mstate { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); align-self: start; margin-top: 2px; white-space: nowrap; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); flex: none; }
+[data-state="working"] .dot { background: var(--accent); }
+[data-state="ready"] .dot { background: var(--ok); }
+[data-state="gaming"] .dot { background: var(--game); }
+[data-state="unreachable"] .dot { background: var(--warn); }
+[data-state="asleep"] .dot, [data-state="off"] .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--idle); }
+.mmeta { margin-top: 8px; display: grid; gap: 5px; font-size: 11px; color: var(--ink-3); min-width: 0; }
+.meter { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 8px; }
+.meter i { height: 3px; border-radius: 2px; background: var(--bg-3); overflow: hidden; display: block; }
+.meter i b { display: block; height: 100%; width: 100%; background: var(--ink-2); transform-origin: left; border-radius: 2px; }
+[data-state="working"] .meter i b { background: var(--accent); }
+[data-state="gaming"] .meter i b { background: var(--game); }
+.meter .num { color: var(--ink-2); font-size: 11px; }
+.mmodel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mmodel code { color: var(--ink-2); }
+.mhead .btn.sub { justify-self: start; margin-top: 8px; }
+.lane[data-state="asleep"] .mname, .lane[data-state="off"] .mname { color: var(--ink-2); }
+.sparks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.sparks div { font-size: 11px; color: var(--ink-3); }
+.sparks svg { width: 100%; height: 34px; display: block; margin-top: 2px; stroke-width: 1.5; color: var(--accent); }
+.sparks div + div svg { color: var(--ink-2); }
+.sparks b { color: var(--ink); font-weight: 600; float: right; }
+
+.tracks { grid-column: 3; display: flex; flex-direction: column; justify-content: center; min-width: 0; }
+.trk { height: var(--trk); flex: none; }
+.trk a { height: 100%; display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 0 16px 0 18px; border-radius: 8px; }
+.trk a:hover { background: var(--bg-3); }
+.trk .ic { color: var(--ink-3); }
+.trk .tt { min-width: 0; }
+.trk b { display: block; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trk.trunk b { font-size: 14px; font-weight: 650; }
+.trk .meta { display: block; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trk.done b { color: var(--ink-2); font-weight: 500; }
+.trk.wait .ic { color: var(--warn); }
+.pg { display: grid; justify-items: end; gap: 5px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.pg i { width: 56px; height: 3px; border-radius: 2px; background: var(--bg-3); overflow: hidden; display: block; }
+.pg i b { display: block; height: 100%; background: var(--accent); transform-origin: left; border-radius: 2px; }
+.pg.ok { color: var(--ok-ink); display: flex; align-items: center; gap: 5px; }
+.pg.ok svg { width: 13px; height: 13px; stroke-width: 2.2; }
+.chip { height: 28px; padding: 0 12px; border-radius: 999px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; background: var(--warn-soft); color: var(--warn-ink); }
+.chip.q { background: transparent; color: var(--ink-3); font-weight: 500; padding: 0; }
+.note { height: var(--trk); display: flex; align-items: center; padding: 0 18px; font-size: 12px; color: var(--ink-3); gap: 12px; }
+.note .btn { margin-left: auto; }
+
+.board.one { --headw: 300px; --trk: clamp(60px, 10vh, 92px); }
+.one .trk b { font-size: 15px; } .one .trk.trunk b { font-size: 16px; } .one .trk .meta { font-size: 12px; }
+.one .mdraw { width: 64px; height: 64px; } .one .mhead { grid-template-columns: 64px minmax(0, 1fr); column-gap: 16px; padding-left: 22px; }
+.one .mname { font-size: 18px; } .one .sparks svg { height: 48px; } .one .mmeta { gap: 8px; margin-top: 12px; }
+
+/* 枝の絵 */
+.graph { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.graph path, .graph line { stroke-width: 2; }
+.g-trunk { stroke-width: 3 !important; }
+.g-done { stroke: var(--ink-3); opacity: .5; }
+.g-queued { stroke: var(--idle); stroke-dasharray: 2 6; }
+.g-now { stroke: var(--line-2); stroke-width: 1 !important; }
+.g-tick { stroke: var(--line-2); stroke-width: 1 !important; }
+.g-spine { stroke: var(--line-2); stroke-width: 1.5 !important; }
+.g-spine.on { stroke: var(--accent); opacity: .55; }
+.g-spine.off { stroke-dasharray: 2 5; }
+.g-spine.cut { stroke: var(--warn); stroke-dasharray: 2 5; opacity: .8; }
+.n-run { fill: var(--accent); stroke: var(--bg-2); stroke-width: 2; }
+.n-wait { fill: var(--warn); stroke: var(--bg-2); stroke-width: 2; }
+.n-ring { fill: var(--bg-2); stroke: var(--ink-3); stroke-width: 1.5; }
+.n-ok { fill: var(--bg-2); stroke: var(--ok); stroke-width: 1.5; }
+.n-okc { stroke: var(--ok); stroke-width: 1.8; }
+.n-fork { fill: var(--bg-2); stroke-width: 2; stroke: var(--accent); }
+.n-fork.d { stroke: var(--ink-3); }
+.halo { fill: var(--accent); opacity: .22; transform-box: fill-box; transform-origin: center; animation: halo 2.2s var(--ease) infinite; }
+.halo.w { fill: var(--warn); animation: none; opacity: .2; }
+.comet { stroke: none; fill: url(#cg); animation: comet 3.2s linear infinite; }
+
+@keyframes halo { 0% { transform: scale(.6); opacity: .42; } 80%, 100% { transform: scale(1.9); opacity: 0; } }
+@keyframes comet { 0% { transform: translate(0, 0); opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { transform: translate(var(--d), var(--dy, 0)); opacity: 0; } }
+@keyframes led { 50% { opacity: .35; } }
+:root[data-motion="reduce"] *, .paused * { animation: none !important; transition: none !important; }
+:root[data-motion="reduce"] .comet { display: none; }
+
+/* 帯: AI・常駐・ニュース（枠で囲まず、線で分ける） */
+.strip { flex: none; display: grid; grid-template-columns: 1.15fr .8fr 1.25fr; }
+.strip > div { padding: 2px 20px 0; border-left: 1px solid var(--line); min-width: 0; }
+.strip > div:first-child { border-left: 0; padding-left: 4px; }
+.strip .x4 { display: none; }
+.cap { font-size: 11px; color: var(--metal); display: flex; justify-content: space-between; margin-bottom: 5px; }
+.cap a { color: var(--ink-3); }
+.rows li { display: flex; align-items: baseline; gap: 8px; min-height: 22px; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+.rows li > :first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rows code, .rows b { color: var(--ink); font-weight: 500; }
+.rows .r { margin-left: auto; color: var(--ink-3); font-size: 11px; flex: none; }
+.rows .bad { color: var(--err-ink); }
+.rows .quiet { color: var(--ink-3); }
+.pips { display: inline-flex; gap: 3px; margin-right: 4px; }
+.pips i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.pips i.bad { background: var(--err); }
+
+@media (min-height: 860px) { :root { --trk: 56px; } .home { gap: 16px; padding-top: 20px; } }
+@media (min-width: 1600px) { :root { --headw: 280px; --labw: 420px; } .strip { grid-template-columns: 1.15fr .8fr 1.25fr .9fr; } .strip .x4 { display: block; } .home { padding: 24px 32px 20px; gap: 20px; } }
+@media (min-width: 1600px) and (min-height: 1000px) { :root { --trk: 66px; } .lead h2 { font-size: 24px; } .trk b { font-size: 14px; } .trk.trunk b { font-size: 15px; } .trk .meta, .rows li { font-size: 12px; } .rows li { min-height: 26px; } .mdraw { width: 56px; height: 56px; } .mhead { grid-template-columns: 56px 1fr; padding-left: 22px; } .mname { font-size: 17px; } }
+
+/* ---- スマホ: 機械 3 台（横並び）→ 配線 → 縦の枝 ---- */
+@media (max-width: 767px) {
+  :root { --bg-0: #fafafa; --bg-1: #fafafa; --bg-2: #ffffff; --bg-3: #f4f4f5; --ink: #18181b; --ink-2: #52525b; --ink-3: #6b6b74; }
+  :root[data-theme="dark"] { --bg-0: #09090b; --bg-1: #09090b; --bg-2: #18181b; --bg-3: #27272a; --ink: #f4f4f5; --ink-2: #a1a1aa; --ink-3: #8a8a94; }
+  html, body { height: auto; }
+  body { background: var(--bg-1); }
+  .shell { display: block; height: auto; min-height: 100dvh; }
+  .rail { display: none; }
+  .stage { margin: 0; border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
+  .top { position: sticky; top: 0; z-index: 5; background: var(--bg-1); padding: env(safe-area-inset-top) 12px 0 2px; }
+  .home { display: block; padding: 12px 12px calc(28px + env(safe-area-inset-bottom)); }
+
+  .lead { column-gap: 12px; min-height: 0; margin-bottom: 12px; }
+  .lead h2 { font-size: 18px; grid-column: 2 / 4; }
+  .lead p { font-size: 12px; margin-top: 3px; }
+  .lead p b { display: block; margin: 0; font-size: 13px; }
+  .lead .btn { height: 44px; grid-row: 2; align-self: end; padding: 0 18px; }
+
+  .mtiles { display: grid; grid-template-columns: repeat(var(--m, 3), minmax(0, 1fr)); background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--r-panel); overflow: hidden; position: relative; }
+  .mtiles::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: linear-gradient(90deg, transparent, var(--metal) 18%, var(--metal) 82%, transparent); opacity: .5; }
+  .mt { display: grid; justify-items: start; gap: 1px; padding: 10px 8px 11px 10px; text-align: left; border-left: 1px solid var(--line); min-width: 0; min-height: 96px; }
+  .mt:first-child { border-left: 0; }
+  .mt[aria-expanded="true"] { background: var(--bg-3); }
+  .mt[data-state="gaming"] { background: linear-gradient(180deg, var(--game-soft), transparent); }
+  .mt .mdraw { width: 34px; height: 34px; margin: -2px 0 2px -4px; }
+  .mt .mname { font-size: 13px; }
+  .mt .mstate { font-size: 11px; margin-top: 0; gap: 5px; }
+  .mt .bar { width: 100%; height: 3px; border-radius: 2px; background: var(--bg-3); margin-top: 7px; overflow: hidden; display: block; }
+  .mt[aria-expanded="true"] .bar { background: var(--line-2); }
+  .mt .bar b { display: block; height: 100%; background: var(--ink-3); transform-origin: left; }
+  .mt[data-state="working"] .bar b { background: var(--accent); }
+  .mt[data-state="gaming"] .bar b { background: var(--game); }
+  .mtiles[style*="--m:1"] .mt { grid-template-columns: 44px 1fr; column-gap: 8px; min-height: 72px; align-content: center; }
+  .mtiles[style*="--m:1"] .mt .mdraw { grid-row: span 3; width: 44px; height: 44px; margin: 0; }
+  .mopen { grid-column: 1 / -1; border-top: 1px solid var(--line); padding: 12px 12px 12px; display: grid; gap: 9px; background: var(--bg-3); }
+  .mopen .meter { grid-template-columns: 52px 1fr auto; font-size: 12px; color: var(--ink-3); }
+  .mopen .meter i { background: var(--line-2); }
+  .mopen .meter .num { font-size: 12px; }
+  .mopen .kv { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--ink-3); }
+  .mopen .kv span:last-child { color: var(--ink); text-align: right; }
+  .mopen .btn { height: 44px; justify-content: center; font-size: 13px; }
+
+  .mwork { position: relative; padding-top: 34px; margin: 0 0 6px; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 54px; padding: 6px 2px 6px var(--railw, 84px); }
+  .row.trunk { min-height: 58px; }
+  .row b { display: block; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.trunk b, .row.solo b { font-size: 14px; font-weight: 650; }
+  .row .meta { display: block; font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row.done b { color: var(--ink-2); }
+  .row .pg { font-size: 12px; }
+  .row .pg i { width: 40px; }
+  .row + .row.trunk, .row + .row.solo { margin-top: 6px; }
+  .mnote { padding: 18px 2px 10px var(--railw, 84px); color: var(--ink-3); font-size: 13px; display: grid; gap: 12px; justify-items: start; }
+  .mnote .btn { height: 44px; }
+  .g-guide { stroke: var(--line-2); stroke-width: 1.5 !important; }
+  .g-guide.on { stroke: var(--accent); opacity: .4; }
+  .g-guide.game { stroke: var(--game); opacity: .5; }
+  .g-guide.off { stroke-dasharray: 2 5; }
+  .g-guide.cut { stroke: var(--warn); stroke-dasharray: 2 5; opacity: .8; }
+  .n-run, .n-wait, .n-ring, .n-ok, .n-fork { stroke: var(--bg-1); }
+  .n-ring { fill: var(--bg-1); stroke: var(--ink-3); }
+  .n-ok, .n-fork { fill: var(--bg-1); }
+  .n-ok { stroke: var(--ok); }
+  .n-fork { stroke: var(--accent); }
+  .n-fork.d { stroke: var(--ink-3); }
+
+  .strip { display: block; border-top: 1px solid var(--line); margin-top: 8px; }
+  .strip > div, .strip > div:first-child { border-left: 0; border-bottom: 1px solid var(--line); padding: 12px 2px 10px; }
+  .strip > div:last-child { border-bottom: 0; }
+  .rows li { min-height: 28px; font-size: 13px; }
+  .rows .r { font-size: 12px; }
+}
+@media (max-width: 359px) {
+  .lead h2 { font-size: 17px; }
+  .mt { padding: 9px 6px 10px 8px; }
+  .row { --railw: 78px; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="m-mini" viewBox="0 0 48 48"><rect x="5" y="17" width="38" height="15" rx="5"/><path d="M13 36.5h22"/><circle class="led" cx="36.5" cy="24.5" r="1.7"/></symbol>
+    <symbol id="m-tower" viewBox="0 0 48 48"><rect x="14" y="5" width="20" height="38" rx="3.5"/><path d="M18.5 11.5h11"/><rect x="18.5" y="18" width="11" height="4.5" rx="1"/><rect x="18.5" y="25.5" width="11" height="4.5" rx="1"/><circle class="led" cx="24" cy="37" r="1.7"/></symbol>
+    <symbol id="m-game" viewBox="0 0 48 48"><rect x="12" y="5" width="24" height="38" rx="3.5"/><circle cx="24" cy="16.5" r="6"/><circle cx="24" cy="31.5" r="6"/><circle class="led" cx="24" cy="16.5" r="1.7"/><path d="M24 29.8v3.4M22.3 31.5h3.4"/></symbol>
+    <symbol id="k-chat" viewBox="0 0 16 16"><path d="M2.5 4.5a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H8l-3 2.5v-2.5h-.5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="k-team" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1.6"/><circle cx="12.5" cy="3.8" r="1.6"/><circle cx="12.5" cy="12.2" r="1.6"/><path d="M5.1 8c3 0 3-4.2 5.8-4.2M5.1 8c3 0 3 4.2 5.8 4.2"/></symbol>
+    <symbol id="k-code" viewBox="0 0 16 16"><path d="M5.5 4.5 2 8l3.5 3.5M10.5 4.5 14 8l-3.5 3.5"/></symbol>
+    <symbol id="k-media" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="m2.5 11 3.2-3 2.6 2.3 2-1.8 3.2 2.8"/><circle cx="10.6" cy="6.2" r=".9"/></symbol>
+    <symbol id="k-part" viewBox="0 0 16 16"><path d="M3 3v4.5a3 3 0 0 0 3 3h7M10.5 8l2.5 2.5-2.5 2.5"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 20 20"><path d="M3.5 6h13M3.5 10h13M3.5 14h13"/></symbol>
+    <linearGradient id="cg" x1="0" x2="1" y1="0" y2="0"><stop offset="0" style="stop-color:var(--comet)" stop-opacity="0"/><stop offset="1" style="stop-color:var(--comet)" stop-opacity=".95"/></linearGradient>
+    <linearGradient id="cgv" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:var(--comet)" stop-opacity="0"/><stop offset="1" style="stop-color:var(--comet)" stop-opacity=".95"/></linearGradient>
+  </defs>
+</svg>
+
+<div class="shell">
+  <aside class="rail">
+    <div class="wordmark">AONEXIS</div>
+    <div class="search">さがす</div>
+    <a class="nav on">ホーム</a>
+    <div class="nav-g">つくる</div>
+    <a class="nav">チャット</a><a class="nav">チーム</a><a class="nav">コード</a><a class="nav">メディア</a>
+    <div class="nav-g">うごかす</div>
+    <a class="nav">モデル</a><a class="nav">アプリ</a><a class="nav">機械</a>
+    <div class="grow"></div>
+    <a class="nav">設定</a>
+  </aside>
+  <div class="stage">
+    <header class="top">
+      <button class="icon-btn" aria-label="メニュー"><svg><use href="#i-menu"/></svg></button>
+      <h1>Home</h1><span class="grow"></span>
+      <span class="live"><i></i>ライブ</span>
+      <span class="expert"><i></i>エキスパート</span>
+    </header>
+    <main class="home" id="home"></main>
+  </div>
+</div>
+
+<script>
+/* ---- 見本の値。形は GET /api/v1/home/summary の machines・work（設計 4）に合わせてある。
+   時刻は「何分前」で持つ（start / end）。parts の start・end・kind・to は、今の約束に無い（報告の「足りない物」）。 ---- */
+const MAC = { id: "local", name: "Mac mini", here: true, role: "command", kind: "mac" };
+const PC = { id: "pc", name: "推論 PC", here: false, role: "standby", kind: "linux" };
+const GAME = { id: "game", name: "ゲーム PC", here: false, role: "gaming", kind: "linux" };
+const gb = (u, t) => ({ used_mb: u * 1024, total_mb: t * 1024 });
+
+const STATES = {
+  busy: {
+    lead: { tone: "wait", title: "質問が 1 件、待っています", q: "索引を作り直す範囲は？", sub: "3 つの作業が 3 台で進行中", action: "答える" },
+    machines: { items: [
+      { ...MAC, state: "working", gpu: { busy: 45 }, memory: gb(38, 64), cpu: 30, models: [{ id: "gemma-4-26b" }], slots: { total: 4, busy: 2 }, uses: ["会話", "チームの作業"] },
+      { ...PC, state: "working", gpu: { busy: 85, vram_used_mb: 27 * 1024, vram_total_mb: 32 * 1024, temp: 71 }, memory: gb(41, 128), cpu: 35, models: [{ id: "coder-32b" }], slots: { total: 4, busy: 3 }, uses: ["チームの作業"] },
+      { ...GAME, state: "working", gpu: { busy: 70, vram_used_mb: 11 * 1024, vram_total_mb: 24 * 1024, temp: 64 }, memory: gb(14, 32), cpu: 20, models: [{ id: "image-xl" }], slots: { total: 1, busy: 1 }, uses: ["画像の生成"] },
+    ], standby: { state: "ok", text: "写し 04:10" } },
+    lanes: { local: ["chat", "p-ui"], pc: ["p-index", "p-api", "team"], game: ["p-test", "img"] },
+    work: { running: 3, waiting: 1, items: [
+      { id: "team", kind: "team", title: "検索の作り直し", status: "running", machine: "pc", model: "coder-32b", start: 18, end: null,
+        progress: { done: 1, total: 4, text: "" }, branch: { repo: "app", name: "feat/search", base: "main" },
+        parts: [
+          { id: "p-ui", title: "画面の部品を書く", status: "running", machine: "local", model: "gemma-4-26b", start: 16, end: null, branch: { name: "feat/search-ui" }, progress: { done: 5, total: 8 } },
+          { id: "p-test", title: "結合テストを流す", status: "done", machine: "game", model: null, start: 15, end: 2, branch: null, progress: null },
+          { id: "p-index", title: "索引の設計", status: "waiting", machine: "pc", model: "coder-32b", start: 11, end: null, branch: { name: "feat/search-index" }, progress: null },
+          { id: "p-api", title: "API を実装する", status: "running", machine: "pc", model: "coder-32b", start: 7, end: null, branch: { name: "feat/search-api" }, progress: { done: 3, total: 7 } },
+        ] },
+      { id: "chat", kind: "chat", title: "旅行の計画を相談", status: "running", machine: "local", model: "gemma-4-26b", start: 9, end: null, progress: { text: "返事を書いています" }, branch: null, parts: [] },
+      { id: "img", kind: "media", title: "画像の生成　夕暮れの港", status: "running", machine: "game", model: "image-xl", start: 5, end: null, progress: { done: 12, total: 30 }, branch: null, parts: [] },
+    ] },
+    ai: [["gemma-4-26b", "Mac mini", "42 tok/s　並列 2/4"], ["coder-32b", "推論 PC", "31 tok/s　並列 3/4"], ["image-xl", "ゲーム PC", "生成中"]],
+    apps: { ok: 9, bad: [], text: "常駐 3・Add-on 6" },
+  },
+  quiet: {
+    lead: { tone: "calm", title: "静かです", sub: "動いている作業はありません", action: "作業を始める" },
+    machines: { items: [
+      { ...MAC, state: "ready", gpu: { busy: 5 }, memory: gb(22, 64), cpu: 5, models: [{ id: "gemma-4-26b" }], slots: { total: 4, busy: 0 }, uses: [] },
+      { ...PC, state: "asleep", since: "02:14 から", reason: "02:14 から寝ています", can_wake: true, gpu: null, memory: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
+      { ...GAME, state: "ready", gpu: { busy: 0, vram_used_mb: 1024, vram_total_mb: 24 * 1024 }, memory: gb(6, 32), cpu: 5, models: [], slots: { total: 1, busy: 0 }, uses: [] },
+    ], standby: { state: "ok", text: "写し 04:10" } },
+    lanes: { local: ["team", "p-b"], pc: ["p-a"], game: [] },
+    work: { running: 0, waiting: 0, items: [
+      { id: "team", kind: "team", title: "週報をまとめる", status: "done", machine: "local", model: "gemma-4-26b", start: 41, end: 12,
+        progress: null, branch: { repo: "notes", name: "weekly", base: "main" },
+        parts: [
+          { id: "p-a", title: "記録を集める", status: "done", machine: "pc", model: "coder-32b", start: 38, end: 21, branch: null, progress: null },
+          { id: "p-b", title: "下書きを書く", status: "done", machine: "local", model: "gemma-4-26b", start: 30, end: 15, branch: null, progress: null },
+        ] },
+    ] },
+    ai: [["gemma-4-26b", "Mac mini", "待機"]],
+    apps: { ok: 9, bad: [], text: "常駐 3・Add-on 6" },
+  },
+  gaming: {
+    lead: { tone: "warn", title: "推論 PC につながりません", sub: "2 つの作業は Mac mini で進行中", action: "" },
+    machines: { items: [
+      { ...MAC, state: "working", gpu: { busy: 60 }, memory: gb(44, 64), cpu: 40, models: [{ id: "gemma-4-26b" }], slots: { total: 4, busy: 3 }, uses: ["会話", "コード"] },
+      { ...PC, state: "unreachable", since: "最後の応答は 14 分前", reason: "最後の応答は 14 分前", can_wake: false, gpu: null, memory: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
+      { ...GAME, state: "gaming", since: "2 時間 10 分", reason: "2 時間 10 分　ゲームを優先しています", game: "ゲーム中", gpu: { busy: 90, vram_used_mb: 19 * 1024, vram_total_mb: 24 * 1024, temp: 74 }, memory: gb(21, 32), cpu: 55, models: [], slots: { total: 0, busy: 0 }, uses: [] },
+    ], standby: { state: "late", text: "写しが遅れています" } },
+    lanes: { local: ["chat", "p-fix", "code", "p-doc"], pc: [], game: [] },
+    work: { running: 2, waiting: 0, items: [
+      { id: "code", kind: "code", title: "設定画面の不具合を直す", status: "running", machine: "local", model: "gemma-4-26b", start: 12, end: null,
+        progress: { done: 0, total: 2, text: "" }, branch: { repo: "app", name: "fix/settings", base: "main" },
+        parts: [
+          { id: "p-fix", title: "原因を直す", status: "running", machine: "local", model: "gemma-4-26b", start: 10, end: null, branch: { name: "fix/settings" }, progress: { done: 2, total: 5 } },
+          { id: "p-doc", title: "手順を書き直す", status: "queued", machine: "local", model: "gemma-4-26b", start: 6, end: null, branch: null, progress: { text: "順番待ち" } },
+        ] },
+      { id: "chat", kind: "chat", title: "献立を考える", status: "running", machine: "local", model: "gemma-4-26b", start: 4, end: null, progress: { text: "返事を書いています" }, branch: null, parts: [] },
+    ] },
+    ai: [["gemma-4-26b", "Mac mini", "38 tok/s　並列 3/4"]],
+    apps: { ok: 8, bad: ["画像スタジオ が止まりました"], text: "常駐 3・Add-on 6" },
+  },
+  single: {
+    lead: { tone: "ok", title: "2 つの作業が進行中", sub: "待っていることはありません", action: "" },
+    machines: { items: [
+      { ...MAC, role: "node", state: "working", gpu: { busy: 75 }, memory: gb(47, 64), cpu: 45, models: [{ id: "gemma-4-26b" }], slots: { total: 4, busy: 3 }, uses: ["会話", "チームの作業"], temp: 58 },
+    ], standby: null },
+    lanes: { local: ["chat", "p-1", "team", "p-2"] },
+    work: { running: 2, waiting: 0, items: [
+      { id: "team", kind: "team", title: "家計の表を整える", status: "running", machine: "local", model: "gemma-4-26b", start: 14, end: null,
+        progress: { done: 0, total: 2, text: "" }, branch: { repo: "home", name: "tidy/budget", base: "main" },
+        parts: [
+          { id: "p-1", title: "項目をそろえる", status: "running", machine: "local", model: "gemma-4-26b", start: 12, end: null, branch: { name: "tidy/items" }, progress: { done: 4, total: 6 } },
+          { id: "p-2", title: "月ごとに集計する", status: "running", machine: "local", model: "gemma-4-26b", start: 8, end: null, branch: { name: "tidy/monthly" }, progress: { done: 1, total: 4 } },
+        ] },
+      { id: "chat", kind: "chat", title: "読書の感想をまとめる", status: "running", machine: "local", model: "gemma-4-26b", start: 3, end: null, progress: { text: "返事を書いています" }, branch: null, parts: [] },
+    ] },
+    ai: [["gemma-4-26b", "", "40 tok/s　並列 3/4"]],
+    apps: { ok: 4, bad: [], text: "常駐 2・Add-on 2" },
+  },
+};
+const NEWS = [["ローカル LLM の新しい量子化の形式が公開", "1 時間前"], ["推論ランタイムの更新（試験版）", "2 時間前"], ["画像モデルの省メモリ化の報告", "5 時間前"]];
+
+const ROLE = { command: "司令塔", standby: "控え", gaming: "ゲーム", node: "" };
+const STATE = { ready: "空いている", working: "動いている", gaming: "ゲーム中", asleep: "寝ている", waking: "起こしています", unreachable: "つながらない", off: "電源オフ" };
+const DRAW = (m) => (m.role === "gaming" ? "m-game" : m.kind === "mac" ? "m-mini" : "m-tower");
+const KIND = { chat: "k-chat", team: "k-team", code: "k-code", media: "k-media" };
+
+const q = new URLSearchParams(location.search);
+let stateName = STATES[q.get("state")] ? q.get("state") : "busy";
+let openId = q.get("open");
+const root = document.documentElement;
+root.dataset.theme = q.get("theme") === "light" ? "light" : "dark";
+if (q.get("motion") === "reduce") root.dataset.motion = "reduce";
+const home = document.getElementById("home");
+const mq = matchMedia("(max-width: 767px)");
+const use = (id, cls = "ic") => `<svg class="${cls}"><use href="#${id}"/></svg>`;
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+const gbt = (mb) => Math.round(mb / 1024);
+
+function flat(S) {
+  const out = {};
+  for (const w of S.work.items) {
+    out[w.id] = { ...w, trunk: w.parts.length > 0, solo: w.parts.length === 0, work: w.id };
+    for (const p of w.parts) out[p.id] = { ...p, kind: "part", work: w.id, part: true };
+  }
+  return out;
+}
+const mName = (S, id) => S.machines.items.find((m) => m.id === id)?.name ?? "";
+
+function metaOf(S, t, withMachine, short) {
+  const bits = [];
+  if (withMachine && S.machines.items.length > 1) bits.push(mName(S, t.machine));
+  if (t.model && !(short && t.branch?.name)) bits.push(`<code>${t.model}</code>`);
+  if (t.branch?.name) bits.push(`<code>${t.branch.name}</code>`);
+  if (t.status === "done") bits.push(t.part ? `${t.end} 分前に合流` : `${t.end} 分前に完了`);
+  else if (t.progress?.text) bits.push(t.progress.text);
+  else bits.push(`${t.start} 分`);
+  return bits.join("　");
+}
+function rightOf(t) {
+  if (t.status === "waiting") return `<span class="chip">質問</span>`;
+  if (t.status === "done") return `<span class="pg ok">${use("i-check", "")}${t.part ? "合流" : "完了"}</span>`;
+  if (t.status === "queued") return `<span class="chip q">待機</span>`;
+  const p = t.progress;
+  if (p && p.total) return `<span class="pg"><span class="num">${p.done}/${p.total}</span><i><b style="transform:scaleX(${p.done / p.total})"></b></i></span>`;
+  return "";
+}
+const cls = (t) => [t.trunk ? "trunk" : "", t.solo ? "solo" : "", t.status === "waiting" ? "wait" : "", t.status === "done" ? "done" : ""].join(" ");
+
+function meters(m) {
+  const rows = [];
+  if (m.gpu) rows.push(["GPU", (m.gpu.busy ?? 0) / 100, `${m.gpu.busy ?? 0}%`]);
+  if (m.gpu?.vram_total_mb) rows.push(["VRAM", m.gpu.vram_used_mb / m.gpu.vram_total_mb, `${gbt(m.gpu.vram_used_mb)}/${gbt(m.gpu.vram_total_mb)} GB`]);
+  else if (m.memory) rows.push(["メモリ", m.memory.used_mb / m.memory.total_mb, `${gbt(m.memory.used_mb)}/${gbt(m.memory.total_mb)} GB`]);
+  return rows.map(([k, v, t]) => `<div class="meter"><span>${k}</span><i><b style="transform:scaleX(${v})"></b></i><span class="num">${t}</span></div>`).join("");
+}
+function leadHTML(S) {
+  const l = S.lead;
+  return `<section class="lead" data-tone="${l.tone}"><span class="mark"></span><h2>${l.title}</h2><p>${l.q ? `<b>${l.q}</b>` : ""}${l.sub}</p>${l.action ? `<button class="btn pri">${l.action}</button>` : ""}</section>`;
+}
+function stripHTML(S) {
+  const single = S.machines.items.length === 1;
+  const ai = S.ai.map(([m, at, r]) => `<li><span><code>${m}</code>${at ? `　${at}` : ""}</span><span class="r">${r}</span></li>`).join("")
+    + (S.machines.items.some((m) => m.state === "asleep") ? `<li class="quiet"><span>推論 PC のモデルは降ろしてあります</span></li>` : "");
+  const pips = `<span class="pips">${"<i></i>".repeat(Math.min(S.apps.ok, 9))}${S.apps.bad.map(() => `<i class="bad"></i>`).join("")}</span>`;
+  const apps = S.apps.bad.map((b) => `<li class="bad"><span>${b}</span><a class="r">開く ›</a></li>`).join("")
+    + `<li><span>${pips}${S.apps.bad.length ? `ほか ${S.apps.ok} 個は動いています` : "すべて動いています"}</span></li><li class="quiet"><span>${S.apps.text}</span></li>`;
+  const news = NEWS.map(([t, w], i) => `<li><span>${i === 0 ? `<b>${t}</b>` : t}</span><span class="r">${w}</span></li>`).join("");
+  return `<section class="strip">
+    <div><div class="cap"><span>AI</span><a>モデル ›</a></div><ul class="rows">${ai}</ul></div>
+    <div><div class="cap"><span>常駐と Add-on</span><a>アプリ ›</a></div><ul class="rows">${apps}</ul></div>
+    <div><div class="cap"><span>ニュース</span><a>開く ›</a></div><ul class="rows">${news}</ul></div>
+    <div class="x4"><div class="cap"><span>${single ? "この機械" : "Mac mini"}の線</span><a>システム ›</a></div><ul class="rows"><li><span>通信</span><span class="r num">↓ 46.7 KB/s　↑ 35.1 KB/s</span></li><li><span>電力</span><span class="r num">38 W</span></li><li><span>ディスク</span><span class="r num">412 / 994 GB</span></li></ul></div>
+  </section>`;
+}
+const spark = (pts) => `<svg viewBox="0 0 100 34" preserveAspectRatio="none"><polyline points="${pts.map((v, i) => `${(i / (pts.length - 1)) * 100},${32 - v * 0.3}`).join(" ")}"/></svg>`;
+
+/* ---- PC ---- */
+function pcHTML(S) {
+  const T = flat(S);
+  const single = S.machines.items.length === 1;
+  const lanes = S.machines.items.map((m) => {
+    const ids = S.lanes[m.id] ?? [];
+    const rows = ids.map((id) => { const t = T[id]; return `<li class="trk ${cls(t)}" data-t="${id}"><a>${use(t.part ? "k-part" : KIND[t.kind])}<span class="tt"><b>${t.title}</b><span class="meta">${metaOf(S, t, false)}</span></span>${rightOf(t)}</a></li>`; }).join("");
+    const note = "";
+    const model = m.models.length ? `<div class="mmodel"><code>${m.models[0].id}</code>　並列 ${m.slots.busy}/${m.slots.total}</div>` : "";
+    const stand = m.role === "standby" && S.machines.standby && m.state !== "unreachable" ? `<div class="mmodel">${S.machines.standby.text}</div>` : "";
+    const extra = single ? `<div class="sparks"><div>CPU <b class="num">${m.cpu}%</b>${spark([30, 34, 28, 52, 48, 61, 40, 44, 58, 45, 42, 47])}</div><div>温度 <b class="num">${m.temp}°C</b>${spark([50, 51, 52, 54, 55, 57, 56, 57, 58, 58, 57, 58])}</div></div>` : "";
+    const body = (m.since ? `<div class="mmodel">${m.since}</div>` : "") + meters(m) + model + stand;
+    return `<div class="lane" data-m="${m.id}" data-state="${m.state}" style="--n:${Math.max(ids.length, single ? 4 : 1.7)}">
+      <div class="mhead">${use(DRAW(m), "mdraw")}
+        <div class="mname">${m.name}${ROLE[m.role] ? `<small>${ROLE[m.role]}</small>` : ""}</div>
+        <div class="mstate"><i class="dot"></i>${STATE[m.state]}</div>
+        ${body ? `<div class="mmeta">${body}</div>` : ""}${extra}
+        ${m.can_wake && m.state === "asleep" ? `<button class="btn sub">起こす</button>` : ""}
+      </div><div></div><ul class="tracks">${rows}${note}</ul></div>`;
+  }).join("");
+  return `${leadHTML(S)}
+    <section class="board${single ? " one" : ""}"><div class="axis"><span>${single ? "この機械" : "機械"}</span><span class="ax-g"></span><span class="ax-now">いま</span></div>${lanes}<svg class="graph"></svg></section>
+    ${stripHTML(S)}`;
+}
+
+function timeline(T) {
+  const ts = new Set();
+  Object.values(T).forEach((t) => { ts.add(t.start); if (t.end != null) ts.add(t.end); });
+  return [...ts].sort((a, b) => b - a);
+}
+const LINE = { running: "var(--accent)", waiting: "var(--warn)" };
+let gid = 0;
+function stroke(defs, t, x1, y1, x2, y2) {
+  if (t.status === "done") return `class="g-done"`;
+  if (t.status === "queued") return `class="g-queued"`;
+  const id = `lg${gid++}`, c = LINE[t.status] ?? "var(--accent)";
+  defs.push(`<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"><stop offset="0" style="stop-color:${c};stop-opacity:.3"/><stop offset="1" style="stop-color:${c};stop-opacity:1"/></linearGradient>`);
+  return `stroke="url(#${id})"`;
+}
+function head(t, x, y) {
+  if (t.status === "running") return `<circle class="halo" cx="${x}" cy="${y}" r="7"/><circle class="n-run" cx="${x}" cy="${y}" r="${t.trunk ? 6.5 : 5.5}"/>`;
+  if (t.status === "waiting") return `<circle class="halo w" cx="${x}" cy="${y}" r="10"/><circle class="n-wait" cx="${x}" cy="${y}" r="5.5"/>`;
+  if (t.status === "queued") return `<circle class="n-ring" cx="${x}" cy="${y}" r="4.5"/>`;
+  return "";
+}
+const okNode = (x, y) => `<circle class="n-ok" cx="${x}" cy="${y}" r="7"/><path class="n-okc" d="M${x - 3} ${y + .3}l2.1 2.2 3.9-4.6"/>`;
+
+function drawPC(S) {
+  const board = home.querySelector(".board"), svg = board.querySelector(".graph");
+  const br = board.getBoundingClientRect(), gr = board.querySelector(".ax-g").getBoundingClientRect();
+  const T = flat(S), times = timeline(T);
+  const x0 = gr.left - br.left + 26, xN = gr.right - br.left - 12;
+  const step = (xN - x0) / Math.max(times.length, 1);
+  const X = (t) => x0 + times.indexOf(t) * step;
+  const Y = (id) => { const r = board.querySelector(`[data-t="${id}"]`).getBoundingClientRect(); return r.top - br.top + r.height / 2; };
+  const cw = Math.min(step * 0.92, 56);
+  const defs = [], lines = [], nodes = [], comets = [];
+  const top = 30, bottom = br.height;
+  lines.push(`<line class="g-now" x1="${xN}" y1="${top}" x2="${xN}" y2="${bottom}"/>`);
+  times.forEach((t) => lines.push(`<line class="g-tick" x1="${X(t)}" y1="${top - 4}" x2="${X(t)}" y2="${top}"/>`));
+  // 機械どうしをつなぐ背骨
+  const icons = [...board.querySelectorAll(".lane .mdraw")].map((el) => el.getBoundingClientRect());
+  S.machines.items.forEach((m, i) => {
+    if (!i) return;
+    const a = icons[i - 1], b = icons[i], x = a.left - br.left + a.width / 2;
+    const k = m.state === "unreachable" ? "cut" : m.state === "asleep" || m.state === "off" ? "off" : m.uses.length ? "on" : "";
+    lines.push(`<line class="g-spine ${k}" x1="${x}" y1="${a.bottom - br.top + 2}" x2="${x}" y2="${b.top - br.top - 2}"/>`);
+  });
+  let n = 0;
+  const comet = (xa, xb, y) => { if (xb - xa > 60) comets.push(`<rect class="comet" x="${xa}" y="${y - 1}" width="34" height="2" rx="1" style="--d:${xb - xa - 40}px;animation-delay:${-(n++ * 0.9)}s"/>`); };
+  for (const w of S.work.items) {
+    const t = T[w.id], y = Y(w.id), xs = X(w.start), xe = w.end != null ? X(w.end) : xN;
+    lines.push(`<path class="g-trunk ${t.status === "done" ? "g-done" : ""}" ${t.status === "done" ? "" : stroke(defs, t, xs, y, xe, y)} d="M${xs} ${y}H${xe}"/>`);
+    nodes.push(`<circle class="n-fork ${t.status === "done" ? "d" : ""}" cx="${xs}" cy="${y}" r="3.5"/>`);
+    if (t.status === "done") nodes.push(okNode(xe, y)); else { nodes.push(head(t, xe, y)); comet(xs, xe, y); }
+    for (const p0 of w.parts) {
+      const p = T[p0.id], yp = Y(p.id), xf = X(p.start), xa = xf + cw, done = p.end != null;
+      const xb = done ? X(p.end) - cw : xN;
+      let d = `M${xf} ${y}C${xf + cw / 2} ${y} ${xf + cw / 2} ${yp} ${xa} ${yp}H${xb}`;
+      if (done) d += `C${xb + cw / 2} ${yp} ${xb + cw / 2} ${y} ${xb + cw} ${y}`;
+      lines.push(`<path ${stroke(defs, p, xf, yp, xb, yp)} d="${d}"/>`);
+      nodes.push(`<circle class="n-fork ${p.status === "done" || p.status === "queued" ? "d" : ""}" cx="${xf}" cy="${y}" r="3"/>`);
+      if (done) nodes.push(t.status === "done" ? `<circle class="n-fork d" cx="${X(p.end)}" cy="${y}" r="3"/>` : okNode(X(p.end), y));
+      else { nodes.push(head(p, xN, yp)); if (p.status === "running") comet(xa, xN, yp); }
+    }
+  }
+  svg.innerHTML = `<defs>${defs.join("")}</defs>${lines.join("")}${comets.join("")}${nodes.join("")}`;
+  // 軸の字: いちばん古い所だけ
+  const ax = board.querySelector(".ax-g");
+  ax.innerHTML = times.length ? `<span style="left:${X(times[0]) - (gr.left - br.left)}px">${times[0]} 分前</span>` : "";
+}
+
+/* ---- スマホ ---- */
+function mobileHTML(S) {
+  const T = flat(S), ms = S.machines.items;
+  const tiles = ms.map((m) => {
+    const load = m.gpu ? (m.gpu.busy ?? 0) / 100 : 0;
+    return `<button class="mt" data-m="${m.id}" data-state="${m.state}" aria-expanded="${openId === m.id}">${use(DRAW(m), "mdraw")}
+      <span class="mname">${m.name}</span><span class="mstate"><i class="dot"></i>${STATE[m.state]}</span><span class="bar"><b style="transform:scaleX(${load})"></b></span></button>`;
+  }).join("");
+  const o = ms.find((m) => m.id === openId);
+  const open = o ? `<div class="mopen" data-state="${o.state}">
+      ${ROLE[o.role] ? `<div class="kv"><span>役</span><span>${ROLE[o.role]}</span></div>` : ""}
+      ${o.reason ? `<div class="kv"><span>様子</span><span>${o.reason}</span></div>` : ""}
+      ${meters({ ...o, gpu: o.gpu })}${o.gpu?.vram_total_mb && o.memory ? `<div class="meter"><span>メモリ</span><i><b style="transform:scaleX(${o.memory.used_mb / o.memory.total_mb})"></b></i><span class="num">${gbt(o.memory.used_mb)}/${gbt(o.memory.total_mb)} GB</span></div>` : ""}
+      ${o.models.length ? `<div class="kv"><span>モデル</span><span><code>${o.models[0].id}</code>　並列 ${o.slots.busy}/${o.slots.total}</span></div>` : ""}
+      ${o.uses.length ? `<div class="kv"><span>いまの仕事</span><span>${o.uses.join("・")}</span></div>` : ""}
+      ${o.role === "standby" && S.machines.standby ? `<div class="kv"><span>写し</span><span>${S.machines.standby.text.replace("写し ", "")}</span></div>` : ""}
+      ${o.can_wake && o.state === "asleep" ? `<button class="btn pri">起こす</button>` : `<button class="btn sub">この機械を開く</button>`}
+    </div>` : "";
+  const rows = [];
+  for (const w of S.work.items) {
+    for (const t of [T[w.id], ...w.parts.map((p) => T[p.id])])
+      rows.push(`<a class="row ${cls(t)}" data-t="${t.id}"><span class="tt"><b>${t.title}</b><span class="meta">${metaOf(S, t, true, true)}</span></span>${rightOf(t)}</a>`);
+  }
+  const note = "";
+  return `${leadHTML(S)}
+    <section class="mtiles" style="--m:${ms.length}">${tiles}${open}</section>
+    <section class="mwork">${note}${rows.join("")}<svg class="graph"></svg></section>
+    ${stripHTML(S)}`;
+}
+
+function drawMobile(S) {
+  const box = home.querySelector(".mwork"), svg = box.querySelector(".graph");
+  const br = box.getBoundingClientRect(), T = flat(S), ms = S.machines.items;
+  const narrow = innerWidth < 360;
+  const TX = 12, L0 = narrow ? 34 : 38, LP = narrow ? 14 : 15;
+  const LX = Object.fromEntries(ms.map((m, i) => [m.id, L0 + i * LP]));
+  box.style.setProperty("--railw", `${L0 + (ms.length - 1) * LP + 18}px`);
+  const R = (id) => { const r = box.querySelector(`[data-t="${id}"]`).getBoundingClientRect(); return { y: r.top - br.top + r.height / 2, top: r.top - br.top, bottom: r.bottom - br.top }; };
+  const defs = [], guides = [], lines = [], nodes = [], comets = [];
+  const last = {};
+  Object.values(T).forEach((t) => { if (!t.trunk) last[t.machine] = Math.max(last[t.machine] ?? 0, R(t.id).y); });
+  // 配線: 機械の下から、左の枝の列へ
+  ms.forEach((m) => {
+    const tr = home.querySelector(`.mt[data-m="${m.id}"]`).getBoundingClientRect();
+    const cx = tr.left - br.left + tr.width / 2, lx = LX[m.id], end = last[m.id];
+    const k = m.state === "unreachable" ? "cut" : m.state === "asleep" || m.state === "off" ? "off" : m.state === "gaming" ? "game" : end ? "on" : "";
+    const y0 = home.querySelector(".mtiles").getBoundingClientRect().bottom - br.top;
+    guides.push(`<path class="g-guide ${k}" d="M${cx} ${y0}C${cx} ${y0 + 20} ${lx} ${14} ${lx} ${34}${end ? `V${end}` : "v6"}"/>`);
+    if (!end) nodes.push(`<circle class="n-ring" cx="${lx}" cy="40" r="2.5"/>`);
+  });
+  let n = 0;
+  for (const w of S.work.items) {
+    const t = T[w.id];
+    if (!t.trunk) { const r = R(t.id), x = LX[t.machine]; nodes.push(t.status === "done" ? okNode(x, r.y) : head(t, x, r.y)); continue; }
+    const r = R(t.id), ps = w.parts.map((p) => ({ p: T[p.id], r: R(p.id) }));
+    const endY = ps[ps.length - 1].r.y + (ps[ps.length - 1].p.status === "done" ? 22 : -16);
+    lines.push(`<path class="g-trunk ${t.status === "done" ? "g-done" : ""}" ${t.status === "done" ? "" : stroke(defs, t, TX, r.y, TX, endY)} d="M${TX} ${r.y}V${endY}"/>`);
+    nodes.push(t.status === "done" ? okNode(TX, r.y) : `<circle class="halo" cx="${TX}" cy="${r.y}" r="7"/><circle class="n-run" cx="${TX}" cy="${r.y}" r="6.5"/>`);
+    for (const { p, r: pr } of ps) {
+      const x = LX[p.machine], y = pr.y;
+      lines.push(`<path ${stroke(defs, p, TX, y, x, y)} d="M${TX} ${y - 16}C${TX} ${y - 5} ${TX + 5} ${y} ${TX + 15} ${y}H${x}"/>`);
+      if (p.status === "done") {
+        lines.push(`<path class="g-done" d="M${x} ${y}C${x} ${y + 15} ${TX} ${y + 7} ${TX} ${y + 22}"/>`);
+        nodes.push(okNode(x, y));
+      } else {
+        nodes.push(head(p, x, y));
+        if (p.status === "running" && x - TX > 30) comets.push(`<rect class="comet" x="${TX + 12}" y="${y - 1}" width="14" height="2" rx="1" style="--d:${x - TX - 26}px;animation-delay:${-(n++ * 0.8)}s"/>`);
+      }
+    }
+  }
+  svg.innerHTML = `<defs>${defs.join("")}</defs>${guides.join("")}${lines.join("")}${comets.join("")}${nodes.join("")}`;
+}
+
+function render() {
+  const S = STATES[stateName];
+  gid = 0;
+  home.innerHTML = mq.matches ? mobileHTML(S) : pcHTML(S);
+  (mq.matches ? drawMobile : drawPC)(S);
+  home.querySelectorAll(".mt").forEach((b) => b.addEventListener("click", () => { openId = openId === b.dataset.m ? null : b.dataset.m; render(); }));
+}
+render();
+addEventListener("resize", render);
+document.fonts?.ready.then(render);
+document.addEventListener("visibilitychange", () => document.body.classList.toggle("paused", document.hidden));
+addEventListener("keydown", (e) => {
+  const i = "1234".indexOf(e.key);
+  if (i >= 0) { stateName = Object.keys(STATES)[i]; render(); }
+  if (e.key === "t") root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+});
+</script>
+</body>
+</html>
