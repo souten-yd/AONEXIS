@@ -10,7 +10,7 @@ import { WAKE_LABEL, machineLabel, placementKey, usePrefs, useWorkPlacement, use
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useAuth } from "../../stores";
 import { ASK, BorrowSheet } from "../addons/BorrowedAddons";
-import { MoodDot, moodOf, moodText } from "../machines/MachineParts";
+import { MoodDot, moodOf, moodText, wakeNote } from "../machines/MachineParts";
 import { useRests } from "../machines/machines";
 import { UsagePlacementList } from "./UsagePlacementSettings";
 import { ChoiceButtons, FoldButton, RelatedLinks, SettingsCard, SwitchRow, foldBodyClass, settingsHintClass } from "./primitives";
@@ -93,8 +93,8 @@ function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; k
   // 応答しない機械の言葉と形は、様子の表から（休ませた記録がある時だけ「休んでいます」）。起こすかどうかは「まかせ方」の今の値で言う
   const known = useRests(!m.awake).get(m.id);
   const prefs = usePrefs().data;
-  const mood = m.awake ? "ready" : moodOf("asleep", known?.rest);
-  const wakes = !m.wakeable ? "" : !prefs?.chosen.wake || prefs.wake === "auto" ? "使うときに起こします" : prefs.wake === "ask" ? "使う前に、起こしてよいか聞きます" : "自動では起こしません";
+  const mood = m.awake ? "ready" : m.facts?.waking ? "waking" : moodOf("asleep", m.rest || known?.rest);
+  const wakes = !m.wakeable ? "" : wakeNote(m.facts, prefs?.chosen.wake ? prefs.wake : null);
   const state = m.awake ? "起きている" : [moodText(mood, { rest_text: known?.rest_text, wake_s: m.wakeable ? m.wake_s : null, seen_at: mood === "resting" ? null : known?.seen_at, now: Date.now() / 1000 }), wakes].filter(Boolean).join("。");
   const free = m.slots ? Math.max(0, m.slots.total - m.slots.busy) : null;
   const facts = m.awake ? [
@@ -160,6 +160,7 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
   const lost = chosen !== "auto" && !k.choices.some((c) => c.machine === chosen);
   const others = set.mode === "fixed" ? k.choices.filter((c) => c.ok && c.machine !== chosen) : [];
   const now = k.now.machines.map(name).join("・");
+  const asks = (k.now.ask ?? []).map(name).join("・");      // 聞けば使える機械（使う前に、その場で問いが出る）
   const more = set.spread !== undefined || set.wake !== undefined || set.unavailable !== undefined;
   const stands = set.unavailable !== undefined && set.unavailable !== "refuse";
   return (
@@ -175,7 +176,9 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
       <p className="mt-2 text-xs leading-relaxed" data-placement-now>
         <span className="text-zinc-500 dark:text-zinc-400">今頼むと </span>
         {now ? <><b className="font-semibold text-accent-800 dark:text-accent-200">{now}</b>{k.now.why && <span className="text-zinc-500 dark:text-zinc-400">（{k.now.why}）</span>}</>
-          : <span className="text-amber-800 dark:text-amber-300">動かせません{k.now.why && `: ${k.now.why}`}</span>}
+          : asks ? <span data-placement-asks><b className="font-semibold">{asks}</b> を起こしてよいか、その場で聞きます{k.now.why && <span className="text-zinc-500 dark:text-zinc-400">（{k.now.why}）</span>}</span>
+            : <span className="text-amber-800 dark:text-amber-300">動かせません{k.now.why && `: ${k.now.why}`}</span>}
+        {now && asks && <span className="text-zinc-500 dark:text-zinc-400" data-placement-asks>　{asks} は、使う前に起こしてよいか聞きます</span>}
       </p>
       {lost && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">選んでいた機械の登録がありません。選び直してください。</p>}
       {refused.length > 0 && <ul className={`mt-1 ${settingsHintClass}`} data-placement-refused>{refused.map((c) => (

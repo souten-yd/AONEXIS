@@ -2,10 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 
 /** 仕事の配り方（docs/distributed-work.md の 1 節）。どの種類の仕事を、どの機械で動かすか。 */
+import type { Rest, WakeFacts } from "../features/machines/mood";
+
 export interface PlacementMachine {
   /** この機械は "local"。 */
   id: string; name: string; here: boolean; os: "linux" | "mac" | ""; arch: string;
   awake: boolean; wakeable: boolean; wake_s: number | null;
+  /** 応答しない機械の見分け（起きていれば ""）と、起こしてよいかに効く事。 */
+  rest?: Rest; facts?: WakeFacts;
   cores: number | null; load: number | null; memory_free_gb: number | null; memory_total_gb: number | null;
   slots: { total: number; busy: number } | null;
   tools: Record<string, string>;
@@ -29,7 +33,8 @@ export interface PlacementKind {
   modes: PlacementSetting["mode"][];
   /** 選べる台数の決め方。無ければ全部。 */
   spreads?: Spread[];
-  now: { machines: string[]; why: string };
+  /** ask = 聞けば使える機械（「聞いてから」の間。使う前に問いが出る）。 */
+  now: { machines: string[]; why: string; ask?: string[] };
   choices: { machine: string; ok: boolean; reason: string }[];
   /** AI だけ: 前の設定「チャットの主の機械」の値（残っている人にだけ入る）。 */
   old_main?: string;

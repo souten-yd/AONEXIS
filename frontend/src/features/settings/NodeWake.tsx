@@ -103,8 +103,10 @@ export function WakeFields({ value, onChange, idPrefix, hub, seen }: { value: Pa
           <SettingRow label="起きるまで待つ上限（秒）" htmlFor={`${idPrefix}-timeout`}>
             <input id={`${idPrefix}-timeout`} type="number" min={10} max={900} className={settingsInputClass} value={value.wake_timeout_s ?? 120} onChange={(e) => set({ wake_timeout_s: Number(e.target.value) })} />
           </SettingRow>
-          <SwitchRow label="休んでいたら自動で起こす" checked={!!value.auto_wake} onChange={(v) => set({ auto_wake: v })} ariaLabel="休んでいたら自動で起こす"
-            hint={chosen ? "「まかせ方」を選んだ後は、Add-on からの頼みにだけ効きます。人が頼んだ仕事は、「まかせ方」の「休んでいる機械」のとおりに起こします。" : method === "homehub" ? "人がそばにいない時間にも電源が入ります。既定は切です。そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります" : "そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）"} />
+          {/* 機械ごとに起こしてよいかは、この 1 つ（auto_wake と keep_asleep を一緒に変える。「まかせ方」を選んだ後は、入 = まかせ方のとおり） */}
+          <SwitchRow label="休んでいたら自動で起こす" ariaLabel="休んでいたら自動で起こす" checked={chosen ? !value.keep_asleep : !!value.auto_wake} onChange={(v) => set({ auto_wake: v, keep_asleep: !v })}
+            hint={chosen ? "入の間は、「まかせ方」の「休んでいる機械」のとおりに起こします。切にすると、この機械だけ、人が頼んだ仕事でも起こす前に聞き、Add-on の頼みでは起こしません。予約した仕事と、控えへの写しは、切でも起こします。"
+              : method === "homehub" ? "人がそばにいない時間にも電源が入ります。既定は切です。そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります" : "そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）"} />
         </>
       )}
     </SettingRows>

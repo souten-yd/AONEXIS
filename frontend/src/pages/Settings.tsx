@@ -297,15 +297,15 @@ function SettingsLayout() {
                 {/* 細かい設定・履歴・数値はこの切り替えの中（利用者ごとに覚える。Models・Nexarch と同じ値）。 */}
                 {faceId !== "prefs" && <ExpertSwitch />}
               </div>
-              {faceId !== "prefs" && <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{shown.summary}</p>}
+              {faceId !== "prefs" && !face?.detail && <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{shown.summary}</p>}
             </header>
             <div className="st-body space-y-6" ref={bodyRef}>
               {face?.detail && (
-                <p className="-mb-3 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500 dark:text-zinc-400" data-settings-detail>
+                <p className="-my-3 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500 dark:text-zinc-400 md:mt-0" data-settings-detail>
                   <Link to={`/settings/${faces[0].id}`} className="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-lg px-1 font-medium text-accent-700 hover:underline dark:text-accent-300">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="m15 6-6 6 6 6" /></svg>{faces[0].label}
                   </Link>
-                  <span>{DETAIL_LABEL}: 前からある細かい設定です。ふだんは開かなくて大丈夫です。</span>
+                  <span>{DETAIL_LABEL}<span className="hidden md:inline">: 前からある細かい設定です。ふだんは開かなくて大丈夫です。</span></span>
                 </p>
               )}
               {tabFaces.length > 1 && <FaceTabs category={shown} faces={tabFaces} active={faceId!} attention={attention} pc={pc} />}

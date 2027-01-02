@@ -47,6 +47,7 @@ async function fake(page: Page) {
   await page.route("**/api/v1/placement", (r) => r.fulfill({ json: { machines: state.machines, kinds: state.kinds } }));
   await page.route("**/api/v1/placement/*", (r) => {
     const kind = decodeURIComponent(new URL(r.request().url()).pathname.split("/").pop()!);
+    if (["prefs", "pins", "asks"].includes(kind)) return r.fallback();      // まかせ方の口は、本物のまま（まだ選んでいない = 前のとおり）
     const body = r.request().postDataJSON() as Record<string, unknown>;
     state.puts.push({ kind, body });
     if (state.refuse) return r.fulfill({ status: 409, json: { detail: state.refuse } });
@@ -103,7 +104,7 @@ for (const width of [1280, 320]) {
       await page.goto("/settings/placement");
       const pcRow = page.locator("[data-placement-machine='pc']"), gameRow = page.locator("[data-placement-machine='game']");
       await expect(page.locator("[data-placement-machine='local']")).toContainText("枠の空き 4 / 5");
-      await expect(pcRow).toContainText("寝ている（使うときに起こします・約 25 秒）");
+      await expect(pcRow).toContainText("応答がありません（休んでいるか、電源が切れています）・起こすと約 25 秒");
       await expect(pcRow).toContainText("任せられること: コマンドと試験・AI チーム・Media Forge");
       await expect(gameRow).toContainText("まだ許可をもらっていません");
       await expect(gameRow.getByRole("button", { name: "許可を頼む" })).toBeVisible();
@@ -134,9 +135,9 @@ for (const width of [1280, 320]) {
       await check.getByLabel("この機械も使う").click();
       await expect.poll(() => state.puts.at(-1)?.body.machines).toEqual(["pc", "local"]);
       await expect(check.getByLabel("この機械も使う")).toBeChecked();
-      await check.getByLabel("試験・確認のコマンドで、寝ている機械を起こす").click();
+      await check.getByLabel("試験・確認のコマンドで、休んでいる機械を起こす").click();
       await expect.poll(() => state.puts.at(-1)?.body.wake).toBe(false);
-      await expect(check.getByRole("button", { name: /^動かし方/ })).toContainText("並べて・寝ている機械は起こさない");
+      await expect(check.getByRole("button", { name: /^動かし方/ })).toContainText("並べて・休んでいる機械は起こさない");
       await tidy(page);
       await page.getByTestId("work-placement").screenshot({ path: info.outputPath("open.png") });
 

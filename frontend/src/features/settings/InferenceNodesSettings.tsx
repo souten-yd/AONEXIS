@@ -14,7 +14,6 @@ import { NodeFetchLine } from "./NodeCache";
 import { RemoteExpert, RemoteMarks, RemotePowerMenu, isRemoteReady } from "./NodeRemote";
 import { HomeHubSettings, PowerLimit, WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
 import { MOOD, MoodDot, moodOf, moodText } from "../machines/MachineParts";
-import { usePrefs } from "../../api/placement";
 import { ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
@@ -146,8 +145,6 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
   // 応答しない・起こしている機械は、休ませた記録（rest）で言い分ける。使える機械は、今までどおりの札
   const mood = moodOf(node.status === "asleep" || node.status === "down" || node.status === "waking" ? node.status : "", node.rest);
   const seen = { rest_text: node.rest_text, seen_at: node.seen_at, now: Date.now() / 1000 };
-  const chosen = usePrefs().data?.chosen.wake;
-  const keep = useMutation({ mutationFn: (on: boolean) => patchNode(node.id, { power: { keep_asleep: on } }), onSuccess: onChanged, onError: (e) => show(e instanceof Error ? e.message : "操作できませんでした", "error") });
   const fail = (e: unknown) => show(e instanceof Error ? e.message : "操作できませんでした", "error");
   const probe = useMutation({ mutationFn: () => probeNode(node.id), onSuccess: onChanged, onError: fail });
   const remove = useMutation({ mutationFn: () => deleteNode(node.id), onSuccess: () => { setRemoving(false); onChanged(); show(`${node.name} を削除しました`); }, onError: fail });
@@ -184,6 +181,7 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
       <NodeGpuLine gpu={node.gpu} loaded={node.loaded} />
       <NodeFetchLine fetch={node.fetch} />
       {(mood === "silent" || mood === "unreachable") && <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300" data-node-rest>{moodText(mood, seen)}</p>}
+      {node.wake_why && (mood === "waking" || node.status === "up") && <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300" data-node-why>{mood === "waking" ? "起こしている訳" : "起こした訳"}: {node.wake_why}</p>}
       {/* 休ませた機械が応答しないのは、思ったとおりの事（失敗の色で出さない） */}
       {node.last_error && node.status !== "up" && node.status !== "waking" && mood !== "resting" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
       <WakeFailure node={node} />
@@ -204,9 +202,6 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
           <section data-node-power aria-label={`${node.name} の電源`} className="rounded-xl">
             <p className="pt-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300">電源（起こす・眠らせる・切る）</p>
             <PowerLimit node={node} />
-            {/* 「まかせ方」を選んだ後だけに効く、機械ごとの例外（選ぶ前は、下の「休んでいたら自動で起こす」が効く） */}
-            {chosen && node.power.wake !== "none" && <SwitchRow label="この機械は、自動では起こさない" ariaLabel={`${node.name} は、自動では起こさない`} checked={!!node.power.keep_asleep} disabled={keep.isPending} onChange={(on) => keep.mutate(on)}
-              hint={<>人が頼んだ仕事でも、起こす前に聞きます。予約した仕事と、控えへの写しでは起こします。ほかの機械は <Link className="font-semibold text-accent-700 underline dark:text-accent-400" to="/settings/prefs">まかせ方</Link> の「休んでいる機械」のとおりです。</>} />}
             <WakeSettings node={node} onChanged={onChanged} hub={hub} />
           </section>
           <RemoteExpert node={node} />

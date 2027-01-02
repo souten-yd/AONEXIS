@@ -57,7 +57,7 @@ export function moodText(mood: Mood, facts: MoodFacts = {}): string {
   const seen = facts.seen_at && facts.now ? `最後に見たのは ${agoWords(facts.now - facts.seen_at)}` : "";
   if (mood === "resting") return facts.wake_s ? `${said}・起こすと約 ${Math.round(facts.wake_s)} 秒` : said;
   if (mood === "waking") return facts.left_s ? `${said}（あと約 ${Math.round(facts.left_s)} 秒）` : said;
-  if (mood === "silent" || mood === "unreachable") return seen && !facts.short ? `${said}・${seen}` : said;
+  if (mood === "silent" || mood === "unreachable") return [said, !facts.short && seen, !facts.short && facts.wake_s && `起こすと約 ${Math.round(facts.wake_s)} 秒`].filter(Boolean).join("・");
   return said;
 }
 
@@ -67,3 +67,23 @@ export const moodSentence = (name: string, mood: Mood, facts: MoodFacts = {}) =>
   if (!text) return "";
   return mood === "silent" || mood === "unreachable" ? `${name} ${mood === "silent" ? "から" : "へ"}${text}` : `${name} は${text}`;
 };
+
+/** 起こす回数の上限（機械ごと・24 時間。サーバーの power/policy.py の DAILY_LIMIT と同じ値。機械を傷めないため）。 */
+export const WAKE_DAILY_LIMIT = 12;
+
+/** 起こしてよいかに効く、機械ごとの事（サーバーの placement/wake.py の Facts）。games = ゲームをする機械か（null は、まだ分からない）。 */
+export interface WakeFacts { wakeable: boolean; waking: boolean; failing: boolean; games: boolean | null; auto: boolean; kept: boolean; count: number }
+
+/** 休んでいる機械を使うとどうなるかの一言（言葉はサーバーの node_words.NO_WAKE と同じ）。want = 「まかせ方」の値（選ぶ前は null = 前のとおり）。
+ *  上限を超えた機械と、ゲームをする機械は、選ぶ前でも同じに効く。 */
+export function wakeNote(facts: WakeFacts | null | undefined, want: "auto" | "ask" | "never" | null): string {
+  if (facts && !facts.wakeable) return "";
+  if (facts?.waking) return "";
+  if (facts && facts.count >= WAKE_DAILY_LIMIT) return `この 24 時間に ${WAKE_DAILY_LIMIT} 回起こそうとしたので、自動ではもう起こしません（機械を傷めないため）。「起こす」を押せば起きます`;
+  if (want === "never") return "起こさない設定です";
+  if (facts?.kept) return "この機械は、自動では起こさない設定です";
+  if (facts?.games) return "ゲームをする機械なので、起こすのは、人の待つ仕事がほかの機械では足りないときだけです";
+  if (facts && facts.games === null) return "ゲームをする機械かを、まだ確かめていないので、起こすのを控えます（その機械の AONEXIS を更新して 1 度つなぐと分かります）";
+  if (facts?.failing) return "さっき起こせなかったので、少し待ってから起こします";
+  return want === "ask" ? "使う前に、起こしてよいか聞きます" : "使うと起こします";
+}

@@ -8,7 +8,7 @@ import { HERE_NAME, useMachines, useMachineView, useRests, useWakeMachine, type 
 import { MOOD, agoWords, moodOf, moodText, type Mood, type MoodFacts, type Rest } from "./mood";
 import { recall, type SeenRow } from "./seen";
 
-export { MOOD, moodOf, moodSentence, moodText, type Mood, type MoodFacts, type Rest } from "./mood";
+export { MOOD, WAKE_DAILY_LIMIT, moodOf, moodSentence, moodText, wakeNote, type Mood, type MoodFacts, type Rest, type WakeFacts } from "./mood";
 
 /** 様子の形。色だけで伝えない: 使える = 塗りの点／休んでいる・更新待ち = 輪／応答が無い = 破線の輪／届かない = 欠けた輪（注意の色）／
  *  起こしている = 脈打つ点／ゲーム中 = 四角。色は親の文字色（機械の色を付けるなら、親に color を）。動きは「動きを減らす」で止まる。 */
@@ -93,7 +93,7 @@ export function MachineNotice({ seen, label = "最後に見た一覧" }: { seen?
       <h2 className="flex min-w-0 items-center gap-2 break-words font-semibold">{!missing && view?.state !== "not_allowed" && <span className="text-zinc-400"><MoodDot mood={mood} /></span>}<span className="min-w-0">{title}</span></h2>
       {help && <p className="mt-1.5 text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">{help}</p>}
       <div className="mt-4 flex flex-wrap gap-2 empty:hidden">
-        {asleep && view?.can_wake && <WakeButton id={machine.id} className={primaryButtonClass} label={mood === "resting" ? "起こして開く" : mood === "unreachable" ? "もう一度起こす" : "起こしてみる"} />}
+        {asleep && view?.can_wake && <WakeButton id={machine.id} className={primaryButtonClass} label={mood === "unreachable" ? "もう一度起こす" : "起こして開く"} />}
         {view?.state === "not_allowed" && <Link to="/settings/placement" className={primaryButtonClass}>許可を頼む</Link>}
         {(missing || view?.state === "unreachable" || view?.state === "old_version" || mood === "unreachable") && <button type="button" className={secondaryButtonClass}
           onClick={() => void refreshMachines()}>もう一度確かめる</button>}
@@ -120,9 +120,9 @@ export function MachineSwitch({ to, label = "機械" }: { to: string; label?: st
   const machine = useMachine();
   const { others } = useMachines();
   const navigate = useNavigate();
+  const rests = useRests(others.some((item) => item.state === "asleep" || item.state === "unreachable"));
   if (!others.length && machine.here) return null;
   const known = others.some((item) => item.id === machine.id) || machine.here;
-  const rests = useRests(others.some((item) => item.state === "asleep" || item.state === "unreachable"));
   return <label className="flex min-w-0 items-center gap-2 text-sm">
     <span className="shrink-0 text-xs font-medium text-zinc-500">{label}</span>
     <select aria-label={label} value={machine.id} onChange={(event) => navigate(event.target.value ? `${to}?on=${event.target.value}` : to)}

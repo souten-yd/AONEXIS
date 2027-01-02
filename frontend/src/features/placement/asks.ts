@@ -108,15 +108,16 @@ const hold = async <T,>(detail: unknown, error: ApiError, resend: Resend<T>, sig
 setAskHandler(hold);
 
 /** いま出す問い。止めている頼みの問いを先に、その後に、一覧にだけある問い（流れの途中で断られた頼み。答えた後の頼み直しは人がする）。
- *  一覧を聞くのは、「聞いてから」を選んでいる間だけ。 */
+ *  コマンド・チーム・Add-on の頼みは、失敗の文だけが返るので、問いはこの一覧から拾う。「聞いてから」を選んでいる間は短い間隔で、
+ *  ほかの間も（上限を超えた機械・ゲームをする機械は、選ぶ前でも聞くことがある）ゆっくり聞く。 */
 export function useAskRows(): AskRow[] {
   const can = useAuth((s) => s.can);
   const show = useToasts((s) => s.show);
   const held = useAskStore((s) => s.rows);
   const prefs = usePrefs(can("workflows.run")).data;
   const asks = !!prefs && ((prefs.chosen.wake && prefs.wake === "ask") || (prefs.chosen.outside && prefs.outside === "ask"));
-  const { data } = useQuery({ queryKey: asksKey, queryFn: async () => (await api<{ asks: Ask[] }>("/placement/asks")).asks, enabled: asks, refetchInterval: 8_000, retry: false, staleTime: 2_000 });
-  const listed = (asks ? data ?? [] : []).filter((ask) => !held.some((row) => row.ask.id === ask.id)).map((ask): AskRow => ({
+  const { data } = useQuery({ queryKey: asksKey, queryFn: async () => (await api<{ asks: Ask[] }>("/placement/asks")).asks, enabled: can("workflows.run"), refetchInterval: asks ? 8_000 : 30_000, retry: false, staleTime: 2_000 });
+  const listed = (data ?? []).filter((ask) => !held.some((row) => row.ask.id === ask.id)).map((ask): AskRow => ({
     ask, phase: "asking", held: false,
     answer: (yes) => void send(ask, yes).then(
       () => { if (yes) show(ask.what === "wake" ? `${ask.name} を起こしています。起きたら、もう一度頼んでください` : "もう一度頼むと、家の外の AI へ送ります"); },

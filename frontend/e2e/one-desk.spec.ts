@@ -342,7 +342,7 @@ test("寝ている機械: 起こすのは押したときだけ。最後に見た
   desk.set("asleep");
   await page.reload();
   const notice = page.getByTestId("machine-notice");
-  await expect(notice.getByRole("heading", { name: "推論PC は寝ています" })).toBeVisible();
+  await expect(notice.getByRole("heading", { name: "推論PC から応答がありません" })).toBeVisible();
   await expect(notice.getByText("notes.md")).toBeVisible();
   await fits(page);
   expect(desk.wakes).toBe(0);
@@ -358,7 +358,7 @@ test("寝ている機械: 起こすのは押したときだけ。最後に見た
   await expect(page.getByText("notes.md")).toBeVisible();
 });
 
-for (const [state, said] of [["not_allowed", "を使う許可がありません"], ["old_version", "は版が違います"], ["unreachable", "は応答しません"]] as const) {
+for (const [state, said] of [["not_allowed", "を使う許可がありません"], ["old_version", "は更新を待っています"], ["unreachable", "から応答がありません"]] as const) {
   test(`使えない機械（${state}）: 理由が出て、変える操作は出ない`, async ({ page }) => {
     const desk = new Desk();
     desk.set(state);

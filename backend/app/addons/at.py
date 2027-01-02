@@ -32,7 +32,7 @@ from app.addons.remote import RemoteError
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User
-from app.models_mgmt import node_status, nodes
+from app.models_mgmt import node_status, node_words, nodes
 from app.security.deps import authenticate_websocket, require_permission
 from app.websocket_tasks import run_websocket_tasks
 
@@ -61,11 +61,11 @@ _keys: dict[str, tuple[str, float]] = {}        # 鍵 → 機械と期限
 
 # ---------------------------------------------------------------- 失敗の言い方
 def _away(node: dict) -> RemoteError | None:
-    """寝ている・応答が無いと分かっている機械なら、その理由。送って待たせない。"""
+    """休んでいる・応答が無いと分かっている機械なら、その理由。送って待たせない。"""
     row = nodes.view(node)
     if row["status"] in ("asleep", "waking"):
-        said = "起こしている途中です" if row["status"] == "waking" else "寝ています"
-        return RemoteError("machine_asleep", f"{node['name']} は{said}", 409, data={"can_wake": True})
+        said = "起こしています" if row["status"] == "waking" else node_words.REST[row["rest"] or "silent"]      # 言葉は 1 つの表から
+        return RemoteError("machine_asleep", f"{node['name']}: {said}", 409, data={"can_wake": True})
     if row["status"] == "down":
         return RemoteError("machine_unreachable", f"{node['name']} が応答しません", 503)
     return None

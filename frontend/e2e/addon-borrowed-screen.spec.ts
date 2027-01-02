@@ -107,7 +107,7 @@ for (const width of [1280, 390]) {
     });
 
     test("応答の無い機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる", async ({ page }, info) => {
-      const state = await fake(page, "asleep", "推論 PC は寝ています");
+      const state = await fake(page, "asleep", "推論 PC: 応答がありません（休んでいるか、電源が切れています）");
       state.status = "asleep";
       state.url = "https://192.168.1.20:8443/x/media-forge";
       await page.goto("/x/media-forge/workspace");

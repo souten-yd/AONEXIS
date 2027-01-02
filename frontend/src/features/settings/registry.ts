@@ -226,7 +226,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 
   // まかせ方
   { label: "休んでいる機械を起こすか（自動で起こす・聞いてから・起こさない）", face: "prefs", anchor: "[data-pref='wake']", was: "寝ている機械を起こして使う・寝ていたら自動で起こす", keywords: ["起こす", "寝ている", "スリープ", "Wake-on-LAN", "自動", "重い仕事"] },
-  { label: "家の外の AI を使うか（使わない・聞いてから・上限まで自動）", face: "prefs", anchor: "[data-pref='outside']", keywords: ["外の AI", "クラウド", "RunPod", "OpenRouter", "外部", "送る", "上限", "お任せ", "外部への送信"] },
+  { label: "家の外の AI を使うか（使わない・聞いてから・上限まで自動）", face: "prefs", anchor: "[data-testid='prefs']", keywords: ["外の AI", "クラウド", "RunPod", "OpenRouter", "外部", "送る", "上限", "お任せ", "外部への送信"] },
   { label: "自分で決めた物（前に決めた指定を見る・おまかせに戻す）", face: "prefs", anchor: "[data-testid='pins']", allowed: manage, keywords: ["指定", "割り当て", "戻す", "既定", "おまかせ", "固定"] },
 
   // まかせ方 › くわしく › 早見表

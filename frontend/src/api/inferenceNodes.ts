@@ -65,6 +65,8 @@ export interface InferenceNode {
   wake_seen?: { interface: string; mac: string; broadcast: string; reason: string; sure: boolean; reason_text: string; auto: boolean } | null;
   /** つないだ直後の応答だけ: ハブがつながっていれば、機械の名前に似た電源つきの機器の id（無ければ空）。 */
   homehub_suggest?: string;
+  /** 最後に起こした訳（ゲームをする機械を、要ると決めて起こした時の 1 文。無ければ空）。 */
+  wake_why?: string;
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
   /** 代理（node-agent）の遠隔操作の状態。paired でなければ reason に理由。 */
   remote?: NodeRemote;

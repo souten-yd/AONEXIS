@@ -9,6 +9,7 @@ import { ApiError } from "../../api/client";
 import { OUTSIDE_LABEL, WAKE_LABEL, usePrefs, useSavePrefs, type OutsidePref, type PlacementPrefs, type WakePref } from "../../api/placement";
 import { Skeleton } from "../../components/ui";
 import { useAuth } from "../../stores";
+import { WAKE_DAILY_LIMIT } from "../machines/mood";
 import { DETAIL_LABEL, SETTINGS_CATEGORIES, facesOf } from "../settings/registry";
 import { settingsCardClass, settingsHintClass } from "../settings/primitives";
 import { Pins } from "./Pins";
@@ -17,7 +18,7 @@ const WAKES: WakePref[] = ["auto", "ask", "never"];
 const OUTSIDES: OutsidePref[] = ["never", "ask", "auto"];
 /** 選んだ時に、何が起きるか（1 文）。 */
 const WAKE_NOW: Record<WakePref, string> = {
-  auto: "重い仕事を頼むと、休んでいる機械を起こして使います。",
+  auto: "要る時に、休んでいる機械を起こして使います。",
   ask: "起こす前に、頼んだその場で聞きます。答えるまで、何も起こしません。",
   never: "起きている機械だけで動かします。「起こす」を押した時は、起こします。",
 };
@@ -103,7 +104,15 @@ export function PrefsSettings() {
         いまの決まりを見られます。変えるには、設定を管理する権限が要ります。</p>}
       <section className={`${settingsCardClass} divide-y divide-zinc-100 overflow-hidden !p-0 dark:divide-zinc-800`} aria-label="まかせ方の設定">
         <Pref id="wake" title="休んでいる機械" first={manage && !data.chosen.wake}
-          hint="重い仕事を頼んだ時に、休んでいる機械を起こすか。予約した仕事と、控えへの写しは、いつでも起こします。ゲームをする機械は、自動では起こしません。">
+          hint="人が頼んだ仕事で、休んでいる機械を起こすか。"
+          more={<details className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-pref-rules>
+            <summary className="-ml-1 inline-flex min-h-11 cursor-pointer items-center rounded-lg px-1 font-semibold text-zinc-600 dark:text-zinc-300">どれを選んでも同じ決まり</summary>
+            <ul className="list-disc space-y-1 pb-1 pl-5">
+              <li>「起こす」を押した時は、必ず起こします。予約した仕事と、控えへの写しも起こします（ゲームをする機械を除く）。</li>
+              <li>起こすのは、機械ごとに 24 時間で {WAKE_DAILY_LIMIT} 回まで（機械を傷めないため）。超えた分は、人の頼みなら聞きます。</li>
+              <li>ゲームをする機械は最後に使い、ほかの機械では足りない時だけ起こします。ゲーム中は使いません。ゲームをする機械か分からない間は、起こすのを控えます。</li>
+            </ul>
+          </details>}>
           <Seg label="休んでいる機械" options={WAKES} labels={WAKE_LABEL} value={wake} disabled={!manage || save.isPending} mark={data.chosen.wake ? undefined : "auto"} onChange={(value) => choose({ wake: value })} />
           <p className={settingsHintClass} data-pref-now>
             {wake ? WAKE_NOW[wake] : `まだ選んでいません。選ぶまでは、前のとおりに動きます（いまは「${WAKE_LABEL[data.wake]}」に近い動きです）。`} {done("wake")}

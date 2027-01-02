@@ -139,12 +139,12 @@ test("寝ている機械: 押すまで起こさず、起きたら書いた文と
   desk.set("asleep");
   await open(page, "/assistant", 320, desk);
   await chooseCode(page);
-  await expect(where(page).locator("option")).toHaveText(["この機械", "推論PC（寝ています）"]);
+  await expect(where(page).locator("option")).toHaveText(["この機械", "推論PC（応答がありません）"]);
   await page.getByLabel("新しいプロジェクトの名前").fill("cross");
   await box(page).fill("直して");
   await where(page).selectOption("pc");
   await send(page);
-  await expect(page.getByText("推論PC は寝ています。「起こして作る」を押してください")).toBeVisible();
+  await expect(page.getByText("推論PC は、まだ起きていません。「起こして作る」を押してください")).toBeVisible();
   await fits(page);
   await page.screenshot({ path: "test-results/one-desk-make-asleep-320.png" });
   expect([desk.wakes, sends(desk).length]).toEqual([0, 0]);

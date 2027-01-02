@@ -53,7 +53,7 @@ function AiRows({ manage }: { manage: boolean }) {
   const tasksOff = tasks.usages.filter((u) => u.enabled).flatMap((u) => u.tasks).filter((t) => !t.enabled);
   const local = nodes?.local;
   return <>
-    {prefs && <Row to="/settings/prefs" testId="so-prefs" label="まかせ方" tone={manage && !prefs.chosen.wake ? "warn" : undefined} value={prefsLine(prefs)} />}
+    {prefs && <Row to="/settings/prefs" testId="so-prefs" label="まかせ方" value={prefsLine(prefs)} />}
     {manage && <Row to="/settings/ai-map" testId="so-ai-map" label="AI の早見表" value="どの作業が、どのモデル・どこで動くか" />}
     <Row to="/settings/aitasks" testId="so-auto" label="自動で動く作業" tone={tasks.paused ? "warn" : "ok"} value={tasks.paused ? "まとめて止めています" : "動かしています"} />
     <Row to="/settings/aitasks" testId="so-usages" label="AI を使う作業" tone={off.length ? "warn" : undefined}
