@@ -44,7 +44,7 @@ def ask(name: str, instance_id: str, key: str = "") -> dict[str, Any]:
     try:
         row, secret = permits.ask(name, instance_id, key=key)
     except TooMany:
-        raise StandbyError(429, "too_many_pending", "許可を待っている頼みが、もうあります。控えの画面で片づけてから、頼み直してください") from None
+        raise StandbyError(429, "too_many_pending", f"許可を待っている頼みが、もうあります。控えの画面で片づけてから、頼み直してください（待たなくなった頼みは {PENDING_SECONDS // 60} 分で消えます）") from None
     audit_as("standby.request", row)
     from app.alerts.events import notify_event
 

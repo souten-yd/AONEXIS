@@ -1223,7 +1223,7 @@ def set_team_members(
     _only_here(team_id)
     if not (sees := sight(user))(0):           # ほかの人のコンソールを、自分のチームの担い手にしない
         mine = {row["id"] for row in _consoles(user)}
-        if any(sid not in mine for member in body.members if (sid := member.get("session_id"))):
+        if any(isinstance(sid := member.get("session_id"), str) and sid and sid not in mine for member in body.members):
             raise HTTPException(status_code=404, detail="コンソールが見つかりません")
     team = _team_call(teams.set_members, team_id, body.members)
     _team_audit(db, user, request, "members", team_id, count=len(team["members"]))

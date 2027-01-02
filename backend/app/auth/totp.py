@@ -27,6 +27,7 @@ WINDOW = 1                     # 前後 1 ステップの許容（時刻ずれ�
 WRONG = "認証コードが正しくありません"
 USED = "この認証コードは、もう使いました。次の番号に変わってから入れてください"
 _lock = threading.Lock()
+_passed: dict[str, dict] = {}   # このプロセスで通した段。ファイルに書けない時も、2 度目を断る
 
 
 def _now() -> float:
@@ -69,6 +70,19 @@ def _used() -> dict:
         return {}
 
 
+def _step(row: object, of: str) -> int:
+    """覚えの 1 行の段。別の秘密の行・形の違う行は、覚えが無いのと同じ。"""
+    step = row.get("step") if isinstance(row, dict) and row.get("of") == of else None
+    return step if type(step) is int else -1
+
+
+def _keep(rows: dict) -> None:
+    try:
+        write_json(used_file(), rows)
+    except OSError as error:               # 書けないことで、正しい番号の人を締め出さない
+        logger.warning("使った認証コードの覚えを書けません（%s）。起動し直すまではメモリで 2 度目を断ります", type(error).__name__)
+
+
 def refusal(user: User, code: str, *, recovery: bool = True) -> str:
     """番号を確かめる。通れば空、断るなら理由の文。通した番号と、それより前の番号は、どの口でも二度と通さない（RFC 6238 の 5.2）。
 
@@ -81,13 +95,13 @@ def refusal(user: User, code: str, *, recovery: bool = True) -> str:
         if hits:
             of = hashlib.sha256(secret.encode()).hexdigest()[:16]      # 登録し直した秘密には、前の覚えを当てない
             with _lock:
-                rows = _used()
-                last = rows.get(str(user.id)) or {}
+                rows, who = _used(), str(user.id)
                 # 今より先の段の覚えは、機械の時計が戻ったしるし。当てると、その時刻まで誰も入れなくなる
-                before = last.get("step", -1) if last.get("of") == of and last.get("step", -1) <= step + WINDOW else -1
+                before = max((last for row in (rows.get(who), _passed.get(who)) if (last := _step(row, of)) <= step + WINDOW), default=-1)
                 if not (fresh := [hit for hit in hits if hit > before]):
                     return USED
-                write_json(used_file(), {**rows, str(user.id): {"step": fresh[0], "of": of}})
+                _passed[who] = {"step": fresh[0], "of": of}
+                _keep({**rows, who: _passed[who]})
             return ""
     return "" if recovery and consume_recovery_code(user, code) else WRONG
 

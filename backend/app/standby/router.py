@@ -19,8 +19,8 @@ from app.addons.remote import RemoteError
 from app.audit import service as audit
 from app.database import SessionLocal
 from app.models import User
-from app.news.hub_main import bearer_of
 from app.security.deps import get_current_user, require_permission
+from app.security.localhost import bearer_of
 from app.standby import facts, incoming, leftover, link, manifest, peer, role, snapshot, swap
 from app.standby.snapshot import BLOCK, Changed
 

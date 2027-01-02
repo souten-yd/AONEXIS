@@ -2,8 +2,9 @@
 
 目的: ログインしていない人の大きな本文で、メモリと置き場が埋まらない。添付・Files・LLM の長い文脈・写し・Add-on への中継は、今までどおり通る。
 評価: 長さを名乗る物は 1 バイトも読まずに、名乗らない物は上限を超えた所で 413。大きい物を受ける口は、口の側の上限より先に断られない。
-      本体の口を全部並べ、ファイルを受ける口・本文をそのまま読む口が、表か「小さい」の一覧にある。422 の答えに、送った値が無い。
-対象: file:backend/app/security/body_limit.py, file:backend/app/main.py, config:security.max_body_mb
+      本体の口を全部並べ、ファイルを受ける口・本文をそのまま読む口が、表か「小さい」の一覧にある。中身が自由な JSON は、作る口（取り込み）と保存する口の
+      上限がそろう。広い上限は、ログインか鍵らしい物が付いた要求だけ。422 の答えに、送った値が無い。
+対象: file:backend/app/security/body_limit.py, file:backend/app/main.py, api:POST /workflows, api:POST /hooks/{token}, config:security.max_body_mb
 根拠: 2027-01-02 の守りの見直し
 """
 from __future__ import annotations
@@ -24,8 +25,8 @@ from tests.test_every_entry_is_guarded import with_optional_entries  # noqa: F40
 LOGIN = "/api/v1/auth/login"
 
 
-def _ask(app, path: str, chunks: list[bytes], *, length: int | None = None, name: bool = False) -> tuple[int, bytes, int]:
-    """本文を小分けで送る。(状態・答え・読まれた小分けの数)"""
+def _ask(app, path: str, chunks: list[bytes], *, length: int | None = None, name: bool = False, **more: str) -> tuple[int, bytes, int]:
+    """本文を小分けで送る。more は足す見出し（_ は - になる）。(状態・答え・読まれた小分けの数)"""
     read, sent = 0, []
 
     async def receive():
@@ -40,6 +41,9 @@ def _ask(app, path: str, chunks: list[bytes], *, length: int | None = None, name
 
     headers = [(b"host", b"testserver"), (b"content-type", b"application/json"), (b"x-requested-with", b"ControlDeck")]
     headers.append((b"content-length", str(length).encode()) if name else (b"transfer-encoding", b"chunked"))
+    headers += [(key.replace("_", "-").encode(), value.encode()) for key, value in more.items() if key != "host"]
+    if "host" in more:
+        headers[0] = (b"host", more["host"].encode())
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http", "path": path, "raw_path": path.encode(),
              "query_string": b"", "root_path": "", "headers": headers, "client": ("127.0.0.1", 50000), "server": ("testserver", 80)}
     asyncio.run(app(scope, receive, send))
@@ -137,13 +141,13 @@ def test_the_places_that_take_large_things_are_wide_enough():
     assert limit_for("/api/v1/files/uploads/u/chunk") > 8 * MB and limit_for("/api/v1/llm/v1/chat/completions") >= 100 * MB
     assert limit_for("/appview/3/upload") >= 256 * MB and limit_for("/api/v1/speech/haas-v15/reference") > 24 * MB
     assert limit_for("/api/v1/knowledge/uploads") > get_config().knowledge.max_upload_mb * MB
-    for path in (LOGIN, "/api/v1/hooks/t", "/api/v1/commander/teams", "/api/v1/files/uploads", "/api/v1/terminals/attachments/x"):
+    assert limit_for("/api/v1/hooks/t") == limit_for("/api/v1/workflows/3/run")                     # 外からの知らせの入力は、実行の入力と同じ大きさ
+    for path in (LOGIN, "/api/v1/commander/teams", "/api/v1/files/uploads", "/api/v1/terminals/attachments/x"):
         assert limit_for(path) == 2 * MB, path
 
 
 # ファイルや生の本文を受けるが、2 MB で足りる口（口の側の上限か、受ける物の大きさ）
 SMALL = {
-    "/api/v1/hooks/{token}": "外からの知らせ。履歴に残す入力で、大きい物は入れない",
     "/api/v1/companion/device/talk": "録音は 30 秒（1 MB）まで",
     "/api/v1/companion/device/diag": "16 KB まで",
     "/api/v1/companion/device/screenshot": "200 KB まで",
@@ -175,6 +179,124 @@ def test_every_place_that_takes_files_or_raw_bodies_is_known():
     for pattern, _ in WIDE:                                          # 無くなった口の行を残さない
         shape = re.compile(re.escape(pattern).replace(r"\*\*", ".*").replace(r"\*", "[^/]+"))
         assert any(shape.fullmatch(path) for path in paths), pattern
+
+
+def _free_fields(schema: dict, parts: dict, at: str = "", seen: tuple = ()) -> set[str]:
+    """JSON の形のうち、中身が自由な（大きさを型で決めていない）所の名前。"""
+    if name := schema.get("$ref", "").rsplit("/", 1)[-1]:
+        return set() if name in seen else _free_fields(parts[name], parts, at, (*seen, name))
+    for several in ("anyOf", "oneOf", "allOf"):
+        if several in schema:
+            return set().union(*(_free_fields(one, parts, at, seen) for one in schema[several]))
+    if "properties" in schema:
+        return set().union(*(_free_fields(one, parts, name, seen) for name, one in schema["properties"].items()))
+    if schema.get("type") == "array":
+        return _free_fields(schema.get("items", {}), parts, at, seen)
+    return {at} if at and schema.get("type", "object") == "object" and not {"enum", "const"} & set(schema) else set()
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate Operation ID")
+def test_what_can_be_saved_can_be_brought_back(monkeypatch):
+    """保存の口で受けた大きさの物を、書き出して取り込めないと、控えにならない。中身が自由な JSON の口を全部数え、同じ物の「作る」と「保存」の上限をくらべる。"""
+    from app.main import app
+
+    monkeypatch.setattr(app, "openapi_schema", None)                # 作り置きを、ほかの試験と分ける
+    made = app.openapi()
+    free = {}
+    for path, methods in made["paths"].items():
+        for method in {"post", "put", "patch"} & set(methods):
+            for kind, body in methods[method].get("requestBody", {}).get("content", {}).items():
+                if "json" in kind and (fields := _free_fields(body["schema"], made["components"]["schemas"])):
+                    free[method, path] = fields
+    assert len(free) > 40 and "definition" in free["post", "/api/v1/workflows"] & free["patch", "/api/v1/workflows/{workflow_id}"]
+    limit = lambda path: limit_for(re.sub(r"\{[^}]*\}", "x", path))  # noqa: E731
+    pairs, wrong = 0, []
+    for (method, path), fields in free.items():
+        above = re.fullmatch(r"(.+)/\{[^}]*\}", path)
+        if method == "post" or above is None or not fields & free.get(("post", above[1]), set()):
+            continue
+        pairs += 1
+        if limit(path) != limit(above[1]):
+            wrong.append(f"{above[1]} {limit(above[1]) // MB} MB / {path} {limit(path) // MB} MB")
+    assert pairs >= 3 and wrong == [], "作る口（取り込み）と保存する口の上限を、body_limit.WIDE でそろえてください"
+
+
+def test_a_large_workflow_is_saved_and_brought_back(admin_client):
+    """3 MB のワークフローを保存し、書き出した物を取り込める。"""
+    flow = {"nodes": [{"id": "t", "type": "trigger", "position": {"x": 0, "y": 0}, "config": {"mode": "manual"}},
+                      {"id": "a", "type": "output.render", "position": {"x": 1, "y": 0}, "config": {"name": "o", "value": "x" * (3 * MB)}}],
+            "edges": [{"id": "e", "source": "t", "target": "a"}]}
+    made = admin_client.post("/api/v1/workflows", json={"name": "大きい取り込み", "definition": flow}, headers=CSRF_HEADERS)
+    assert made.status_code < 300, made.text[:200]
+    place = f"/api/v1/workflows/{made.json()['id']}"
+    try:
+        assert admin_client.patch(place, json={"definition": flow}, headers=CSRF_HEADERS).status_code == 200
+    finally:
+        admin_client.delete(place, headers=CSRF_HEADERS)
+
+
+UPLOAD = "/api/v1/chat/conversations/c1/attachments"
+
+
+@pytest.mark.parametrize("path, more, wide", [
+    (UPLOAD, {}, False),
+    (UPLOAD, {"cookie": "theme=dark"}, False),
+    (UPLOAD, {"cookie": "theme=dark; cd_session=x"}, True),
+    ("/api/v1/llm/v1/chat/completions", {}, False),                                     # よその機械から、鍵なし
+    ("/api/v1/llm/v1/chat/completions", {"authorization": "Bearer x"}, True),
+    ("/api/v1/llm/v1/chat/completions", {"host": "127.0.0.1:8765"}, True),              # 手元の道具は、鍵なしで長い文脈を送る
+    (UPLOAD, {"host": "127.0.0.1:8765"}, False),                                        # 手元でも、LLM の口のほかはログインが要る
+    ("/api/v1/llm/v1/lend/uploads/u", {"authorization": "Bearer x"}, True),
+    ("/api/v1/addon-runtime/a/ai/complete", {"authorization": "Bearer x"}, True),
+    ("/addon-frame/a/api/save", {"cookie": "cd_addon_frame=x"}, True),
+    ("/addon-frame/a/api/save", {"x_control_deck_bridge_session": "x"}, True),          # 枠の Cookie を送れないブラウザ
+    ("/addon-frame/a/api/save", {}, False),
+    ("/api/v1/hooks/0123456789abcdef", {}, True),                                       # 鍵は道に入っている
+    ("/project-view/r/3/0123456789abcdef/upload", {}, True),
+    ("/project-view/w/box/0123456789abcdef/upload", {}, True),
+    ("/project-view/3/upload", {}, False),
+])
+def test_the_wide_limit_needs_something_that_looks_like_a_key(path, more, wide):
+    """ログインも鍵も無い要求は、広い口でも、ふだんの 2 MB で断る。切れたログインの人に「大きすぎる」と言わないよう、答えは 401。"""
+    five = [b"x" * MB] * 5
+    for sent in ({}, {"length": 5 * MB, "name": True}):
+        status, answer, read = _ask(BodyLimit(_ok), path, five, **sent, **more)
+        assert (status, read) == ((200, 5) if wide else (401, 0 if sent else 3)), answer
+        assert wide or "認証が必要です" in answer.decode()
+    assert _ask(BodyLimit(_ok), path, five[:2], **more)[0] == 200                       # 2 MB までは、断る言葉も中の口が決める
+
+
+def test_a_call_from_inside_the_same_process_keeps_the_wide_limit():
+    """借り手の頼みを中の口へ渡すとき（addons/desk.py）は、Cookie も鍵の見出しも付いていない。"""
+    from app.security.body_limit import _has_key
+    from app.security.deps import ACTING
+
+    scope = {"type": "http", "path": UPLOAD, "headers": []}
+    assert not _has_key(scope) and _has_key({**scope, ACTING: object()})
+
+
+def test_every_wide_place_is_opened_by_something_the_limit_can_see():
+    """広い口の守り（ログイン・枠・鍵）が、どれも _has_key に見える物か。別の鍵の付け方の口を足した人に、気付いてもらう。"""
+    from app.main import app
+    from app.security import log_keys
+
+    def asks(dependant) -> set[str]:
+        return {getattr(one.call, "__qualname__", "") for one in dependant.dependencies}.union(*(asks(one) for one in dependant.dependencies))
+
+    seen = {"get_current_user", "_frame_user", "_gateway_key", "require_runtime_capability.<locals>.dependency"}
+    unknown = []
+    for route in routes_of(app.routes):
+        sample = re.sub(r"\{[^}]*\}", "x", route.path)
+        if not (getattr(route, "methods", None) or set()) & {"POST", "PUT", "PATCH"} or limit_for(sample) == 2 * MB or not hasattr(route, "dependant"):
+            continue
+        if not (asks(route.dependant) & seen or log_keys.in_path(sample) or re.search(r"_gate\(|_authorize\(", inspect.getsource(route.endpoint))):
+            unknown.append(route.path)
+    assert unknown == [], "この口の鍵の付き方を、body_limit._has_key に足してください"
+
+
+def test_a_refusal_from_a_registered_app_says_how_to_widen_it():
+    status, answer, _ = _ask(BodyLimit(_ok), "/appview/3/upload", [b"x"], length=300 * MB, name=True, cookie="cd_session=x")
+    assert status == 413 and "257 MB" in answer.decode() and "security.max_body_mb" in answer.decode()
 
 
 def test_the_422_answer_does_not_hold_what_was_sent(client):

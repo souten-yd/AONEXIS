@@ -14,6 +14,8 @@ from app.config import get_config
 from app.models import User, UserSession
 
 SESSION_COOKIE = "cd_session"
+FRAME_COOKIE = "cd_addon_frame"                 # Add-on の枠の Cookie と、枠の中から変えるときの見出し（addons/proxy.py が渡して確かめる）
+FRAME_HEADER = "x-control-deck-bridge-session"
 # NOT NULL の既存 DB と互換な無期限マーカー。Cookie の保存期間とは独立。
 NON_EXPIRING = datetime.max.replace(tzinfo=timezone.utc)
 PERSISTENT_COOKIE_MAX_AGE = 365 * 24 * 60 * 60

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 628 ファイル、7966 テスト（目的の未記入 7 ファイル）
+- backend: 628 ファイル、7974 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -1226,7 +1226,7 @@
 
 ### backend/tests/test_body_limit.py
 
-目的: 送られて来る本文の大きさの上限と、422 の答え。 目的: ログインしていない人の大きな本文で、メモリと置き場が埋まらない。添付・Files・LLM の長い文脈・写し・Add-on への中継は、今までどおり通る。 評価: 長さを名乗る物は 1 バイトも読まずに、名乗らない物は上限を超えた所で 413。大きい物を受ける口は、口の側の上限より先に断られない。 本体の口を全部並べ、ファイルを受ける口・本文をそのまま読む口が、表か「小さい」の一覧にある。422 の答えに、送った値が無い。 対象: file:backend/app/security/body_limit.py, file:backend/app/main.py, config:security.max_body_mb 根拠: 2027-01-02 の守りの見直し
+目的: 送られて来る本文の大きさの上限と、422 の答え。 目的: ログインしていない人の大きな本文で、メモリと置き場が埋まらない。添付・Files・LLM の長い文脈・写し・Add-on への中継は、今までどおり通る。 評価: 長さを名乗る物は 1 バイトも読まずに、名乗らない物は上限を超えた所で 413。大きい物を受ける口は、口の側の上限より先に断られない。 本体の口を全部並べ、ファイルを受ける口・本文をそのまま読む口が、表か「小さい」の一覧にある。中身が自由な JSON は、作る口（取り込み）と保存する口の 上限がそろう。広い上限は、ログインか鍵らしい物が付いた要求だけ。422 の答えに、送った値が無い。 対象: file:backend/app/security/body_limit.py, file:backend/app/main.py, api:POST /workflows, api:POST /hooks/{token}, config:security.max_body_mb 根拠: 2027-01-02 の守りの見直し
 
 - `test_a_large_body_is_refused_before_it_is_read`
 - `test_ordinary_bodies_pass_and_a_disconnect_is_left_alone`
@@ -1234,6 +1234,12 @@
 - `test_the_limit_can_be_changed_and_turned_off`
 - `test_the_places_that_take_large_things_are_wide_enough`
 - `test_every_place_that_takes_files_or_raw_bodies_is_known` — 口を足した人が、大きい物を受けることを表へ書き忘れない。
+- `test_what_can_be_saved_can_be_brought_back` — 保存の口で受けた大きさの物を、書き出して取り込めないと、控えにならない。中身が自由な JSON の口を全部数え、同じ物の「作る」と「保存」の上限をくらべる。
+- `test_a_large_workflow_is_saved_and_brought_back` — 3 MB のワークフローを保存し、書き出した物を取り込める。
+- `test_the_wide_limit_needs_something_that_looks_like_a_key` — ログインも鍵も無い要求は、広い口でも、ふだんの 2 MB で断る。切れたログインの人に「大きすぎる」と言わないよう、答えは 401。
+- `test_a_call_from_inside_the_same_process_keeps_the_wide_limit` — 借り手の頼みを中の口へ渡すとき（addons/desk.py）は、Cookie も鍵の見出しも付いていない。
+- `test_every_wide_place_is_opened_by_something_the_limit_can_see` — 広い口の守り（ログイン・枠・鍵）が、どれも _has_key に見える物か。別の鍵の付け方の口を足した人に、気付いてもらう。
+- `test_a_refusal_from_a_registered_app_says_how_to_widen_it`
 - `test_the_422_answer_does_not_hold_what_was_sent`
 
 ### backend/tests/test_book_detail_progress.py
@@ -10375,7 +10381,7 @@
 
 ### backend/tests/test_totp.py
 
-目的: 目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。6 桁の番号は、受ける口がどこでも 1 回だけ通り、 起動し直した後も 2 度目は通らない。時計の前後 1 つ分のずれ・時計が戻った機械・登録し直した鍵では、今までどおり通る。 対象: feature:auth-access, file:backend/app/auth, file:backend/app/auth/totp.py 根拠: 2027-01-02 の守りの見直し（番号は 1 回限り。RFC 6238 の 5.2）
+目的: 目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。6 桁の番号は、受ける口がどこでも 1 回だけ通り、 起動し直した後も 2 度目は通らない。時計の前後 1 つ分のずれ・時計が戻った機械・登録し直した鍵では、今までどおり通る。 覚えのファイルが壊れていても書けなくても、正しい番号の人を締め出さない。 対象: feature:auth-access, file:backend/app/auth, file:backend/app/auth/totp.py 根拠: 2027-01-02 の守りの見直し（番号は 1 回限り。RFC 6238 の 5.2）
 
 - `test_totp_full_lifecycle`
 - `test_totp_secret_is_encrypted`
@@ -10383,6 +10389,8 @@
 - `test_clock_drift_is_still_allowed` — 前後 1 つ分のずれは通り、2 つ分は通らない（前と同じ幅）。
 - `test_nobody_is_locked_out_by_a_wrong_clock_or_a_new_secret` — 機械の時計が先の時刻から戻っても、二要素を登録し直しても、正しい番号は通る。
 - `test_the_same_code_at_the_same_moment_opens_one_session` — 同時に来ても、通るのは 1 つ。
+- `test_a_broken_memory_is_written_again` — 覚えのファイルの形が壊れていても、正しい番号は通り、正しい形で書き直される。2 度目は断る。ほかの人の覚えは残す。
+- `test_nobody_is_locked_out_when_the_memory_cannot_be_written` — 書けない所では、警告を残して通す。起動し直すまでは、同じ番号の 2 度目も、前の番号も断る。
 
 ### backend/tests/test_totp_policy.py
 
@@ -13323,8 +13331,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 901・試験 8806・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 469 件
+- 試験ファイル 901・試験 8814・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 470 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13416,7 +13424,8 @@
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/board/cli_events.py。根拠: 2026-12-28 の評価。回が 0 へ戻り、前と同じ uid を送り箱が捨てていた（書いたと返すのに、出来事が無い）。`（ファイルが無い）
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/terminals/manager.py。根拠: 2026-12-28 の評価。`（ファイルが無い）
   - `backend/tests/test_board_delivery.py`: `file:backend/app/board/outbox.py。根拠: 2026-12-28 の評価（t1 が待ち・m1 が死んだ手紙になった）。`（ファイルが無い）
-  - `backend/tests/test_body_limit.py`: `file:backend/app/main.py, config:security.max_body_mb`（ファイルが無い）
+  - `backend/tests/test_body_limit.py`: `api:POST /workflows`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_body_limit.py`: `api:POST /hooks/{token}, config:security.max_body_mb`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_box_limits.py`: `file:backend/app/maintenance/sandbox.py file:backend/app/integrations/opencode/provider.py file:backend/app/commander/lean_check.py`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: OpenCode・担い手の箱に上限が無く、1 つの試験の暴走で機械ごと止まりえた（2026-12-28 の調べ）。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.work_gb・over_limit_note。根拠: 配る仕事の 4 GB を開発の箱へそのまま使うと、大きいビルドが理由も分からずに止まる。`（ファイルが無い）
@@ -13806,7 +13815,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 8 | 68 |
-| `auth-access` | 15 | 83 |
+| `auth-access` | 15 | 84 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
@@ -13829,7 +13838,7 @@
 | `project-lab` | 7 | 29 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 135 |
+| `self-update` | 7 | 134 |
 | `settings` | 2 | 28 |
 | `shell` | 5 | 3 |
 | `skills` | 2 | 8 |

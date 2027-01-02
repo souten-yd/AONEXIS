@@ -1,6 +1,7 @@
 """目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。
 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。6 桁の番号は、受ける口がどこでも 1 回だけ通り、
     起動し直した後も 2 度目は通らない。時計の前後 1 つ分のずれ・時計が戻った機械・登録し直した鍵では、今までどおり通る。
+    覚えのファイルが壊れていても書けなくても、正しい番号の人を締め出さない。
 対象: feature:auth-access, file:backend/app/auth, file:backend/app/auth/totp.py
 根拠: 2027-01-02 の守りの見直し（番号は 1 回限り。RFC 6238 の 5.2）
 """
@@ -207,3 +208,48 @@ def test_the_same_code_at_the_same_moment_opens_one_session(client, clock):
     with ThreadPoolExecutor(4) as pool:
         answers = sorted(r[1].status_code for r in pool.map(lambda _: _login(name, code), range(4)))
     assert answers == [200, 401, 401, 401]
+
+
+@pytest.mark.parametrize("broken", ["{{{", "[]", '{"ID": [1]}', '{"ID": "x"}', '{"ID": {"of": "OF", "step": "5"}}', '{"ID": {"of": "OF", "step": null}}',
+                                    '{"ID": {"of": "OF", "step": true}}', '{"ID": {"step": 5}}', b"\xff\xfe"])
+def test_a_broken_memory_is_written_again(clock, broken):
+    """覚えのファイルの形が壊れていても、正しい番号は通り、正しい形で書き直される。2 度目は断る。ほかの人の覚えは残す。"""
+    import hashlib
+    import json
+
+    from app.auth import totp
+
+    user, code, of = _person(clock)
+    raw = broken if isinstance(broken, bytes) else broken.replace("ID", str(user.id)).replace("OF", of).encode()
+    others = raw.startswith(b'{"')
+    totp.used_file().write_bytes(raw.replace(b"{", b'{"other": {"step": 1, "of": "x"}, ', 1) if others else raw)
+    assert totp.refusal(user, code) == ""
+    rows = json.loads(totp.used_file().read_text(encoding="utf-8"))
+    assert type(rows[str(user.id)]["step"]) is int and (not others or rows["other"] == {"step": 1, "of": "x"})
+    assert totp.refusal(user, code) == totp.USED
+    assert hashlib.sha256(totp.get_secret(user).encode()).hexdigest().startswith(rows[str(user.id)]["of"])
+
+
+def test_nobody_is_locked_out_when_the_memory_cannot_be_written(clock, monkeypatch, tmp_path, caplog):
+    """書けない所では、警告を残して通す。起動し直すまでは、同じ番号の 2 度目も、前の番号も断る。"""
+    from app.auth import totp
+
+    monkeypatch.setattr(totp, "used_file", lambda: tmp_path)              # 道がフォルダなので、読めも書けもしない
+    user, code, _ = _person(clock)
+    assert totp.refusal(user, code) == "" and "書けません" in caplog.text and code not in caplog.text
+    assert totp.refusal(user, code) == totp.USED
+    clock["next"]()
+    assert totp.refusal(user, code) == totp.USED
+    assert totp.refusal(user, pyotp.TOTP(totp.get_secret(user)).at(clock["at"])) == ""
+
+
+def _person(clock):
+    """DB に入れない、二要素の人。(人・今の番号・秘密の印)"""
+    import hashlib
+
+    from app.auth import totp
+    from app.models import User
+
+    user, secret = User(id=uuid.uuid4().int % 10**9 + 10**9), totp.generate_secret()
+    totp.store_secret(user, secret)
+    return user, pyotp.TOTP(secret).at(clock["at"]), hashlib.sha256(secret.encode()).hexdigest()[:16]

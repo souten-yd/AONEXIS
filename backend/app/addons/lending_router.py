@@ -29,8 +29,8 @@ from app.database import SessionLocal
 from app.files.router import Blocks
 from app.models import User
 from app.models_mgmt.gateway import _authorize, is_confidential_request
-from app.news.hub_main import bearer_of
 from app.security.deps import require_permission
+from app.security.localhost import bearer_of
 
 logger = logging.getLogger("control_deck.addon_lending")
 JSON_LIMIT = 2 * 1024 * 1024

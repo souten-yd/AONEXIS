@@ -122,6 +122,7 @@ def test_consoles_belong_to_the_one_who_opened_them(people):
     team = one.post(f"{API}/commander/teams", json={"name": "自分の"}).json()["id"]
     members = lambda sid: one.put(f"{API}/commander/teams/{team}/members", json={"members": [{"session_id": sid, "role": "developer"}]}).status_code      # noqa: E731
     assert members(made["boss"]) == 404 and members(made["one"]) == 200
+    assert [members(sid) for sid in (["a"], {"a": 1}, 7)] == [400, 400, 400]        # 形の違う番号は、持ち主の確かめで落ちずに断る
     assert two.delete(f"{API}/commander/consoles").json()["closed"] == 0
     assert one.delete(f"{API}/commander/consoles").json()["closed"] == 1         # 一括で閉じるのも、自分の物だけ
     assert seen(boss) == {made["boss"], made["old"]}

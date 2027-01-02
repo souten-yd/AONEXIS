@@ -45,11 +45,16 @@ def test_every_route_with_a_key_in_its_path_is_covered():
 
 def test_ordinary_lines_stay_readable():
     for line in ("/api/v1/terminals/1a2b3c4d/connect?rows=24&clientInstanceId=abc", "/project-view/12/index.html", "/api/v1/project-lab/projects?limit=5",
-                 "/addon-frame/sample/app.js?v=3", "/api/v1/workflows/hooks"):
+                 "/addon-frame/sample/app.js?v=3", "/api/v1/workflows/hooks", "/appview/3/hooks/list.js", "/addon-frame/sample/hooks/index.js",
+                 "/addon-frame/sample/x?max_tokens=800&maxTokens=5&max_output_tokens=9", "/api/v1/commander/teams?cwd=a&encode=b"):
         assert hide(line) == line
     assert hide(f"/api/v1/hooks/{KEY}?x=1") == f"/api/v1/hooks/{MARK}?x=1"
     assert hide(f"/project-view/r/12/{KEY}/a/b.js") == f"/project-view/r/12/{MARK}/a/b.js"
     assert hide(f"/addon-frame/sample/x?a=1&access_token={KEY}&b=2") == f"/addon-frame/sample/x?a=1&access_token={MARK}&b=2"
+    for path in ("/api/v1/hooks/", "//api/v1/hooks//", "/api/v1/at/m1/hooks/", "/api/v1/at/m1/project-lab/preview/"):
+        assert KEY not in hide(path + KEY) and hide(path + KEY).startswith(path), path
+    for name in ("pwd", "jwt", "session", "otp", "totp", "auth_key", "authKey", "authorization", "Authorization", "password", "token", "api_key", "sig"):
+        assert hide(f"/x?a=1&{name}={KEY}&b=2") == f"/x?a=1&{name}={MARK}&b=2", name
 
 
 SERVER = r'''
