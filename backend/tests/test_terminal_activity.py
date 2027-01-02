@@ -405,6 +405,7 @@ def test_records_are_read_once_for_all_clis(world, monkeypatch):
     activity.look()
     five = len(calls)
     del world.sessions[1:]
+    world.procs = {pid: row for pid, row in world.procs.items() if pid < 110}
     world.mono += activity.REUSE_S
     activity.look()
     assert five and len(calls) == five * 2
