@@ -11,7 +11,9 @@ judge は通信も時計も持たない。機械の様子は facts が集める�
 | BACKGROUND 背景 | 起こさない |
 | HAND 人が「起こす」を押した | いつも起こす |
 
-- ゲームをする機械と、まだ分からない機械は、HAND のほかでは起こさない。
+- ゲームをする機械と、まだ分からない機械は、最後に使う。起こすのは HAND か、PERSON の仕事に要る訳（need の 1 文）があるときだけ:
+  起きている機械でも先に起こす機械でも出来ないか、どれも埋まっていて、起こす時間を足してもはっきり早い（選ぶのは choose._need・lone・auto_spread._need）。
+  設定と keep_asleep には、ほかの機械と同じに従う。人が「寝ていたら自動で起こす」を切にした機械（auto_wake_off）も keep_asleep と同じに扱う。
 - 回数は機械ごとに 1 日 policy.DAILY_LIMIT 回の 1 本。どの道で起こした回も数え、HAND だけは止めない。
 - 設定を選ぶまでは、道（way）ごとに前の版のとおり（_before）。回数だけは、はじめからこの 1 本。
 """
@@ -46,37 +48,42 @@ class Answer(NamedTuple):
     ok: bool
     code: str = ""                     # 起こさない訳（node_words.NO_WAKE の鍵）
     ask: bool = False                  # 人に聞いて、よければ起こせる
+    need: str = ""                     # ゲームをする機械が要る訳（様子と監査に残す）
 
     @property
     def text(self) -> str:
-        return node_words.NO_WAKE.get(self.code, "").format(limit=policy.DAILY_LIMIT, addon=ADDON_LIMIT)
+        why = node_words.NO_WAKE.get(self.code, "").format(limit=policy.DAILY_LIMIT, addon=ADDON_LIMIT)
+        return f"{self.need}。{why}" if self.need and why else why
 
 
 def facts(node: dict[str, Any], by: str = "") -> Facts:
     """by は頼んだ Add-on（空なら、Add-on の頼みではない）。"""
     now = time.time()
     power = nodes.normalize_power(None, node.get("power"))
-    return Facts(nodes.can_wake(power), node_wake.is_waking(node["id"]), node_wake.backing_off(node["id"]), nodes.games(node),
-                 power["auto_wake"], power["keep_asleep"], len(policy.today(node.get("wake_tries"), now)),
+    games = nodes.games(node)
+    return Facts(nodes.can_wake(power), node_wake.is_waking(node["id"]), node_wake.backing_off(node["id"]), games,
+                 power["auto_wake"], power["keep_asleep"] or games is not False and node.get("auto_wake_off") is True, len(policy.today(node.get("wake_tries"), now)),
                  sum(row.get("by") == by for one in nodes.list_nodes() for row in policy.today(one.get("wake_tries"), now)) if by else 0)
 
 
-def judge(one: Facts, who: str, want: str | None, way: str = WORK, *, named: bool = False, allowed: bool = True) -> Answer:
-    """want は prefs.wake()（選んでいなければ None）。named（人がこの機械を選んだ）と allowed（種類ごとの「起こしてよい」）は、選ぶ前だけに効く。"""
+def judge(one: Facts, who: str, want: str | None, way: str = WORK, *, named: bool = False, allowed: bool = True, need: str = "") -> Answer:
+    """want は prefs.wake()（選んでいなければ None）。named（人がこの機械を選んだ）と allowed（種類ごとの「起こしてよい」）は、選ぶ前だけに効く。
+    need は、ゲームをする機械が要る訳（人が待っている仕事でだけ見る）。"""
+    need = need if who == PERSON and one.games is not False else ""
     if not one.wakeable:
         return Answer(False, "unwakeable")
     if who == HAND:
         return Answer(True)
-    code = _before(one, who, way, named, allowed) if want is None else "" if one.waking and who != BACKGROUND else _now(one, who, want)
+    code = _before(one, who, way, named, allowed, need) if want is None else "" if one.waking and who != BACKGROUND else _now(one, who, want, need)
     if not code and not one.waking:                # もう起こしている機械を待つのは、起こす回に数えない
         code = "limit" if one.count >= policy.DAILY_LIMIT else "addon" if who == ADDON and one.asked >= ADDON_LIMIT else "failed" if one.failing else ""
-    return Answer(not code, code, who == PERSON and (code == "limit" if want is None else want != "never" and code in ("ask", "kept", "games", "unsure", "limit")))
+    return Answer(not code, code, who == PERSON and (code == "limit" if want is None else want != "never" and code in ("ask", "kept", "games", "unsure", "limit")), need)
 
 
-def _now(one: Facts, who: str, want: str) -> str:
+def _now(one: Facts, who: str, want: str, need: str) -> str:
     if who == BACKGROUND:
         return "background"
-    if one.games is not False:
+    if one.games is not False and not need:
         return "games" if one.games else "unsure"
     if who == BOOKED:
         return ""
@@ -87,9 +94,9 @@ def _now(one: Facts, who: str, want: str) -> str:
     return {"ask": "ask", "never": "never"}.get(want, "")
 
 
-def _before(one: Facts, who: str, way: str, named: bool, allowed: bool) -> str:
+def _before(one: Facts, who: str, way: str, named: bool, allowed: bool, need: str) -> str:
     """設定を選ぶ前の決まり。"""
-    gaming = "" if one.games is False else "games" if one.games else "unsure"
+    gaming = "" if one.games is False else ("kept" if one.kept else "") if need else "games" if one.games else "unsure"
     if way == BORROW:
         return ""
     if not allowed:
@@ -98,14 +105,28 @@ def _before(one: Facts, who: str, way: str, named: bool, allowed: bool) -> str:
         return "" if named or one.auto else gaming
     if who == BACKGROUND:
         return "background"
-    if gaming == "games" and way in (HEAVY, WANT) or gaming == "unsure" and way == WANT and not named:
+    if gaming in ("games", "kept") and way in (HEAVY, WANT) or gaming == "unsure" and way == WANT and not named:
         return gaming
     return "" if one.auto else "off"
 
 
-def ask(node: dict[str, Any], who: str, way: str = WORK, *, named: bool = False, by: str = "") -> Answer:
-    """機械 1 台について、いまの設定で聞く。by は頼んだ Add-on。"""
-    return judge(facts(node, by), who, prefs.wake(), way, named=named)
+def ask(node: dict[str, Any], who: str, way: str = WORK, *, named: bool = False, by: str = "", need: str = "", model: str = "") -> Answer:
+    """機械 1 台について、いまの設定で聞く。by は頼んだ Add-on。会話と割り当ての AI（LLM）では、要る訳を、使いたいモデル（空なら、その機械のどれか）から自分で出す。"""
+    one = facts(node, by)
+    if way == LLM and who == PERSON and one.games is not False:
+        need = need or lone(node, model)
+    return judge(one, who, prefs.wake(), way, named=named, need=need)
+
+
+def lone(node: dict[str, Any], model: str = "") -> str:
+    """このモデルを動かせる、起きている機械がほかに無いなら、その 1 文。"""
+    from app.models_mgmt import node_router
+
+    owned = node.get("models") or []
+    for name in [model] if model in owned else owned:
+        if node_router._local_candidate(name) is None and not any(nodes.is_available(one) for one in nodes.nodes_serving(name)):  # noqa: SLF001
+            return f"{name} を動かせる機械が、ほかに起きていません"
+    return ""
 
 
 def note(node: dict[str, Any]) -> str:

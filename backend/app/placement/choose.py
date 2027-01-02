@@ -49,6 +49,7 @@ class Choice:
     standby: list[str] = field(default_factory=list)     # 使えるが、使わない機械（動かしている機械が落ちたときの代わり）
     seconds: float = 0                   # 終わるまでの見込み
     ask: list[str] = field(default_factory=list)         # 人がよいと言えば、起こして使う機械（起こす前に聞く決まりのとき）
+    need: dict[str, str] = field(default_factory=dict)   # 眠っているゲームの機械 → そこが要る訳
 
 
 def group(kind: str) -> str:
@@ -167,13 +168,15 @@ def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting:
     """tasks を動かす機械。unsendable は、作業場所をほかの機械へ送れない理由（あれば、この機械だけ）。"""
     past = past or {}
     tasks = in_order(tasks or [Task()], past)
-    refused, usable, asks = {}, [], {}
+    refused, usable, asks, last = {}, [], {}, []
     for machine in machines:
         if reason := _refusal(machine, kind, tasks, setting, local_only=local_only, unsendable=unsendable):
             refused[machine["id"]] = reason
         elif not (answer := _wakes(machine, setting, by)).ok:
             refused[machine["id"]] = node_words.say(machine.get("rest") or "silent", answer.text)
-            if answer.ask:
+            if answer.code in ("games", "unsure") and by.who == wake.PERSON:
+                last.append(machine)
+            elif answer.ask:
                 asks[machine["id"]] = answer.code
         else:
             usable.append(machine)
@@ -186,13 +189,53 @@ def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting:
     elif held := [machine for machine in machines if asks.get(machine["id"]) == "ask"]:          # 手元で続けられる。起こせば使う機械だけを聞く
         better = _among([*usable, *held], tasks, setting, kind=kind, past=past, refused=refused, names=names)
         found.ask = [one for one in better.machines if one in asks]
+    for machine in last:                 # ゲームをする機械は最後。起きている機械と、先に起こす（聞く）機械で足りるなら、起こしも聞きもしない
+        one, pool = machine["id"], [*usable, *(other for other in machines if other["id"] in asks)]
+        if not (need := _need(machine, pool, tasks, setting, kind=kind, past=past, refused=refused, names=names)):
+            continue
+        found.need[one], answer = need, _wakes(machine, setting, by, need)
+        if answer.ok:
+            usable.append(machine)
+            del refused[one]
+            better = _among(usable, tasks, setting, kind=kind, past=past, refused=refused, names=names)
+            better.why, better.ask, better.need = f"{better.why}。{names[one]} を使う訳: {need}", found.ask, found.need
+            found = better
+            continue
+        refused[one] = node_words.say(machine.get("rest") or "silent", answer.text)
+        if answer.ask and (answer.code == "ask" or not found.machines):
+            found.ask.append(one)
     return found
 
 
-def _wakes(machine: Mapping[str, Any], setting: Setting, by: By) -> wake.Answer:
+def _need(machine: Mapping[str, Any], pool: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting: Setting, *, kind: str,
+          past: Mapping[tuple[str, str], float], refused: dict[str, str], names: Mapping[str, str]) -> str:
+    """眠っているゲームの機械が要る訳の 1 文（要らなければ空）。pool は、起きている機械と先に起こす機械。"""
+    def among(rows: Sequence[Mapping[str, Any]]) -> Choice:
+        return _among(rows, tasks, setting, kind=kind, past=past, refused=refused, names=names)
+
+    if not pool:
+        why = next((f"{names[one]}: {reason}" for one, reason in refused.items() if one != machine["id"] and one in names), "")
+        return f"起きている機械では出来ません（{why}）" if why else "ほかに使える機械がありません"
+    now, better = among(pool), among([*pool, machine])
+    if machine["id"] not in better.machines:
+        return ""
+    if not now.machines:
+        return "1 台で全部を動かせる機械が、ほかにありません"
+    if group(kind) != "work":
+        return ""
+    if missing := next((lacks(pool[0], task.needs) for task in tasks if all(lacks(one, task.needs) for one in pool) and not lacks(machine, task.needs)), ""):
+        return f"起きている機械では動かせない仕事があります（{names[pool[0]['id']]}: {missing}）"
+    free = sum(slots(one, heaviest(one, tasks))[1] for one in pool)
+    if free < (1 if setting.spread == "one" else len(tasks)) and all(expected(task.name, "", past) for task in tasks) and (          # 長さの分からない仕事では、早いと言えない
+            better.seconds < now.seconds * WORTH and now.seconds - better.seconds > WORTH_S):
+        return f"ほかの機械は埋まっていて、起こす時間を足しても早く終わります（約 {now.seconds:.0f} 秒 → 約 {better.seconds:.0f} 秒）"
+    return ""
+
+
+def _wakes(machine: Mapping[str, Any], setting: Setting, by: By, need: str = "") -> wake.Answer:
     if machine["awake"]:
         return wake.Answer(True)
-    return wake.judge(wake.Facts(**machine.get("facts") or {}), by.who, by.want, by.way, named=setting.mode == "fixed", allowed=setting.wake)
+    return wake.judge(wake.Facts(**machine.get("facts") or {}), by.who, by.want, by.way, named=setting.mode == "fixed", allowed=setting.wake, need=need)
 
 
 def _among(usable: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting: Setting, *, kind: str, past: Mapping[tuple[str, str], float],

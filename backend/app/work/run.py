@@ -223,6 +223,7 @@ class _Run:
     def __init__(self, report: Report, source: Source, choice: choose.Choice, machines: dict[str, dict[str, Any]], past: store.Past, prepare: Prepares, *,
                  local_only: bool, fail_fast: bool, on_change: OnChange | None, job: Any, allowed: bool, by: choose.By) -> None:
         self.allowed, self.by = allowed, by          # 途中で切れた機械を、もう 1 回起こしてよいか
+        self.need = dict(choice.need)                # ゲームをする機械が要る訳
         self.report, self.source, self.choice, self.machines, self.prepare = report, source, choice, machines, prepare
         self.local_only, self.fail_fast, self.on_change, self.job = local_only, fail_fast, on_change, job
         rows = {row.unit.id: row for row in report.rows}
@@ -298,7 +299,7 @@ class _Run:
                 if len(self.choice.machines) + len(self.choice.standby) > 1:
                     borrowed.link.reconnect_s = LOST_S
                 asleep = not place.machine["awake"]
-                await lenders.ready(borrowed.link, say, owner=_owner(self.report.job_id))
+                await lenders.ready(borrowed.link, say, owner=_owner(self.report.job_id), need=self.need.get(place.id, ""))
                 if asleep:
                     await asyncio.to_thread(places.woke, node)
                     place.machine = await places.one(node)
@@ -363,8 +364,10 @@ class _Run:
         for place in cut:
             if any(self._able(place, row) for row in stuck()):
                 self.again.add(place.id)
-                answer = wake.judge(wake.facts(nodes.get(place.id) or {"id": place.id}), *self.by, allowed=self.allowed)      # 名指しの仕事でも、切れた後に起こすのは自動
+                answer = wake.judge(wake.facts(nodes.get(place.id) or {"id": place.id}), *self.by, allowed=self.allowed,      # 名指しの仕事でも、切れた後に起こすのは自動
+                                    need="途中で切れて、残りの仕事を動かせる機械がほかにありません")
                 if answer.ok:
+                    self.need[place.id] = answer.need
                     self.machines[place.id] = {**place.machine, "awake": False}
                     self._open(place.id)
                     continue

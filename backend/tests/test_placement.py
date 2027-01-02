@@ -49,7 +49,7 @@ AUTO, MANY, ONE = Setting(), Setting(spread="many"), Setting(spread="one")
     ({"awake": False}, {}, "応答しません（この機械から起こす設定はありません）"),
     (ASLEEP, {}, ""),
     (ASLEEP, {"setting": Setting(wake=False)}, "応答がありません（休んでいるか、電源が切れています）。起こさない設定です"),
-    ({**ASLEEP, "rest": "resting", "facts": {"games": True}}, {}, "休んでいます。ゲームをする機械なので、自動では起こしません"),
+    ({**ASLEEP, "rest": "resting", "facts": {"games": True}}, {}, "休んでいます。ゲームをする機械なので、起こすのは、人の待つ仕事がほかの機械では足りないときだけです"),
     ({**ASLEEP, "facts": {"games": True}}, {"setting": Setting(mode="fixed", machines=["pc"])}, ""),                 # 人がこの機械を選んだときは起こす
     ({"facts": {"games": True}}, {}, ""),                                                                            # 起きていれば使う
     ({"tools": {"python": "3.12.3"}}, {"needs": Needs(tools=["node", "python"])}, "node がありません"),

@@ -153,7 +153,7 @@ def _waker(monkeypatch, revive):
     """起こす手段の作り物。呼ばれた回数を数え、revive で立て直す。"""
     calls: list[str] = []
 
-    async def wake(node):
+    async def wake(node, **_):
         calls.append(node["id"])
         if revive is None:
             return {"ok": False, "error": "起きません", "waited_s": 1.0}

@@ -300,11 +300,11 @@ def stood(turn: str) -> dict | None:
     return next((dict(one["answered"]) for one in reversed(_stood) if turn and one["turn"] == turn), None)
 
 
-async def _wake(node: dict) -> dict:
+async def _wake(node: dict, why: str = "") -> dict:
     """起こして待つ。この機械で答えられる依頼は、answer_here で途中で抜けられる。"""
     from app.models_mgmt import node_wake
 
-    by = {"by": _addon.get()} if _addon.get() else {}
+    by = {**({"by": _addon.get()} if _addon.get() else {}), **({"why": why} if why else {})}
     if not _stands.get():
         return await node_wake.wake(node, **by)
     leave = asyncio.get_running_loop().create_future()
@@ -487,18 +487,21 @@ def _useful(node: dict, confidential: bool) -> bool:
     return True
 
 
-async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
+async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False, wanted: dict[str, str] | None = None) -> bool:
     """そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、自動で起こして起きるまで待つ。起きたら True。
     起こしてよいかは placement/wake.py の表。起こしても使えない（守る資料で手元でない・外への送信が止められている）ものも
-    起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。聞けば起こせる機械は _asked に覚える。"""
+    起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。聞けば起こせる機械は _asked に覚える。
+    ゲームをする機械は最後に見て、先の機械を聞いてから起こすなら起こさない。wanted は、機械ごとに使うモデル（model と違うとき）。"""
     if _skipped.get():
         return False                    # 「この機械で今すぐ答える」を押した依頼: 割り当ての列の機械も、もう起こして待たない
     if _background.get():
         # 頻繁な入り切りを避ける: 背景の仕事のためだけには起こさない。次に起きている時か、人が頼んだ時に動く（docs/design-power-and-handover.md 2.2）
         _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
         return False
-    for node in asleep:
-        answer = await asyncio.to_thread(wake.ask, node, asker(), wake.LLM, by=_addon.get())
+    for node in sorted(asleep, key=lambda one: nodes.games(one) is not False):
+        if nodes.games(node) is not False and (held := _asked.get()) is not None and nodes.games(held[0]) is False:
+            break
+        answer = await asyncio.to_thread(wake.ask, node, asker(), wake.LLM, by=_addon.get(), model=(wanted or {}).get(node["id"]) or model)
         if not answer.ok:
             if answer.ask and _asked.get() is None and _useful(node, confidential):
                 _asked.set((node, answer.text))
@@ -507,8 +510,8 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
             continue
         if not _useful(node, confidential):
             continue
-        result = await _wake(node)
-        _record(model=model, chosen=None, skipped=f"{node['id']} を Wake-on-LAN で起こしました" if result["ok"]
+        result = await (_wake(node, answer.need) if answer.need else _wake(node))
+        _record(model=model, chosen=None, skipped=f"{node['id']} を Wake-on-LAN で起こしました{f'（{answer.need}）' if answer.need else ''}"[:200] if result["ok"]
                 else f"{node['id']} を起こせませんでした: {result['error']}"[:200], confidential=confidential)
         if result["ok"]:
             return True
@@ -877,7 +880,8 @@ async def _wake_placed(model: str, usage: str, confidential: bool) -> None:
     起きなければ、割り当ての最後の手段に従う。"""
     waiting = await asyncio.to_thread(_asleep_placed, model, usage)
     if waiting:
-        await wake_asleep(model, waiting, confidential=confidential)
+        wanted = dict(await asyncio.to_thread(placed_target, usage, model))
+        await wake_asleep(model, waiting, confidential=confidential, wanted=wanted)
 
 
 async def _plan_here(model: str, intent: str) -> list[Candidate] | None:
@@ -1060,7 +1064,7 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
             if cand.id not in woken and not cand.spare and (cand.model or not queue) and nodes.is_wakeable(cand.node):
                 woken.add(cand.id)
                 await nodes.probe(cand.node)
-                if nodes.is_available(cand.node) or (nodes.is_wakeable(cand.node) and await wake_asleep(model, [cand.node], confidential=confidential)):
+                if nodes.is_available(cand.node) or (nodes.is_wakeable(cand.node) and await wake_asleep(model, [cand.node], confidential=confidential, wanted={cand.id: cand.model})):
                     queue.insert(0, cand)
                     continue
             _announce_abort(cand, cand.model or model)

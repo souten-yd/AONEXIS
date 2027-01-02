@@ -592,7 +592,8 @@ def _team(look: _Look) -> list[dict[str, Any]]:
         names = [one for one in how.machines if one in look.machines]
         fixed = how.mode == "fixed"
         top = look.machines.get(names[0]) if names else None
-        rouse = wake.judge(wake.facts(nodes.get(top["id"]) or {"id": top["id"]}), wake.PERSON, prefs.wake(), named=fixed, allowed=how.wake) if top and top["state"] == "asleep" else None
+        rouse = wake.judge(wake.facts(nodes.get(top["id"]) or {"id": top["id"]}), wake.PERSON, prefs.wake(), named=fixed, allowed=how.wake,
+                           need="" if any(look.runs(one) for one in names[1:]) else "選んだ機械の中に、起きている機械がほかにありません") if top and top["state"] == "asleep" else None
         ready = top is not None and (top["state"] == "ready" or rouse is not None and (rouse.ok or rouse.code == "ask"))
         said = f"{top['name']}：{top['note'] or '使えません'}" if top and not ready else "選んだ機械の登録がありません" if fixed and not top else ""
         reason = said or (top["note"] if top and top["state"] == "asleep" else "") if fixed else "頼むたびに、空いている機械を選びます"

@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import Sequence
 from typing import Any
 
-from app.models_mgmt import node_router
+from app.models_mgmt import node_router, nodes
 from app.placement import asks, choose, machines, prefs, store, teams
 from app.placement.choose import By, Choice, Task
 from app.placement.store import Past, Setting
@@ -20,6 +20,14 @@ async def pick(kind: str, tasks: Sequence[Any] = (), *, on: Sequence[str] | None
     setting, by = await asyncio.gather(asyncio.to_thread(setting_of, kind), asyncio.to_thread(asker))
     return (choose.choose(rows, list(tasks) or [Task()], changed(setting, on, spread), kind=kind, local_only=local_only, unsendable=unsendable, past=past, by=by),
             {row["id"]: row for row in rows})
+
+
+async def need_of(kind: str, node: dict[str, Any], *, local_only: bool = False) -> str:
+    """もう決まっている機械が、眠っているゲームの機械のとき、そこを起こしてでも要る訳（選ぶときと同じ見方。ほかの機械なら空）。"""
+    if nodes.games(node) is False or nodes.is_available(node):
+        return ""
+    found, _rows = await pick(kind, on=[], local_only=local_only)
+    return found.need.get(node["id"], "")
 
 
 def asker() -> By:

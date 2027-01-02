@@ -126,27 +126,39 @@ def _heavy(usage: str) -> bool:
 
 def _short(payload: dict, local: Candidate) -> bool:
     """この機械では足りないか: 枠が埋まっている、または依頼がこの機械のモデルに収まらない。"""
+    return _free(local) <= 0 or local.node is None and _outgrown(payload)
+
+
+def _outgrown(payload: dict) -> bool:
+    """依頼が、この機械のモデルに収まらないか。"""
     from app.models_mgmt import compaction, gateway
 
-    if _free(local) <= 0:
-        return True
     try:
-        window = compaction.window_of(gateway.resolve_instance("auto")) if local.node is None else 0
+        window = compaction.window_of(gateway.resolve_instance("auto"))
     except Exception:  # noqa: BLE001 - 分からなければ、足りているとみなす（起こさない側）
         return False
     return 0 < window < _room(payload)
 
 
+def _need(payload: dict) -> str:
+    """ゲームをする機械が要る訳。依頼の収まるモデルが、起きている機械に無いときだけ（枠が埋まっているだけでは、待つより早いと言えないので起こさない）。"""
+    if not _outgrown(payload) or any(_may_take(node) and nodes.is_available(node) and any(_fits(payload, node, model) for model in node.get("models") or []) for node in nodes.list_nodes()):
+        return ""
+    return "この長さの頼みが収まるモデルが、起きている機械にありません"
+
+
 def _asleep(payload: dict) -> dict | None:
-    """起こせば使える、休んでいる手元の機械（起こしてよいかの表が許すか、聞けばよい機械で、依頼の収まるモデルを持つ）。起こしてよい機械が先。"""
+    """起こせば使える、休んでいる手元の機械（起こしてよいかの表が許すか、聞けばよい機械で、依頼の収まるモデルを持つ）。起こしてよい機械が先で、
+    ゲームをする機械は、ほかに起こす・聞く機械が無いときだけ。"""
     from app.placement import wake
 
     asleep = [node for node in nodes.list_nodes()
               if node.get("enabled", True) and not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
               and not nodes.is_available(node) and not nodes.state(node["id"]).busy and nodes.is_wakeable(node)
               and any(_fits(payload, node, model) for model in node.get("models") or [])]
-    answers = [(node, wake.ask(node, wake.PERSON, wake.HEAVY)) for node in asleep]
-    return next((node for node, answer in answers if answer.ok), None) or next((node for node, answer in answers if answer.code == "ask"), None)
+    need = _need(payload) if any(nodes.games(node) is not False for node in asleep) else ""
+    answers = [(node, answer) for node in asleep if (answer := wake.ask(node, wake.PERSON, wake.HEAVY, need=need)).ok or answer.code == "ask"]
+    return min(answers, key=lambda row: (nodes.games(row[0]) is not False, not row[1].ok), default=(None, None))[0]
 
 
 def _open(asked: str, usage: str) -> bool:
@@ -240,12 +252,12 @@ async def reach(payload: dict, plan: list[Candidate] | None, *, asked: str, usag
     from app.placement import wake
 
     node = await asyncio.to_thread(lambda: _help(payload, _choose(payload, plan, asked=asked, usage=usage), usage))
-    answer = await asyncio.to_thread(wake.ask, node, wake.PERSON, wake.HEAVY) if node is not None and not node_wake.is_waking(node["id"]) else None
+    answer = await asyncio.to_thread(lambda: wake.ask(node, wake.PERSON, wake.HEAVY, need=_need(payload))) if node is not None and not node_wake.is_waking(node["id"]) else None
     if answer is not None and answer.ask:
         node_router._note_ask(node, answer.text)  # noqa: SLF001 - 聞くだけで、この依頼はこの機械で進める
     elif answer is not None and answer.ok:
-        node_wake.start(node)
-        node_router._record(model=asked or "auto", usage=usage, chosen=None, skipped=f"この機械では足りないので、{node['id']} を裏で起こします")  # noqa: SLF001
+        node_wake.start(node, **({"why": answer.need} if answer.need else {}))
+        node_router._record(model=asked or "auto", usage=usage, chosen=None, skipped=f"{answer.need or 'この機械では足りない'}ので、{node['id']} を裏で起こします")  # noqa: SLF001
     return await asyncio.to_thread(widen, payload, plan, asked=asked, usage=usage)
 
 
