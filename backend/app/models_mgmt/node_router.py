@@ -35,6 +35,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.models_mgmt import node_cache, node_only, nodes, swap_scheduler
+from app.placement import asks, prefs, wake
 
 logger = logging.getLogger("control_deck.models.node_router")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -143,6 +144,8 @@ def _record(**fields: Any) -> None:
 
 
 _background: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_background", default=False)
+_addon: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_addon", default=False)                # Add-on の頼み
+_asked: contextvars.ContextVar[tuple[dict, str] | None] = contextvars.ContextVar("node_router_asked", default=None)      # 人がよいと言えば起こせる (機械, 訳)
 BACKGROUND_USAGES = frozenset({"noesis", "news"})       # 人が待っていない仕事の用途（自動の更新・索引・ニュース）
 
 
@@ -152,6 +155,7 @@ def mark_background(request: Request | None, usage: str = "") -> bool:
 
     quiet = usage in BACKGROUND_USAGES or (request is not None and gateway._is_background(request))  # noqa: SLF001
     _background.set(quiet)
+    _addon.set(usage.split(":")[0] == "addon")
     return quiet
 
 
@@ -178,9 +182,47 @@ def is_background() -> bool:
     return _background.get()
 
 
+def asker() -> str:
+    """いまの LLM の依頼は、だれの頼みか（placement/wake.py の表の行）。"""
+    return wake.BACKGROUND if _background.get() else wake.ADDON if _addon.get() else wake.PERSON
+
+
+def work_for() -> str:
+    """いまのコマンド・Add-on・チームは、だれの頼みか。人が待っていない所から動くのは、人が決めた予約の物だけ。"""
+    return wake.BOOKED if _background.get() else wake.PERSON
+
+
+def may_wake(node: dict) -> bool:
+    """人が頼めば、起こして使う機械か（行き先の見込み・待ちの行・一覧のため。見るだけ）。"""
+    return nodes.is_wakeable(node) and wake.ask(node, wake.PERSON, wake.LLM).ok
+
+
+def _note_ask(node: dict, why: str) -> None:
+    if not _looking.get():
+        asks.wake(node, why, turn=_turn.get())
+
+
+def outside_held(model: str, by: str = "gpu", *, quiet: bool = False) -> HTTPException | None:
+    """家の外（RunPod・クラウド）へ送ってはいけない訳（「家の外の AI」の設定。送ってよければ None）。聞いてからの決まりなら、台帳に問いを残す。
+    人の待っていない仕事は聞けないので、送らない。by は頼んだ道（通しは、同じ道の 1 回だけに効く）。"""
+    gate = prefs.outside_gate()
+    if not gate or gate == "ask" and not _background.get() and asks.passes(model, by, _turn.get()):
+        return None
+    if gate == "never":
+        return HTTPException(status_code=403, detail="「家の外の AI」を使わない設定です")
+    if quiet or _looking.get() or _background.get():
+        return HTTPException(status_code=503, detail="家の外の AI は、人に聞いてから使う設定です。この仕事では聞けないので、送りません")
+    return HTTPException(status_code=409, detail=asks.detail("家の外の AI へ送る前に聞く設定です。画面の問いに「はい」と答えてから、もう一度送ってください", asks.outside(model, by, turn=_turn.get())))
+
+
 def unattended() -> contextvars.Token:
     """この先の LLM の依頼は、人が待っていない（予約・出来事で始まったワークフローなど）。戻すときは token を _background.reset へ。"""
     return _background.set(True)
+
+
+def attend(someone: bool) -> None:
+    """この task の仕事を、人が待っているか。"""
+    _background.set(not someone)
 
 
 def stands_in(usage: str, *, api: bool = False) -> bool:
@@ -347,7 +389,7 @@ def standing(model: str, usage: str = "", *, sure: bool = True) -> dict | None:
     if node is None or any(nodes.is_available(n) for n in nodes.nodes_serving(model)):
         return None
     left = bool(_turn.get()) and _turn.get() in _left
-    if sure and not left and (node_wake.is_waking(node["id"]) or (nodes.is_wakeable(node) and node_wake.wakes_on_use(node))):
+    if sure and not left and (node_wake.is_waking(node["id"]) or may_wake(node)):
         return None                     # 起こして使う
     if _background.get() or not stands_in(usage or usage_placement.current_usage()):
         return None
@@ -425,11 +467,12 @@ def settle_stand(request: Any, answered: Candidate | None, model: str) -> None:
 
 
 def _wakes(node: dict, *, confidential: bool = False) -> bool:
-    """この依頼のために起こしてよい機械か（自動で起こす設定が入・直前に失敗していない・起こした後に使える）。"""
-    from app.models_mgmt import node_wake
+    """この依頼のために起こしてよい機械か（起こしてよいかの表と、起こした後に使えるか）。"""
+    return wake.ask(node, asker(), wake.LLM).ok and _useful(node, confidential)
 
-    if not node_wake.wakes_on_use(node):
-        return False
+
+def _useful(node: dict, confidential: bool) -> bool:
+    """起きれば、この依頼に使える機械か。"""
     if nodes.is_hand(node):
         return True
     if confidential:
@@ -445,10 +488,8 @@ def _wakes(node: dict, *, confidential: bool = False) -> bool:
 
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
     """そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、自動で起こして起きるまで待つ。起きたら True。
-    起こすのは power.auto_wake が入のノードだけ。起きる見込みが無い（直前に失敗・守る資料で手元でない・外への送信が止められている）ものは
-    起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。"""
-    from app.models_mgmt import node_wake
-
+    起こしてよいかは placement/wake.py の表。起こしても使えない（守る資料で手元でない・外への送信が止められている）ものも
+    起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。聞けば起こせる機械は _asked に覚える。"""
     if _skipped.get():
         return False                    # 「この機械で今すぐ答える」を押した依頼: 割り当ての列の機械も、もう起こして待たない
     if _background.get():
@@ -456,7 +497,14 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
         _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
         return False
     for node in asleep:
-        if not _wakes(node, confidential=confidential):
+        answer = await asyncio.to_thread(wake.ask, node, asker(), wake.LLM)
+        if not answer.ok:
+            if answer.ask and _asked.get() is None and _useful(node, confidential):
+                _asked.set((node, answer.text))
+                if answer.code == "ask":            # 手元で続けられるときも、聞いておく（起きれば、次の依頼から使う）
+                    _note_ask(node, answer.text)
+            continue
+        if not _useful(node, confidential):
             continue
         result = await _wake(node)
         _record(model=model, chosen=None, skipped=f"{node['id']} を Wake-on-LAN で起こしました" if result["ok"]
@@ -536,6 +584,8 @@ def _placed_candidate(item: dict, model: str, confidential: bool, data_class: st
         from app.models_mgmt import runpod, runpod_auto
         from app.security.offline import ensure_external_allowed
 
+        if runpod.is_runpod_node(node) and (held := outside_held(target)) is not None:
+            return None, f"機械 {name} は家の外の機械です（{held.detail if isinstance(held.detail, str) else held.detail['message']}）", held.status_code, seen
         if runpod.requires_class(node) and not runpod_auto.is_public(data_class):
             return None, f"機械 {name} は外部の GPU です。資料の区分が分からない要求は回しません", 403, seen
         try:
@@ -586,10 +636,10 @@ def placed_target(usage: str, model: str) -> list[tuple[str, str]]:
 def destination(model: str, usage: str = "") -> tuple[dict, str] | None:
     """この依頼が行く見込みの (別の機械のノード, そこでのモデル名)。この機械で動くなら None。振り分けはせず、記録も残さない。
     文脈の長さ・画像の可否・待ちの表示・下ごしらえが、行き先のモデルで決まるようにするため。眠っていても、使うと起こす機械は行き先に数える。"""
-    from app.models_mgmt import gateway, machine_ledger, node_wake, usage_placement
+    from app.models_mgmt import gateway, machine_ledger, usage_placement
 
-    def ready(node: dict | None, wake: bool = True) -> bool:
-        return node is not None and (nodes.is_available(node) or (wake and nodes.is_wakeable(node) and node_wake.wakes_on_use(node)))
+    def ready(node: dict | None, rouse: bool = True) -> bool:
+        return node is not None and (nodes.is_available(node) or (rouse and may_wake(node)))
 
     def meets(item: dict, node: dict) -> bool:          # 条件は、振り分け（_placed_candidate）と同じ台帳の判定で
         ledger = machine_ledger.entry(node["id"]) if item["when"] else None
@@ -641,7 +691,7 @@ def _plan_placed(model: str, intent: str, confidential: bool, data_class: str, p
         return None
     cands: list[Candidate] = []
     log: list[dict] = []
-    denied = ""
+    denied, held = "", None
     only_there = last == "auto" and elsewhere(named)
     for item in chain:
         cand, reason, status, seen = _placed_candidate(item, named, confidential, data_class)
@@ -654,6 +704,8 @@ def _plan_placed(model: str, intent: str, confidential: bool, data_class: str, p
                 cands.append(cand)
         elif status == 403:
             denied = reason
+        elif status == 409:              # 家の外へ送る前に聞く決まり。ほかの機械で続けられなければ、聞く
+            held = outside_held(_placed_model(item, nodes.get(item["node"]) or {}, named))
     rest: list[Candidate] = []
     failure: HTTPException | None = None
     if last == "auto":
@@ -675,8 +727,8 @@ def _plan_placed(model: str, intent: str, confidential: bool, data_class: str, p
         if denied and confidential:
             _audit_log.warning("audit action=gateway.usage_placement_denied model=%s result=denied", model[:120])
             raise HTTPException(status_code=403, detail=f"{denied}（用途の割り当て）")
-        if failure is not None:
-            raise failure
+        if held is not None or failure is not None:
+            raise held or failure
         reasons = " / ".join(e["reason"] for e in log if e["reason"]) or "候補がありません"
         tail = "。この PC へは回しません（用途の割り当て）。あとで再試行してください" if last == "wait" else "（用途の割り当て: 断る）"
         raise HTTPException(status_code=503, detail=f"{reasons}{tail}", headers={"Retry-After": "30"} if last == "wait" else None)
@@ -720,7 +772,7 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
     cands = [_remote_candidate(n, model) if role == "llm" else _remote_role_candidate(n)
              for n in serving if nodes.is_available(n)]
     excluded_unhealthy = len(serving) - len(cands)
-    class_blocked = False
+    class_blocked, held = False, None
     if confidential:
         cands = [c for c in cands if c.hand]
     else:
@@ -737,6 +789,8 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
             if runpod.requires_class(c.node or {}) and not runpod_auto.is_public(data_class):
                 class_blocked = True          # 区分が分からない要求は RunPod へ回さない
                 continue
+            if runpod.is_runpod_node(c.node or {}) and (held := outside_held(model, quiet=role != "llm" or local is not None)) is not None:
+                continue
             try:
                 ensure_external_allowed("外部のノードへの LLM 送信")
             except Exception:  # noqa: BLE001 - 止められたら候補から外す
@@ -749,6 +803,8 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
         if not _looking.get():
             _audit_log.warning("audit action=gateway.runpod_class_unknown model=%s result=denied", model[:120])
         raise HTTPException(status_code=403, detail="資料の区分が分からないので RunPod（外部の GPU）へは回しません。送ってよい区分（public・open・dev）を付けるか、手元のモデルを使ってください")
+    if not cands and held is not None:
+        raise held
     if not cands:
         blocked = next((n for n in serving if n.get("provider")), None)
         if blocked is not None and not confidential:
@@ -844,6 +900,7 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
     （ゲートウェイと Add-on 用 AI が同じ入口を使う）。他のノード・手元が使えるなら plan_sync が先にそちらへ振るので、起こすのは最後の手段。
     用途の割り当てが指す機械だけは、眠っていれば先に起こす。here = 別の機械から回ってきた依頼（この機械の中だけで動かす）。asked = 「自動」を読み替える前の名前。"""
     named = asked or model
+    _asked.set(None)
     if here:
         return await _plan_here(model, intent)
     if await asyncio.to_thread(nodes.list_nodes):
@@ -860,7 +917,11 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
                 raise HTTPException(status_code=503, detail=fetching["message"],
                                     headers={"Retry-After": "30", "X-Model-Fetch": fetching["state"], "X-Model-Fetch-Node": fetching["node"]}) from exc
         if not asleep or not await wake_asleep(wake_model, asleep, confidential=confidential):
-            raise
+            question = _asked.get()
+            if question is None or _stands.get() and isinstance(exc, MachineDown):          # この機械が代わりに答える依頼は、止めない
+                raise
+            node, why = question
+            raise HTTPException(status_code=409, detail=asks.detail(f"{node['name']}: {why}。{asks.HOW}", asks.wake(node, why, turn=_turn.get()))) from exc
         return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
 
 

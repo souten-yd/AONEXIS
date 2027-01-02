@@ -575,7 +575,7 @@ def test_nothing_keeps_running_afterwards(farm):
 
 def test_a_sleeping_gaming_machine_is_woken_only_by_name(farm, monkeypatch):
     """目的: ゲームをする機械が寝ていて「自動で起こす」が切なら、たくさんの仕事でも自動では起こさない。人が選んだとき・「自動で起こす」が入のときは起こす。
-    評価: 同じ寝ている機械で、切・名指し・入を比べ、候補に残るかと外した理由を見る。対象: machines._node の by_hand・choose._refusal。根拠: 1 節の wake。"""
+    評価: 同じ寝ている機械で、切・名指し・入を比べ、候補に残るかと外した理由を見る。対象: machines._node の facts・wake._before（設定を選ぶ前の行）。根拠: 1 節の wake。"""
     from app.models_mgmt import nodes
     from app.placement import choose
     from app.placement.store import Setting
@@ -593,9 +593,10 @@ def test_a_sleeping_gaming_machine_is_woken_only_by_name(farm, monkeypatch):
 
     many = Setting(spread="many")
     assert asked(many, games=False, auto=False) == (True, "")
-    assert asked(many, games=None, auto=False) == (True, "")                     # まだ確かめていない機械は、今までどおり
+    held, why = asked(many, games=None, auto=False)                              # まだ確かめていない機械は、ゲームをする機械と同じに扱う
+    assert not held and "まだ確かめていない" in why
     assert asked(many, games=True, auto=True) == (True, "")
-    assert asked(many, games=True, auto=False) == (False, "寝ています（ゲームをする機械なので、自動では起こしません）")
+    assert asked(many, games=True, auto=False) == (False, "応答がありません（休んでいるか、電源が切れています）。ゲームをする機械なので、自動では起こしません")
     assert asked(Setting(mode="fixed", machines=["pc"]), games=True, auto=False) == (True, "")
 
 
@@ -605,6 +606,7 @@ def test_a_sleeping_machine_is_woken_only_when_used(farm, monkeypatch):
     from app.models_mgmt import node_wake, nodes
 
     pc = farm.add("pc", power=WAKE)
+    nodes.remember("pc", "games", False)
     pc.down = True
     farm.client.portal.call(nodes.probe, nodes.get("pc"))
     shown = farm.client.portal.call(farm.machines)["pc"]

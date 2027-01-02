@@ -7,7 +7,7 @@
 - 送った後は、ノードの健康確認（nodes.probe = /v1/models と /health）が通るまで待つ。上限（power.wake_timeout_s）を過ぎたら理由つきで失敗。
   待つ間にパケットを一定間隔で送り直す（取りこぼし対策）。
 - 同じノードを同時に何度も起こさない（実行中の 1 本へ合流）。失敗した直後は自動の起こしを一定時間やめる（要求のたびに待たせない）。手動は常に可。
-- 振り分けから起こすのは power.auto_wake が入のときだけ（node_router.wake_asleep）。
+- ここは起こすだけ。起こしてよいか（だれの頼みか・設定・1 日の回数・直前の失敗）は、placement/wake.py の表 1 つが決める。
 
 ## 家のハブ（wake=homehub。2026-12-19）
 - QnapHomeHub の SwitchBot が電源ボタンを押して起こす（切った状態・眠った状態から。Wi-Fi だけの機械向け）。通信は homehub.py。
@@ -40,6 +40,7 @@ import psutil
 
 from app.elapsed import since
 from app.models_mgmt import node_ops, nodes
+from app.power import policy
 
 _audit_log = logging.getLogger("control_deck.audit")
 logger = logging.getLogger(__name__)
@@ -234,11 +235,6 @@ async def _settle(node_id: str, node: dict) -> None:
     await asyncio.sleep(SETTLE_S)
 
 
-def wakes_on_use(node: dict) -> bool:
-    """使おうとしたら自動で起こす機械か（自動で起こす設定が入で、直前に失敗していない）。"""
-    return bool(nodes.normalize_power(None, node.get("power"))["auto_wake"]) and not backing_off(node["id"])
-
-
 def seconds_text(node: dict) -> str:
     """起きるまでの目安。前に起こした時の秒数があればそれ、無ければ待つ上限。"""
     seen = int(node.get("wake_seconds") or 0)
@@ -246,13 +242,6 @@ def seconds_text(node: dict) -> str:
         left = seen - (time.monotonic() - _started.get(node["id"], time.monotonic()))
         return f"あと約 {max(10, -(-int(left) // 10) * 10)} 秒"
     return f"約 {seen} 秒" if seen else f"最大 {nodes.normalize_power(None, node.get('power'))['wake_timeout_s']} 秒"
-
-
-def sleep_note(node: dict) -> str:
-    """眠っている機械のモデルに添える一言。"""
-    if wakes_on_use(node) or is_waking(node["id"]):
-        return f"眠っています。使うと起こします（{seconds_text(node)}）"
-    return "眠っています。起こせませんでした（しばらくして、もう一度試します）" if backing_off(node["id"]) else "眠っています。自動で起こす設定が切です（設定 → モデル → 別の機械 で起こせます）"
 
 
 async def _alive(node: dict) -> bool:
@@ -284,6 +273,8 @@ async def _wait_up(result: dict[str, Any], node: dict, deadline: float, started:
 def _finish(node: dict, result: dict[str, Any]) -> None:
     """起こした結果を機械の覚えに残し、人に知らせる。"""
     node_id, at_once = node["id"], result.pop("at_once", False)
+    if result["method"] not in ("", "none"):         # 合図を送ったか、ボタンを押した。どの道で頼まれた回も、ここで 1 回だけ数える
+        nodes.remember(node_id, "wake_tries", [*policy.today((nodes.get(node_id) or {}).get("wake_tries"), time.time()), round(time.time(), 1)])
     fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
     if fails:
         _failed_until[node_id] = time.monotonic() + _backoff(fails)

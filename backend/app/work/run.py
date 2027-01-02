@@ -27,10 +27,11 @@ from app.addons import remote as lenders
 from app.addons.remote import RemoteError
 from app.commander.team_git import GitError
 from app.config import data_dir
+from app.jobs import service as jobs
 from app.jsonfile import write_json
 from app.models_mgmt import nodes
 from app.models_mgmt.nodes import LOCAL_ID
-from app.placement import choose, machines as places, pick, store
+from app.placement import asks, choose, machines as places, pick, store
 from app.security import keystore, offline
 from app.work.remote import Borrowed, Full, plain
 from app.work.source import Source
@@ -56,7 +57,18 @@ Prepares = Sequence[Prepare] | Mapping[str, Sequence[Prepare]]
 
 
 class WorkError(ValueError):
-    """始められない（作業場所を用意できない・使える機械が無い）。文は画面に出せる。"""
+    """始められない（作業場所を用意できない・使える機械が無い）。文は画面に出せる。ask は、起こしてよいか聞く問い（あれば。答えてから、もう一度頼む）。"""
+
+    def __init__(self, message: str, ask: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.ask = ask
+
+
+def refused(found: choose.Choice, questions: list[dict[str, Any]]) -> WorkError:
+    """使える機械が無いときの断り（どの頼み方でも同じ形）。"""
+    if questions:
+        return WorkError(f"{found.why}。{asks.HOW}", questions[0])
+    return WorkError(f"{found.why}。設定の「仕事の配り方」で直せます" if found.refused else found.why)
 
 
 @dataclass
@@ -147,8 +159,9 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
         choice, rows = await pick.pick(kind, units, on=machines, spread=spread, local_only=local_only, unsendable=refusal, past=past, fresh=True)
         report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out, job_id=job_id or str(getattr(job, "id", "")),
                         refused=[{"machine": one, "name": rows[one]["name"] if one in rows else one, "reason": why} for one, why in choice.refused.items()])
+        questions = pick.questions(choice, rows, _owner(report.job_id))
         if not choice.machines:
-            raise WorkError(f"{choice.why}。設定の「仕事の配り方」で直せます" if choice.refused else choice.why)
+            raise refused(choice, questions)
         await _Run(report, source, choice, rows, past, prepare, local_only=local_only, fail_fast=fail_fast, on_change=on_change, job=job).go()
         return report
     except WorkError:
@@ -156,6 +169,11 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
         raise
     finally:
         await asyncio.to_thread(source.close)
+
+
+def _owner(job_id: str) -> int | None:
+    job = jobs.get(job_id) if job_id else None
+    return job.owner_user_id if job is not None else None
 
 
 class _Place:
@@ -275,7 +293,7 @@ class _Run:
                 if len(self.choice.machines) + len(self.choice.standby) > 1:
                     borrowed.link.reconnect_s = LOST_S
                 asleep = not place.machine["awake"]
-                await lenders.ready(borrowed.link, say)
+                await lenders.ready(borrowed.link, say, owner=_owner(self.report.job_id))
                 if asleep:
                     await asyncio.to_thread(places.woke, node)
                     place.machine = await places.one(node)

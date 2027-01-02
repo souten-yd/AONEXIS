@@ -131,14 +131,14 @@ def test_every_pin_can_be_put_back_the_way_it_says(admin_client, rows, monkeypat
     dev.include_router(opencode, prefix="/api/v1")
     dev = TestClient(dev, cookies=admin_client.cookies)
 
-    assert [row["id"] for row in admin_client.get(f"{URL}/pins").json()["pins"]] == []
+    had = [row["id"] for row in admin_client.get(f"{URL}/pins").json()["pins"]]          # 同じ DB の前の試験が残した物（チームの機械など）
     usage_placement.set_chain("other", [{"node": "pc", "model": "", "when": []}], "wait")
     usage_placement.set_chain("opencode", [], "local")
     store.put("run", Setting(mode="fixed", machines=["pc"], wake=False))
     nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "keep_asleep": True}})
     nodes.set_chat_main("pc")
     provider.save_workflow({"child_mode": "auto"})
-    found = {row["id"]: row for row in admin_client.get(f"{URL}/pins").json()["pins"]}
+    found = {row["id"]: row for row in admin_client.get(f"{URL}/pins").json()["pins"] if row["id"] not in had}
     assert set(found) == {"llm", "usage:opencode", "kind:run", "keep-asleep:pc", "chat-main", "child-model"}
     assert "推論 PC" in found["llm"]["text"] and "「そのほか（既定）」の指定に従います" in found["usage:opencode"]["text"] and "寝ている機械を起こしません" in found["kind:run"]["text"]
     for ident, row in found.items():
@@ -146,7 +146,7 @@ def test_every_pin_can_be_put_back_the_way_it_says(admin_client, rows, monkeypat
         answer = (dev if ident == "child-model" else admin_client).request(row["reset"]["method"], f"/api/v1{row['reset']['path']}", json=row["reset"]["body"], headers=CSRF_HEADERS)
         assert answer.status_code == 200, (ident, answer.text)
         assert ident not in [one["id"] for one in admin_client.get(f"{URL}/pins").json()["pins"]]
-    assert admin_client.get(f"{URL}/pins").json()["pins"] == []
+    assert [row["id"] for row in admin_client.get(f"{URL}/pins").json()["pins"]] == had
 
 
 def test_a_question_is_answered_by_its_owner_and_lets_one_turn_through(admin_client, ways, monkeypatch):

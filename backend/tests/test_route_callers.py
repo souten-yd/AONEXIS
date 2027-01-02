@@ -118,6 +118,11 @@ UNCALLED = {
     "POST /workflow-runner/executions/{execution_id}/approval": "画面なし: 実行だけの権限の人が人の確認に答える口（編集者の口は /workflow-executions/{id}/approve）",
     "POST /workflows/{workflow_id}/dry-run": "外: Add-on の E2E の台本が使う（契約）",
     "PUT /workflows/{workflow_id}/test-cases/{case_id}": "画面なし: 試しの入力を直す唯一の口",
+    "GET /placement/asks": "画面はまだ: 段 2 の画面（まかせ方・自分で決めた物・聞く帯）が呼ぶ。出来たら消す",
+    "POST /placement/asks/{ask_id}": "画面はまだ: 段 2 の画面（まかせ方・自分で決めた物・聞く帯）が呼ぶ。出来たら消す",
+    "GET /placement/pins": "画面はまだ: 段 2 の画面（まかせ方・自分で決めた物・聞く帯）が呼ぶ。出来たら消す",
+    "GET /placement/prefs": "画面はまだ: 段 2 の画面（まかせ方・自分で決めた物・聞く帯）が呼ぶ。出来たら消す",
+    "PUT /placement/prefs": "画面はまだ: 段 2 の画面（まかせ方・自分で決めた物・聞く帯）が呼ぶ。出来たら消す",
 }
 
 

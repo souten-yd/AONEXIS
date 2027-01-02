@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import secrets
 import threading
 import time
@@ -15,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 CODE = "needs_ask"
+HOW = "起こしてよければ、画面の問いに「はい」と答えるか「起こす」を押してから、もう一度頼んでください"
 EXPIRES_S = 600.0
 PASS_S = 1800.0
 MOST = 50
@@ -90,6 +92,15 @@ def shown(ask: Ask) -> dict[str, Any]:
 def detail(message: str, ask: dict[str, Any]) -> dict[str, Any]:
     """HTTP の断りの中身（どの頼み方でも同じ形）。error は OpenAI の形の呼び手のため。"""
     return {"code": CODE, "message": message, "ask": ask, "error": {"code": CODE, "type": CODE, "message": message, "ask": ask}}
+
+
+def said(body: Any) -> str:
+    """ゲートウェイの断りの本文が needs_ask なら、その文（JSON のまま画面に出さないため）。"""
+    try:
+        detail = json.loads(body).get("detail")
+        return str(detail["message"]) if detail["code"] == CODE else ""
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return ""
 
 
 def listing(user_id: int, *, everyone: bool) -> list[dict[str, Any]]:

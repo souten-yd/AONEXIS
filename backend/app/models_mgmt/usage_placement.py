@@ -295,7 +295,12 @@ def move_here(node_id: str) -> list[str]:
 
 
 def _wake_when_used(chain: list[dict], before: set[str]) -> None:
-    """新しく選んだ機械は、寝ていたら起こして使う（選んだのに、寝ていると失敗する形にしない）。後から機械の設定で切れる。"""
+    """新しく選んだ機械は、寝ていたら起こして使う（選んだのに、寝ていると失敗する形にしない）。後から機械の設定で切れる。
+    「休んでいる機械」を選んだ後は、そちらだけに従う（ここで入れると、Add-on の頼みで起こす許しまで広がる）。"""
+    from app.placement import prefs
+
+    if prefs.wake() is not None:
+        return
     for item in chain:
         node = nodes.get(item["node"])
         if node is None or item["node"] in before or item["when"] or not nodes.can_wake(nodes.view(node)["power"]):
@@ -326,10 +331,10 @@ def listing() -> dict:
         addons = []
 
     def sleep_note(node_id: str) -> str:
-        from app.models_mgmt import node_wake
+        from app.placement import wake
 
         node = nodes.get(node_id)
-        return node_wake.sleep_note(node) if node and nodes.is_wakeable(node) else ""
+        return wake.note(node) if node and nodes.is_wakeable(node) else ""
 
     def row_of(key: str) -> dict:
         row = rows.get(key) or {"chain": [], "last": "auto"}

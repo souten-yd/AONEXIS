@@ -95,6 +95,10 @@ async def ensure_for_request(model: str, data_class: str) -> str:
         _audit_log.warning("audit action=runpod.auto.refused model=%s reason=%s result=denied", model[:120], "protected" if is_protected(data_class) else "unknown_class")
         raise HTTPException(status_code=403, detail=f"{why}ので、モデル {model} は RunPod へ回せません。手元のモデルを選ぶか、"
                                                     "送ってよい区分（public・open・dev）を付けて依頼してください")
+    from app.models_mgmt import node_router
+
+    if (held := await asyncio.to_thread(node_router.outside_held, model)) is not None:          # 「家の外の AI」の設定（聞いてから・使わない）
+        raise held
     if any(runpod.is_runpod_node(n) for n in serving):
         await _wait_pending(serving)
         return "ready"

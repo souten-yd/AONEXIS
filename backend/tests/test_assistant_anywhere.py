@@ -785,13 +785,14 @@ def test_a_long_chat_is_folded_for_the_window_of_the_stand_in(mac, peers):
 
 
 def test_heavy_wakes_stop_at_the_daily_limit(mac, peers, monkeypatch):
-    """評価: 重い仕事の裏起こしは、Add-on の印で起こすときと同じ 1 日の回数（wants.PER_DAY）まで。起こしている最中は数えない。"""
-    from app.addons import wants
+    """評価: 重い仕事の裏起こしは、その機械を起こす 1 日の回数（どの道の頼みも数える 1 本）まで。"""
+    from app.placement import wake
+    from app.power import policy
 
-    peer = peers()
-    node = _join(peer, power=AUTO_WAKE)
-    nodes.put_raw_setting(wants.KEPT, None)
-    try:
-        assert [wants.spend("llm", node) for _ in range(wants.PER_DAY + 1)] == [True] * wants.PER_DAY + [False]
-    finally:
-        nodes.put_raw_setting(wants.KEPT, None)
+    node = _join(peers(), power=AUTO_WAKE)
+
+    def may(tried):
+        nodes.remember(node["id"], "wake_tries", [time.time() - 60.0] * tried)
+        return wake.ask(nodes.get(node["id"]), wake.PERSON, wake.HEAVY)
+
+    assert may(policy.DAILY_LIMIT - 1).ok and may(policy.DAILY_LIMIT).code == "limit"

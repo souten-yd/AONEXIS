@@ -36,7 +36,7 @@ class Facts(NamedTuple):
     games: bool | None = False         # ゲームをする機械か（None = まだ分からない）
     auto: bool = False                 # 機械ごとの「寝ていたら自動で起こす」
     kept: bool = False                 # 機械ごとの「この機械は自動で起こさない」
-    count: int = 0                     # この 24 時間に起こした回数
+    count: int = 0                     # この 24 時間に起こそうとした回数
 
 
 class Answer(NamedTuple):
@@ -52,7 +52,7 @@ class Answer(NamedTuple):
 def facts(node: dict[str, Any]) -> Facts:
     power = nodes.normalize_power(None, node.get("power"))
     return Facts(nodes.can_wake(power), node_wake.is_waking(node["id"]), node_wake.backing_off(node["id"]), nodes.games(node),
-                 power["auto_wake"], power["keep_asleep"], policy.wakes(node.get("power_log"), time.time()))
+                 power["auto_wake"], power["keep_asleep"], len(policy.today(node.get("wake_tries"), time.time())))
 
 
 def judge(one: Facts, who: str, want: str | None, way: str = WORK, *, named: bool = False, allowed: bool = True) -> Answer:
@@ -83,19 +83,27 @@ def _now(one: Facts, who: str, want: str) -> str:
 
 def _before(one: Facts, who: str, way: str, named: bool, allowed: bool) -> str:
     """設定を選ぶ前の決まり。"""
+    gaming = "" if one.games is False else "games" if one.games else "unsure"
     if way == BORROW:
         return ""
+    if not allowed:
+        return "never"
+    if way == WORK:
+        return "" if named or one.auto else gaming
     if who == BACKGROUND:
         return "background"
-    if way == WORK and not allowed:
-        return "never"
-    if way != WORK and not one.auto:
-        return "off"
-    if one.games is not False and not named and (way == WANT or way == HEAVY and one.games or way == WORK and not one.auto):
-        return "games" if one.games else "unsure"
-    return ""
+    if gaming == "games" and way in (HEAVY, WANT) or gaming == "unsure" and way == WANT and not named:
+        return gaming
+    return "" if one.auto else "off"
 
 
 def ask(node: dict[str, Any], who: str, way: str = WORK, *, named: bool = False) -> Answer:
     """機械 1 台について、いまの設定で聞く。"""
     return judge(facts(node), who, prefs.wake(), way, named=named)
+
+
+def note(node: dict[str, Any]) -> str:
+    """休んでいる機械の様子と、人が使うとどうなるかの一言（モデルの一覧・ホーム・早見表）。"""
+    answer = ask(node, PERSON, LLM)
+    then = f"{node_words.WAKES}（{node_wake.seconds_text(node)}）" if answer.ok else node_words.ASKS if answer.code == "ask" else answer.text
+    return node_words.say(node_words.rest(node, nodes.state(node["id"]).answered_at), then)

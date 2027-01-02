@@ -46,9 +46,10 @@ def auto_sleeps(log: list[dict] | None, now: float) -> int:
     return sum(1 for row in _rows(log) if row["what"] == "sleep" and row.get("by") == "auto" and since(row["at"], now) < DAY_S)
 
 
-def wakes(log: list[dict] | None, now: float) -> int:
-    """直近 24 時間に、この AONEXIS が起こした回数（人が押した回も）。起こしてよいか（placement/wake.py）の上限は、休ませる回数と同じ DAILY_LIMIT。"""
-    return sum(1 for row in _rows(log) if row["what"] == "wake" and since(row["at"], now) < DAY_S)
+def today(times: list[float] | None, now: float) -> list[float]:
+    """起こそうとした時刻の並びのうち、直近 24 時間の物（起きなかった回・人が押した回も入る。node_wake が機械の覚え wake_tries に書く）。
+    起こしてよいか（placement/wake.py）の上限は、休ませる回数と同じ DAILY_LIMIT。"""
+    return [float(at) for at in times or [] if isinstance(at, (int, float)) and since(at, now) < DAY_S]
 
 
 def early_wakes(log: list[dict] | None, now: float) -> int:

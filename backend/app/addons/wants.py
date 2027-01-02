@@ -4,10 +4,10 @@ Add-on は `GET /health` の応答に見出し `X-Control-Deck-Wants: compute <�
 推論ノードの見張り（node_ops.idle_tick。健康確認のたび）が tick() で起こす。常駐の仕事は足さない。
 - 信じるのは、この機械で動く・有効な・`compute.wake` を許された Add-on の印だけ。控えの間は何もしない。
 - 起こす機械は、仕事の配り方の「頼まれたコマンド」（placement の run）で選ぶ。ゲームをする機械と、「寝ていたら自動で起こす」が切の機械は選ばない。
-  起こし方は node_wake のまま。起こす前に 1 回確かめ、応答した機械には何も送らない。
+  起こしてよいかは placement/wake.py の表（ADDON の行）、起こし方は node_wake のまま。起こす前に 1 回確かめ、応答した機械には何も送らない。
 - するのは起こすだけ。眠らせないのは、起きてから 20 分の下限（power/policy.py）と、相手の機械が言う使用中（node_ops.in_use）に任せる。
 - 上限: 印（Add-on と語の組）1 つにつき、起こせてから EVERY_S に 1 回。起こせなかった回はここに数えず、node_wake の控えに任せる。
-  語を替え続けても、起こせなくても、Add-on 1 つで 1 日 PER_DAY 回まで。その機械を自動で眠らせてよい回数を使い切っていたら起こさない。
+  語を替え続けても、起こせなくても、その機械を起こす 1 日の回数（どの道の頼みも数える 1 本）まで。
 - 起こした時刻と知らせた理由は nodes.json の settings（KEPT）に残し、再起動しても数え続ける。起こせたかは機械の覚え（power_log・wake_failed_at）で見る。
 """
 from __future__ import annotations
@@ -31,15 +31,11 @@ HEADER = "X-Control-Deck-Wants"
 CAPABILITY = "compute.wake"
 KEPT = "compute_wants"
 EVERY_S = 6 * 3600.0
-PER_DAY = 4                    # 1 つの印が出続けたときの回数（24 時間 ÷ EVERY_S）と同じ
 HEARD_S = 300.0                # 健康確認が一時失敗しても、印が出ているとみなす長さ（health.py の確認の間隔は最長 120 秒）
 RETRY_S = 300.0                # 次に機械を見るまで（見るたびに機械へ問い合わせるため）
 NOWHERE_S = 1800.0             # 使える機械が無いのがこれだけ続いたら知らせる（使用中・再起動は、待てば終わる）
 REFRESH_S = 3600.0             # 印が出ている間、覚えを新しくしておく間隔
 _FORM = re.compile(r"compute ([A-Za-z0-9][A-Za-z0-9._:/-]{0,39})")
-GAMES = "ゲームをする機械なので、Add-on の頼みでは起こしません"
-UNSURE = "ゲームをする機械かを、まだ確かめていません（その機械の AONEXIS を更新して 1 度つなぐか、「頼まれたコマンド」の機械に選んでください）"
-AUTO_OFF = "自動で起こす設定が切です（設定 → モデル → 別の機械 の「寝ていたら自動で起こす」）"
 
 
 class Mark(NamedTuple):
@@ -119,16 +115,6 @@ def _found(addon_id: str) -> None:
         _change(addon_id, told=[code for code in told if code != "nowhere"])
 
 
-def spend(who: str, node: dict) -> bool:
-    """人が名指ししていない起こし方の 1 回を、1 日の回数に数える（Add-on の印と同じ記録・同じ上限 PER_DAY と、眠らせた回数の上限）。
-    上限なら数えずに False。who は記録の名前（Add-on の id と重ならない物。重い仕事の裏起こしは "llm"）。"""
-    starts = _starts(_row(who))
-    if len(starts) >= PER_DAY or policy.auto_sleeps(node.get("power_log"), _clock()) >= policy.DAILY_LIMIT:
-        return False
-    _change(who, starts=[*starts, {"at": round(_clock(), 1), "word": "", "node": node["id"]}])
-    return True
-
-
 # ---- 起こす（node_ops.idle_tick から）
 async def tick() -> None:
     if not _marks:
@@ -147,6 +133,7 @@ async def tick() -> None:
 
 async def _answer(mark: Mark) -> None:
     from app.models_mgmt import node_wake
+    from app.placement import store, wake
 
     if _tick_clock() < _retry.get(mark.addon, 0.0):
         return
@@ -177,13 +164,10 @@ async def _answer(mark: Mark) -> None:
     if awake:
         await asyncio.to_thread(_found, mark.addon)
         return
-    if await asyncio.to_thread(node_wake.backing_off, node["id"]):      # さっき起こせなかった。知らせは node_wake がもう出している
-        return
-    if len(starts) >= PER_DAY:
-        await asyncio.to_thread(_tell, mark, "day", f"この 24 時間に {PER_DAY} 回起こそうとしたので（起こせなかった回も数えます）、しばらく起こしません")
-        return
-    if policy.auto_sleeps(node.get("power_log"), _clock()) >= policy.DAILY_LIMIT:
-        await asyncio.to_thread(_tell, mark, "sleeps", f"{node['name']} は、この 24 時間に {policy.DAILY_LIMIT} 回眠らせたので起こしません（機械を傷めないため）", node)
+    answer = await asyncio.to_thread(lambda: wake.ask(nodes.get(node["id"]) or node, wake.ADDON, wake.WANT, named=store.get("run").mode == "fixed"))
+    if not answer.ok:
+        if answer.code != "failed":                            # さっき起こせなかった。知らせは node_wake がもう出している
+            await asyncio.to_thread(_tell, mark, answer.code, f"{node['name']}: {answer.text}", node)
         return
     start = {"at": round(_clock(), 1), "word": mark.word, "node": node["id"]}
     await asyncio.to_thread(_change, mark.addon, starts=[*starts, start])      # 起こす前に残す（途中で落ちても、1 日の回数に数える）
@@ -193,21 +177,21 @@ async def _answer(mark: Mark) -> None:
 
 async def _choose() -> tuple[dict | None, bool, str]:
     """(機械, 起きているか, 使える機械が無い理由)。配り方の「頼まれたコマンド」の設定で、この機械を除いて選ぶ。"""
-    from app.placement import choose, machines, store
+    from app.placement import choose, machines, prefs, store, wake
 
+    by = choose.By(wake.ADDON, await asyncio.to_thread(prefs.wake), wake.WANT)
     setting = await asyncio.to_thread(store.get, "run")
     setting = setting.model_copy(update={"machines": [one for one in setting.machines if one != nodes.LOCAL_ID]})
     known = {node["id"]: node for node in await asyncio.to_thread(nodes.list_nodes)
              if node.get("enabled", True) and not node.get("provider") and not nodes.on_this_machine(node)}
     rows = []
     for row in await asyncio.gather(*(machines.one(node) for node in known.values())):
-        games = nodes.games(known[row["id"]])
-        apart = GAMES if games else UNSURE if games is None and setting.mode == "auto" else ""
-        if not apart and row["wakeable"] and not row["awake"] and not nodes.normalize_power(None, known[row["id"]].get("power"))["auto_wake"]:
-            apart = AUTO_OFF                                   # 人がいない時間にも動くので、機械ごとの「寝ていたら自動で起こす」に従う
+        facts = (await asyncio.to_thread(wake.facts, known[row["id"]]))._replace(wakeable=True, waking=False, failing=False, count=0)                     # 控えと回数は、機械が決まってから _answer が見る
+        answer = wake.judge(facts, *by, named=setting.mode == "fixed")
+        apart = answer.text if answer.code in ("games", "unsure") else ""                       # 起きていても、ゲームをする機械は計算する機械に数えない
         # 起きている機械の空きメモリは見ない（計算を始めてよいかは、始める側が決める）
-        rows.append({**row, "memory_free_gb": row.get("memory_total_gb"), **({"reason": apart} if apart else {})})
-    found = choose.choose(rows, [choose.Task()], setting, kind="run")
+        rows.append({**row, "facts": facts._asdict(), "memory_free_gb": row.get("memory_total_gb"), **({"reason": apart} if apart else {})})
+    found = choose.choose(rows, [choose.Task()], setting, kind="run", by=by)
     if not found.machines:
         return None, False, f"{found.why}。機械は、設定の「仕事の配り方」の「頼まれたコマンド」で選びます"
     return known[found.machines[0]], next(row["awake"] for row in rows if row["id"] == found.machines[0]), ""

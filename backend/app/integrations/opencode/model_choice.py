@@ -138,7 +138,8 @@ class Place:
 
 
 def place_of(model: str, labels: dict[str, str]) -> Place:
-    from app.models_mgmt import node_router, node_wake, nodes, usage_placement
+    from app.models_mgmt import node_router, nodes, usage_placement
+    from app.placement import wake
 
     found = node_router.destination(model, "assistant")
     if found is None:
@@ -148,8 +149,9 @@ def place_of(model: str, labels: dict[str, str]) -> Place:
     if name != model and not usage_placement.resolve("assistant")["chain"]:
         return Place(machine)    # 割り当てが無く「自動」が別の機械のモデルになっている形（一覧の「今は X」で分かる）
     awake, wakeable = nodes.is_available(node), nodes.is_wakeable(node)
-    note = "" if awake else node_wake.sleep_note(node) if wakeable else "いまは使えません"
-    off = not awake and not (wakeable and (node_wake.wakes_on_use(node) or node_wake.is_waking(node["id"]) or node_wake.backing_off(node["id"])))
+    note = "" if awake else wake.note(node) if wakeable else "いまは使えません"
+    answer = wake.ask(node, wake.PERSON, wake.LLM)
+    off = not awake and not (wakeable and (answer.ok or answer.ask or answer.code == "failed"))
     if name != model:         # 用途の割り当てが、ほかの機械のモデルを指している
         return Place(machine, f"用途の割り当てで、{machine} の {labels.get(name, name)} で動きます" + (f"・{note}" if note else ""), off)
     return Place(machine, f"{machine}・" + (note or "外へ出ません・無料"), off)
