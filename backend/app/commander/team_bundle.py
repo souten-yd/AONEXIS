@@ -170,7 +170,9 @@ def snapshot(workdir: Path | str, team_id: str, *, history: bool = True) -> Snap
     with _scratch() as folder:
         index = folder / "index"
         if (repo.git_dir / "index").is_file():
-            shutil.copyfile(repo.git_dir / "index", index)              # 覚えてある更新時刻を使い、変わっていないファイルを読み直さない
+            # 覚えてある更新時刻を使い、変わっていないファイルを読み直さない。index その物の更新時刻も写す: git は、それと同じ秒に変わったファイルだけを
+            # 読み直すので、写した時刻（今）のままだと、コミットと同じ秒に同じ大きさで書き換えたファイルを見落とす
+            shutil.copy2(repo.git_dir / "index", index)
         if any((repo.git_dir / name).exists() for name in team_git._HALFWAY) or _git(path, "ls-files", "-u", "-z", index=index)[1]:  # noqa: SLF001
             raise GitError("作業場所に途中のマージなどがあります。済ませてから任せてください")
         new, left_out = _untracked(path, index)

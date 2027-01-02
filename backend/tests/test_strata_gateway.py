@@ -776,5 +776,6 @@ def test_flash_patch_carries_every_file_it_refers_to():
 
     patch = flash.PATCH.read_text()
     assert _missing_from_patch(patch, flash.UPSTREAM_FILES) == set()
-    assert _missing_from_patch(patch.replace("--- /dev/null", "--- a/x"), flash.UPSTREAM_FILES) == {"nc_expert_io.hpp"}
+    assert _missing_from_patch(patch.replace("--- /dev/null", "--- a/x"), flash.UPSTREAM_FILES) == {
+        "nc_expert_io.hpp", "nc_ram_tier.hpp", "nc_iq2xxs_avx512.cpp"}        # v0.477 で抜けていた 3 つ
     assert _missing_from_patch(patch + "\n+  target_sources(x PRIVATE ${_nc_dir}/nc_gone.cpp)\n", flash.UPSTREAM_FILES) == {"nc_gone.cpp"}
