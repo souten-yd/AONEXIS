@@ -192,7 +192,8 @@ box   POST        opencode/workspaces/{name}/fix-check
 desk  POST        opencode/workspaces/{name}/adopt
 desk  GET         opencode/workspaces/{name}/checkpoints
 desk  POST        opencode/workspaces/{name}/restore
-desk  GET POST    opencode/workspaces/{name}/merge
+desk  GET         opencode/workspaces/{name}/merge
+shell POST        opencode/workspaces/{name}/merge
 box   POST        opencode/workspaces/{name}/resolve-conflict
 desk  GET         opencode/workspaces/{name}/lab
 desk  POST        opencode/workspaces/{name}/lab/run
