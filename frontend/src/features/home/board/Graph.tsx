@@ -4,7 +4,7 @@ import { useLayoutEffect, useState, type CSSProperties, type ReactNode, type Ref
 import { machineColor } from "../../machines/colors";
 import type { Board, Track } from "./model";
 
-interface Geo { w: number; h: number; rows: Record<string, { y: number; top: number; bottom: number }>; anchors: Record<string, { x: number; top: number; bottom: number }>; g0: number; g1: number; top: number }
+interface Geo { w: number; h: number; rows: Record<string, { y: number; top: number; bottom: number }>; anchors: Record<string, { x: number; top: number; bottom: number }>; g0: number; g1: number; top: number; bot: number }
 
 function useGeo(host: RefObject<HTMLElement | null>, key: string): Geo | null {
   const [geo, setGeo] = useState<Geo | null>(null);
@@ -17,7 +17,8 @@ function useGeo(host: RefObject<HTMLElement | null>, key: string): Geo | null {
       el.querySelectorAll<HTMLElement>("[data-t]").forEach((r) => { const b = r.getBoundingClientRect(); rows[r.dataset.t!] = { y: Math.round(b.top - br.top + b.height / 2), top: Math.round(b.top - br.top), bottom: Math.round(b.bottom - br.top) }; });
       el.querySelectorAll<HTMLElement>("[data-anchor]").forEach((a) => { const b = a.getBoundingClientRect(); anchors[a.dataset.anchor!] = { x: Math.round(b.left - br.left + b.width / 2), top: Math.round(b.top - br.top), bottom: Math.round(b.bottom - br.top) }; });
       const g = el.querySelector<HTMLElement>("[data-graph-col]")?.getBoundingClientRect();
-      const next: Geo = { w: Math.round(br.width), h: Math.round(br.height), rows, anchors, g0: g ? Math.round(g.left - br.left) : 0, g1: g ? Math.round(g.right - br.left) : 0, top: g ? Math.round(g.bottom - br.top) : 0 };
+      const last = [...el.querySelectorAll<HTMLElement>("[data-m]")].pop()?.getBoundingClientRect();      // 「いま」の線は、最後の機械の列で終わる（下の線グラフへ伸ばさない）
+      const next: Geo = { w: Math.round(br.width), h: Math.round(br.height), bot: Math.round(last ? last.bottom - br.top : br.height), rows, anchors, g0: g ? Math.round(g.left - br.left) : 0, g1: g ? Math.round(g.right - br.left) : 0, top: g ? Math.round(g.bottom - br.top) : 0 };
       setGeo((prev) => (prev && JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     };
     measure();
@@ -63,7 +64,7 @@ export function PcGraph({ host, board, layoutKey }: { host: RefObject<HTMLElemen
   const comet = (key: string, xa: number, xb: number, y: number, color: string) => {
     if (xb - xa > 60) comets.push(<rect key={key} className="hb-comet" x={xa} y={y - 1} width="34" height="2" rx="1" style={{ "--d": `${xb - xa - 40}px`, animationDelay: `${-(n++ * 0.9)}s`, color } as CSSProperties} />);
   };
-  lines.push(<line key="now" className="hb-g-now" x1={xN} y1={geo.top} x2={xN} y2={geo.h} />);
+  lines.push(<line key="now" className="hb-g-now" x1={xN} y1={geo.top} x2={xN} y2={geo.bot} />);
   board.lanes.forEach((lane, i) => {
     if (!i) return;
     const a = geo.anchors[board.lanes[i - 1].machine.id], b = geo.anchors[lane.machine.id];

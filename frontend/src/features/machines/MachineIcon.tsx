@@ -20,13 +20,13 @@ export function MachineIcon({ shape, state = "ready", size = 48, className = "",
     <svg viewBox="0 0 48 48" width={size} height={size} role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}
       className={`mc-icon ${className}`} data-shape={shape} data-state={state} fill="none" stroke="currentColor" strokeWidth={sw}
       strokeLinecap="round" strokeLinejoin="round" strokeDasharray={state === "unreachable" ? (small ? "5 4" : "3 3.5") : undefined}
-      style={{ color: "var(--m, currentColor)", opacity: dim ? 0.5 : undefined, flex: "none" }}>
+      style={{ color: "var(--m, currentColor)", opacity: dim ? 0.5 : undefined, flex: "none", width: size, height: size }}>
       <g fill={state === "gaming" ? "color-mix(in srgb, var(--m, currentColor) 22%, transparent)" : "none"}>{body}</g>
       {!small && shape === "mini" && <path d="M13 36.5h22" />}
       {!small && shape === "tower" && <><path d="M18.5 11.5h11" /><rect x="18.5" y="18" width="11" height="4.5" rx="1" /><rect x="18.5" y="25.5" width="11" height="4.5" rx="1" /></>}
       {shape === "game" && <><circle cx="24" cy="16.5" r={small ? 5 : 6} /><circle cx="24" cy="31.5" r={small ? 5 : 6} /></>}
       {small && shape === "tower" && <path d="M19.5 14h9" />}
-      {!small && <circle className={state === "working" || state === "waking" ? "mc-led on" : "mc-led"} cx={led[0]} cy={led[1]} r="1.8" stroke="none"
+      {!small && <circle cx={led[0]} cy={led[1]} r="1.8" stroke="none"
         fill={lit ? "var(--m, currentColor)" : "none"} />}
       {!small && !lit && <circle cx={led[0]} cy={led[1]} r="1.5" strokeWidth="1" />}
     </svg>

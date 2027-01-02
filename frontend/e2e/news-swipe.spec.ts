@@ -1,6 +1,7 @@
 import { expect, test, type BrowserContext, type CDPSession, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 import { ITEMS, mockNews } from "./support/news-mock";
+import { presetExpert } from "./support/expert";
 
 /** ニュースの画面の「指でずらす」操作・流れる文字・上の部分。API は page.route でモック（外へ通信しない）。
  *  目的: ①ON AIR のチャンネルを左右の指でずらして変えられる（少しだけなら戻る・縦ならスクロールでチャンネルは変わらない）
@@ -132,6 +133,7 @@ test("ニュース: Marquee は項目の配列が作り直されても（読み�
     quiet: { enabled: false, start: "01:00", end: "05:00" }, llm: { digest_model: "auto", gist_enabled: false, gist_model: "auto", digest_focus: "", prep_enabled: true, prep_max_per_run: 100 },
     rag: { enabled: true, fulltext: false, on_prune: "keep" }, imagegen: { enabled: false, tier: "small", threads: 8, max_per_run: 30 } }, weekdays: [], interval_minutes: 30 } }));
   await establishSession(page, context);
+  await presetExpert(page, true);          // PC のホームでは、ニュースのカード（テロップ）はエキスパートで出る
   await page.goto("/");
   const marquee = page.getByTestId("home-telop").getByTestId("marquee");
   await expect(marquee.locator("[data-marquee='run']")).toBeVisible();

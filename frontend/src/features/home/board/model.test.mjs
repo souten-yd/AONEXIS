@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { buildBoard, countCrossings, leadOf, orderLane, sinceText, spanText } from "./model.ts";
 
 const machine = (id, extra = {}) => ({ id, name: id, here: id === "local", role: "node", kind: "linux", state: "working", reason: "", can_wake: false, gpu: null, cpu: null, memory: null, models: [], slots: { total: 0, busy: 0 }, uses: [], game: null, seen_at: null, since: null, ...extra });
-const part = (id, m, start, end = null, extra = {}) => ({ id, title: id, status: end == null ? "running" : "done", machine: m, model: null, branch: null, progress: null, started_at: start, finished_at: end, ...extra });
+const part = (id, m, start, end = null, extra = {}) => ({ id, title: id, via: null, status: end == null ? "running" : "done", machine: m, model: null, branch: null, progress: null, started_at: start, finished_at: end, ...extra });
 const work = (id, m, start, parts = [], end = null, extra = {}) => ({ ...part(id, m, start, end), kind: "team", to: "/x", parts, ...extra });
 const NOW = 10_000;
 const three = [machine("local"), machine("pc"), machine("game")];
@@ -86,4 +86,14 @@ test("時間の言葉", () => {
   assert.equal(spanText(7800), "2 時間 10 分");
   assert.equal(sinceText(machine("pc", { state: "unreachable", seen_at: NOW - 840 }), NOW), "最後の応答は 14 分前");
   assert.equal(sinceText(machine("pc", { state: "working" }), NOW), "");
+});
+
+test("機械の外で動く物・出し切れない枝・配る先が未定", async () => {
+  const { trackMeta } = await import("./model.ts");
+  const w = [{ ...work("t", "local", NOW - 600, [part("a", "", NOW - 300, null, { status: "queued" }), part("b", "local", NOW - 200, null, { via: "OpenRouter", model: "flash" })]), parts_total: 30 }];
+  const b = buildBoard(three, w, {}, NOW);
+  assert.equal(b.tracks.a.machine, "local");
+  assert.equal(b.tracks.t.more, 28);
+  assert.match(trackMeta(b.tracks.t, NOW).tail, /ほか 28$/);
+  assert.equal(trackMeta(b.tracks.b, NOW, "Mac mini").machine, "OpenRouter");
 });

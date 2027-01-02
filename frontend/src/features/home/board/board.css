@@ -35,7 +35,7 @@
 .hb-axis .hb-ax-g { position: relative; align-self: stretch; padding: 0; }
 .hb-axis .hb-ax-g span { position: absolute; left: 12px; top: 7px; white-space: nowrap; }
 .hb-axis .hb-ax-now { color: var(--lx-ink-2); padding-left: 0; margin-left: -12px; }
-.hb-lane { flex: var(--n, 1) 1 0; min-height: max(calc(var(--n, 1) * var(--hb-trk) + 14px), 128px); border-bottom: 1px solid var(--lx-line); }
+.hb-lane { flex: var(--n, 1) 0 auto; min-height: max(calc(var(--n, 1) * var(--hb-trk) + 14px), 128px); border-bottom: 1px solid var(--lx-line); }
 .hb-lane:last-of-type { border-bottom: 0; }
 .hb-lane.fold { flex: 0 0 auto; min-height: 52px; }
 .hb-lane[data-state="gaming"] { background: linear-gradient(90deg, color-mix(in srgb, var(--m) 9%, transparent), transparent 42%); }
@@ -83,7 +83,7 @@
 .hb-tt { min-width: 0; display: block; }
 .hb-tt b { display: block; font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .trunk .hb-tt b, .solo .hb-tt b { font-size: 14px; font-weight: 650; }
-.hb-meta { display: flex; gap: 0 1em; font-size: 11px; color: var(--lx-ink-3); white-space: nowrap; overflow: hidden; }
+.hb-meta { display: flex; align-items: baseline; gap: 0 1em; font-size: 11px; color: var(--lx-ink-3); white-space: nowrap; overflow: hidden; }
 .hb-meta > * { flex: none; } .hb-meta > :last-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; min-width: 2em; }
 .done .hb-tt b, .failed .hb-tt b { color: var(--lx-ink-2); font-weight: 500; }
 .waiting .hb-ic { color: var(--lx-warn); }
@@ -150,6 +150,8 @@
 .hb-pips { display: inline-flex; gap: 3px; margin-right: 6px; } .hb-pips i { width: 6px; height: 6px; border-radius: 50%; background: var(--lx-ok); } .hb-pips i.bad { background: var(--lx-err); }
 
 @media (min-height: 860px) { .hb { --hb-trk: 56px; gap: 16px; padding-top: 20px; } }
+/* 背の低い窓（1280×720 など）: 行を詰め、機械の列はモデルと写しの行を出さない（帯の AI と、開いた所にある） */
+@media (max-height: 819px) { .hb[data-view="pc"] { --hb-trk: 44px; } .hb[data-view="pc"] .hb-lane { min-height: max(calc(var(--n, 1) * var(--hb-trk) + 10px), 104px); } .hb[data-view="pc"] .hb-mhead { gap: 6px; padding-block: 6px; } .hb[data-view="pc"] .hb-mmeta > .hb-mline { display: none; } }
 @media (min-width: 1600px) { .hb { --hb-headw: 280px; --hb-labw: 420px; padding: 24px 32px 20px; gap: 20px; } .hb-strip { grid-template-columns: 1.15fr .8fr 1.25fr .9fr; } .hb-x4 { display: block; } }
 @media (min-width: 1600px) and (min-height: 1000px) { .hb { --hb-trk: 66px; } .hb-lead h2 { font-size: 24px; } .hb-tt b { font-size: 14px; } .trunk .hb-tt b, .solo .hb-tt b { font-size: 15px; } .hb-meta, .hb-rows li { font-size: 12px; } .hb-rows li { min-height: 26px; } .hb-mname { font-size: 17px; } }
 .hb[data-view="pc"] > .hb-detail { padding-top: 6px; }
@@ -197,4 +199,4 @@
 .hb[data-view="mobile"] .hb-rows li { min-height: 28px; font-size: 13px; } .hb[data-view="mobile"] .hb-rows .r { font-size: 12px; }
 .hb[data-view="mobile"] .hb-cap a { display: inline-flex; align-items: center; min-height: 44px; margin-block: -14px; padding-inline: 4px; }
 @container hm (min-width: 640px) { .hb[data-view="mobile"] .hb-strip { display: grid; grid-template-columns: 1fr 1fr; } .hb[data-view="mobile"] .hb-cell + .hb-cell { border-left: 1px solid var(--lx-line); padding-left: 16px; } }
-@media (max-width: 359px) { .hb[data-view="mobile"] .hb-lead h2 { font-size: 17px; } .hb-mt { padding: 9px 6px 10px 8px; } }
+@media (max-width: 359px) { .hb[data-view="mobile"] { padding-inline: 10px; } .hb[data-view="mobile"] .hb-lead h2 { font-size: 17px; } .hb-mt { padding: 9px 6px 10px 8px; } }

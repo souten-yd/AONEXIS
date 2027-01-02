@@ -71,7 +71,7 @@ function HereFacts() {
 }
 
 const standbyText = (s: HomeStandby | null, now: number) => (!s || s.state === "none" ? "" : s.state === "late" ? "写しが遅れています" : s.copied_at ? `写し ${agoText(s.copied_at, now)}` : "");
-const modelLine = (m: HomeMachine) => { const x = m.models[0]; return x ? { id: x.id, rest: [m.models.length > 1 ? `ほか ${m.models.length - 1}` : "", m.slots.total ? `並列 ${m.slots.busy}/${m.slots.total}` : "", x.tps ? `${Math.round(x.tps)} tok/s` : ""].filter(Boolean).join("　") } : null; };
+const modelLine = (m: HomeMachine) => { const x = m.models[0]; return x ? { id: x.id, rest: [m.models.length > 1 ? `ほか ${m.models.length - 1}` : "", m.slots.total ? `並列 ${m.slots.busy}/${m.slots.total}` : ""].filter(Boolean).join("　") } : null; };
 
 /** 押して開いた機械の中身（PC は機械の欄の中、スマホは板の下）。 */
 function MachineDetail({ m, standby, now, full }: { m: HomeMachine; standby: HomeStandby | null; now: number; full: boolean }) {

@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { mockNewHome, presetNewHome, type BoardState, type SummaryOptions } from "./support/new-home-mock";
+import { attentionItems, mockNewHome, presetNewHome, type BoardState, type SummaryOptions } from "./support/new-home-mock";
 
 // 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
 const SHOTS = process.env.SHOTS_DIR || (existsSync(".shots-dir") ? readFileSync(".shots-dir", "utf8").trim() : "");
@@ -54,7 +54,7 @@ for (const state of ["busy", "quiet", "down", "single"] as const) for (const [w,
       expect(await scrolls(page), "PC はスクロールなし").toBeLessThanOrEqual(0);
       // 仕事の無い機械の列は畳む
       const folded = await page.locator(".hb-lane.fold").count();
-      expect(folded).toBe(state === "quiet" ? 1 : state === "down" ? 2 : 0);
+      expect(folded).toBe(state === "down" ? 2 : 0);
       await expect(page.getByTestId("home-news-brief")).toBeVisible();
     } else {
       expect(await small(page), "押す所は 44px").toEqual([]);
@@ -96,10 +96,10 @@ test("盤: エキスパートでは細かい計器が下に出る（1440 と 390
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   for (const [w, h] of [[1440, 900], [390, 844]] as const) {
-    await open(page, w, h, "dark", { board: "busy" }, { motion: "calm", expert: true });
+    await open(page, w, h, "dark", { board: "busy", attention: attentionItems }, { motion: "calm", expert: true });
     for (const id of ["home-attention", "home-gpu", "home-system", "home-activity", "home-next", "home-news"]) await expect(page.getByTestId(id)).toBeVisible();
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
-    if (SHOTS && w === 1440) await page.screenshot({ path: `${SHOTS}/pc-1440-dark-busy-expert.png`, fullPage: true });
+    if (SHOTS && w === 1440) { await page.getByTestId("home-next").scrollIntoViewIfNeeded(); await page.screenshot({ path: `${SHOTS}/pc-1440-dark-busy-expert.png` }); }
   }
 });
 
@@ -161,4 +161,27 @@ test("盤の描き直し: 2 秒ごとの値では、枝の絵を作り直さな�
   });
   await page.waitForTimeout(3000);          // メトリクスは 700ms ごとに届く
   expect(await page.evaluate(() => (window as unknown as { __hb: number }).__hb)).toBe(0);
+});
+
+test("盤: 本物の要約（作り物なし・機械 1 台の使い捨ての AONEXIS）でも崩れない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of [[1440, 900], [390, 844], [320, 568]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    await presetNewHome(page, { motion: "calm" });
+    const summary = page.waitForResponse((r) => /\/api\/v1\/home\/summary$/.test(new URL(r.url()).pathname) && r.status() === 200);
+    await page.goto("/");
+    const body = await (await summary).json();
+    expect(body.sections.machines?.items?.length, "本物の要約に機械の区画がある").toBe(1);
+    expect(Array.isArray(body.sections.work?.items)).toBe(true);
+    await expect(page.getByTestId("home-board")).toBeVisible();
+    await expect(page.getByTestId("home-status-head")).not.toHaveText("読み込み中");
+    await expect(page.getByTestId("home-machine-local")).toContainText(body.sections.machines.items[0].name);
+    await expect(page.getByTestId("home-track")).toHaveCount(body.sections.work.items.reduce((n: number, it: { parts: unknown[] }) => n + 1 + it.parts.length, 0));
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    if (w >= 1024) expect(await scrolls(page)).toBeLessThanOrEqual(0); else expect(await small(page)).toEqual([]);
+    await page.getByTestId("home-machine-local").click();
+    await expect(page.getByTestId("home-machine-detail")).toBeVisible();
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  }
 });

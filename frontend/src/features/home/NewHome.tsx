@@ -46,7 +46,7 @@ export default function NewHomePage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
   const here = board.lanes.find((l) => l.machine.here)?.machine.id ?? null;
-  const showList = expert || (listOpen && total > 0);
+  const showList = total > 0 && (expert || listOpen);      // 一覧は、待っている物がある時だけ（エキスパートはいつも開く）
   const showHere = expert || (openId !== null && openId === here);
   return (
     <div className="hm" ref={root} data-testid="new-home">

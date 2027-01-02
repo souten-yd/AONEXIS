@@ -49,10 +49,12 @@ function judge(s: Series, eps: number) {
 
 const open = async (page: Page, motion: "full" | "calm") => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await presetNewHome(page, { motion, celebrate: false });
+  await presetNewHome(page, { motion, celebrate: false, expert: true });      // 計器のカードは、エキスパート（か、この機械を開いた時）に出る
   await mockNewHome(page, {}, { everyMs: 2000, make: swing });
   await page.goto("/");
   await expect(page.getByTestId("home-system")).toBeVisible();
+  await page.getByTestId("home-tile-cpu").scrollIntoViewIfNeeded();      // 計器は盤の下。見えていないカードは動きを止めるので、画面に入れてから測る
+  await page.getByTestId("home-gpu").evaluate((el) => el.scrollIntoView({ block: "nearest" }));
   await page.waitForTimeout(7000);          // 入り切る・間隔の測りが落ち着く（届いた回数 3 回以上）
 };
 

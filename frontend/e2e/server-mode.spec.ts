@@ -94,5 +94,6 @@ test("server mode: Home RAM tile shows the mark", async ({ page, context }) => {
     await route.fulfill({ response: res, json: body, headers: { ...res.headers(), etag: "" } });
   });
   await page.goto("/");
+  await page.getByTestId("home-machine-local").click();          // 計器のカードは、この機械を開いた所に出る
   await expect(page.getByTestId("home-server-mode")).toHaveText("サーバーモード");
 });

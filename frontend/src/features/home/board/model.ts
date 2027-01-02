@@ -24,10 +24,14 @@ export interface HomeWorkPart {
   id: string; title: string; status: WorkStatus; machine: string; model: string | null;
   branch: HomeBranch | null; progress: HomeProgress | null;
   started_at?: number | null; finished_at?: number | null; to?: string | null; ask?: string | null;
+  /** モデルが機械の外（OpenRouter・契約の CLI など）で動くとき、その名前。machine は手元 */
+  via?: string | null;
 }
 export interface HomeWork extends HomeWorkPart {
   kind: "chat" | "team" | "code" | "command" | "tool" | "media" | "workflow" | "terminal" | "lent" | string;
   parts: HomeWorkPart[];
+  /** 分かれた仕事の全部の数（parts は最大 24 件） */
+  parts_total?: number;
 }
 export interface HomeMachines { items: HomeMachine[]; standby: HomeStandby | null }
 export interface HomeWorkSection { items: HomeWork[]; running: number; waiting: number }
@@ -35,7 +39,9 @@ export interface HomeWorkSection { items: HomeWork[]; running: number; waiting: 
 /** 盤の 1 行（幹・枝・ひとりの作業）。 */
 export interface Track {
   id: string; work: string; kind: string; title: string; status: WorkStatus; machine: string; model: string | null;
-  branch: HomeBranch | null; progress: HomeProgress | null; to: string; ask: string | null;
+  branch: HomeBranch | null; progress: HomeProgress | null; to: string; ask: string | null; via: string | null;
+  /** 盤に出していない枝の数（幹だけ） */
+  more: number;
   trunk: boolean; part: boolean; solo: boolean;
   /** 始まり・終わり（秒）。終わっていなければ end は null */
   start: number; end: number | null;
@@ -60,7 +66,7 @@ function toTracks(work: HomeWork[], known: Set<string>, first: string, now: numb
     const wEnd = ended(w.status) ? w.finished_at ?? now : null;
     const parts = (w.parts ?? []).filter((p) => !tracks[p.id] && p.id !== w.id);
     tracks[w.id] = { id: w.id, work: w.id, kind: w.kind, title: w.title, status: w.status, machine: wm, model: w.model ?? null, branch: w.branch ?? null, progress: w.progress ?? null,
-      to: w.to || "/", ask: w.ask ?? null, trunk: parts.length > 0, part: false, solo: parts.length === 0, start: wStart, end: wEnd, col: 0, endCol: null };
+      to: w.to || "/", ask: w.ask ?? null, via: w.via ?? null, more: Math.max(0, (w.parts_total ?? 0) - (w.parts?.length ?? 0)), trunk: parts.length > 0, part: false, solo: parts.length === 0, start: wStart, end: wEnd, col: 0, endCol: null };
     const ids: string[] = [];
     parts.forEach((p, pi) => {
       // 枝は幹より前に始まらず、幹より後に終わらない
@@ -68,7 +74,7 @@ function toTracks(work: HomeWork[], known: Set<string>, first: string, now: numb
       let end = ended(p.status) ? p.finished_at ?? wEnd ?? now : null;
       if (end != null) end = Math.max(start + 1e-3, wEnd != null ? Math.min(end, wEnd - 1e-3 * (parts.length - pi)) : end);
       tracks[p.id] = { id: p.id, work: w.id, kind: "part", title: p.title, status: p.status, machine: known.has(p.machine) ? p.machine : wm, model: p.model ?? null, branch: p.branch ?? null,
-        progress: p.progress ?? null, to: p.to || w.to || "/", ask: p.ask ?? null, trunk: false, part: true, solo: false, start, end, col: 0, endCol: null };
+        progress: p.progress ?? null, to: p.to || w.to || "/", ask: p.ask ?? null, via: p.via ?? null, more: 0, trunk: false, part: true, solo: false, start, end, col: 0, endCol: null };
       ids.push(p.id);
     });
     works.push({ id: w.id, parts: ids });
@@ -151,17 +157,19 @@ export const agoText = (at: number, now: number) => { const s = spanText(now - a
 /** 機械の様子に添える短い 1 行（いつから）。無ければ空。 */
 export function sinceText(m: HomeMachine, now: number): string {
   if (m.state === "unreachable") return m.seen_at ? `最後の応答は ${agoText(m.seen_at, now)}` : "";
-  if (m.since == null) return m.state === "gaming" ? m.game ?? "" : "";
+  const game = m.game && m.game !== STATE_LABEL.gaming ? m.game : "";      // 様子の言葉と同じなら、2 度は書かない
+  if (m.since == null) return m.state === "gaming" ? game : "";
   if (m.state === "asleep" || m.state === "off") return `${hm(m.since)} から`;
-  if (m.state === "gaming") return [m.game, spanText(now - m.since)].filter(Boolean).join("　");
+  if (m.state === "gaming") return [game, spanText(now - m.since)].filter(Boolean).join("　");
   return "";
 }
 
 /** 行の下の小さな 1 行の部品（モデル・枝・時間）。machine は機械の名前を頭に付けるとき。 */
 export function trackMeta(t: Track, now: number, machine = ""): { machine: string; model: string; branch: string; tail: string } {
+  if (t.via) machine = t.via;      // 機械の外で動く物は、機械の名前の代わりにその名前
   const tail = t.status === "done" ? `${agoText(t.end ?? now, now)}に${t.part ? "合流" : "完了"}`
     : t.status === "failed" ? "失敗" : t.progress?.text ? t.progress.text : t.status === "queued" ? "順番待ち" : spanText(now - t.start);
-  return { machine, model: t.model ?? "", branch: t.branch?.name ?? "", tail };
+  return { machine, model: t.model ?? "", branch: t.branch?.name ?? "", tail: t.more ? `${tail}　ほか ${t.more}` : tail };
 }
 
 // ---- 見出し ----

@@ -8,6 +8,11 @@
   ホームの見本（docs/design-home-three-machines.md）。外の物は何も読まない。
   切り替え: ?state=busy|quiet|gaming|single  ?theme=dark|light  ?open=local|pc|game（スマホで機械を開く） ?motion=reduce
   キー: 1〜4 = 状態、t = 明暗
+
+  本物の画面（frontend/src/features/home/board/）との違い:
+  - 機械の色は 1 台に 1 色（青・紫・珊瑚）。様子は色でなく明るさ・形・言葉（見本は様子で色を替えていた）。
+  - 仕事の無い機械の列は畳み、静かな時はその日に終わった作業を灰色の図で出す。1 台だけの時は下にその機械の線。
+  - 細かい計器（温度・CPU の線・電気代など）は、この機械を開いた時かエキスパートで盤の下に出る。帯の AI に早見表への行き先。
 -->
 <style>
 /* ---- 色と寸法。名前は lux.css（--lx-*）の写し。実装ではそちらを使う ---- */

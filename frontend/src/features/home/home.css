@@ -175,7 +175,6 @@
 /* ⑥ ニュース（文字だけ） */
 .hm-news .nw { background: transparent; padding: 0; min-width: 0; margin: -2px 0 8px; flex: none; }
 .hm-news .nw .nw-ticker { margin-top: 0 !important; height: 32px; border-block: 0; }
-.hm-badge { padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; background: var(--accent-soft); color: var(--cd-accent-ink); }
 .hm-digest { display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: var(--r-in); background: var(--cd-surface-2); min-width: 0; flex: none; }
 .hm-tag { font-size: 10px; font-weight: 700; color: var(--cd-accent-ink); white-space: nowrap; }
 /* まとめは 2 行まで折り返す（1 行では 1280×720 でも『…』で切れていた。全文は aria-label） */

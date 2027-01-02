@@ -24,7 +24,8 @@ export function FlowCard() {
 /** /system/metrics/history の生の値。電力とディスクは、起動し直す前の分（1 分平均）には無い。 */
 interface Past { timestamp: string; memory_percent: number | null; gpu_percent: number | null; net_rx_bps: number | null; net_tx_bps: number | null; disk_bps?: number; power_watts?: number | null }
 
-function Flow() {
+/** 線の元（GPU・電力・メモリ・通信・ディスク）。1 台だけの盤の大きな線（board/Traces.tsx）も同じ物を使う（取得は合わせて 1 回）。 */
+export function useFlowSeries() {
   const history = useMetrics((s) => s.history);
   const gapEpoch = useMetrics((s) => s.gapEpoch);
   const can = useAuth((s) => s.can);
@@ -40,7 +41,7 @@ function Flow() {
     refetchOnWindowFocus: false,
   });
   // 横は時刻で決める（点の数で割ると、開いて数分は値が届くたびに線全体が縮む）
-  const s = useMemo(() => {
+  const series = useMemo(() => {
     const live = history.map((h) => ({
       t: Date.parse(h.timestamp),
       gpu: h.gpu?.utilization_percent ?? 0,
@@ -61,10 +62,16 @@ function Flow() {
       gpu: all.map((p) => p.gpu), pow: all.map((p) => p.pow), mem: all.map((p) => p.mem), net: all.map((p) => p.net), disk: all.map((p) => p.disk),
     };
   }, [history, past]);
+  return { ...series, m, key, count: history.length };
+}
+
+function Flow() {
+  const s = useFlowSeries();
+  const { m, key } = s;
   const { xs, shift } = s;
   const watts = s.pow[s.pow.length - 1];
   // 電力を 1 度も読めていない機械（Mac など）では、枠をメモリに使う。1 回読めないだけでは替えない
-  const noPower = history.length > 0 && !s.pow.some((w) => w != null && w > 0);
+  const noPower = s.count > 0 && !s.pow.some((w) => w != null && w > 0);
   const cores = m?.cpu.per_cpu ?? [];
   return (
     <HomeCard title="流れ" titleId="h-flow" index={4} className="hm-flow" testId="home-flow">

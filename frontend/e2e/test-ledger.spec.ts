@@ -39,8 +39,10 @@ for (const width of [1280, 320]) {
     await expect(page.getByTestId("test-ledger").getByTestId("test-flaky")).toBeVisible();
     await page.evaluate(() => localStorage.removeItem("control-deck:commander-expert"));
     if (shots) await page.screenshot({ path: `${shots}/test-ledger-${width}.png`, fullPage: true });
-    // ホーム: 試験の行が要対応に出る
+    // ホーム: 試験の行が要対応に出る（2 件以上は、見出しのボタンで一覧が開く）
     await page.goto("/");
+    await expect(page.getByTestId("home-status-head")).toHaveText(/件が待っています/, { timeout: 30_000 });
+    await page.getByTestId("home-status-btn").click();
     const attention = page.getByTestId("home-attention");
     await expect(attention).toContainText("試験: この変更で新しく落ちた 1 件", { timeout: 30_000 });
     await expect(attention).toContainText("試験: 期限切れの隔離 1 件");
@@ -50,13 +52,16 @@ for (const width of [1280, 320]) {
     await expect(sw).toBeChecked();
     await sw.click();
     await expect(sw).not.toBeChecked();
+    await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));      // 一覧をいつも出して確かめる
     await page.goto("/");
-    await expect(page.getByTestId("home-attention")).not.toContainText("試験:", { timeout: 30_000 });
+    await expect(page.getByTestId("home-status-head")).not.toHaveText("読み込み中", { timeout: 30_000 });
+    await expect(page.getByTestId("new-home")).not.toContainText("試験:", { timeout: 30_000 });
     await expect(page.getByTestId("home-notice")).toHaveCount(0);
     await page.goto("/settings/appearance");
     await page.getByTestId("home-test-failures-switch").click();
     await page.goto("/");
     await expect(page.getByTestId("home-attention")).toContainText("試験: この変更で新しく落ちた", { timeout: 30_000 });
+    await page.evaluate(() => localStorage.removeItem("control-deck:commander-expert"));
     if (shots) await page.screenshot({ path: `${shots}/test-ledger-home-${width}.png`, fullPage: true });
   });
 }

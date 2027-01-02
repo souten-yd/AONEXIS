@@ -1,7 +1,7 @@
 // 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の型が守られていること。
 //   - 殻: 中身は 1 枚の舞台（角のある板）に載り、サイドバーのまとまりは畳めて（端末に覚える・いまいる所の行は残る）、畳んだ姿でも行き先の名前が読める。機械の脈が出る。
-//   - Home（盤）: 主役は「機械の今」の 1 枚（GPU とシステムが横に並ぶ）。要対応が無ければ「次の一手」が出て、あれば要対応へ列を譲る。
-//     1440×900・1920×1080・2560×1440 でスクロールなし・カードの中の切れなし・横にはみ出さない。携帯では包みが消えて前と同じ並び（次の一手・目盛りは出ない）。
+//   - Home（盤・docs/design-home-three-machines.md）: 主役は機械と作業の枝の 1 枚。その上にひとこと、下に帯（AI・常駐・ニュース、1600px〜 は線も）。
+//     1440×900・1920×1080・2560×1440 でスクロールなし・横にはみ出さない。エキスパートでは計器が盤の下に並び、カードの中は切れない。携帯では次の一手を出さない。
 //   - Knowledge（一覧＋詳細）: 幅 1360px〜 の「資料」は左に一覧・右に詳細。選んでいないときは右に「書庫の今」（空のままにしない）。
 //     選ぶと一覧を残したまま右に資料が開き、行に印が付き、Esc で閉じる。「探す」は中央に探す列・脇に書庫の今。1280px では前のまま（1 列）。
 //   - 携帯（390px）では色の土台が変わらない（zinc の染め直しは 768px〜 だけ）。
@@ -41,17 +41,18 @@ const openHome = async (page: Page, w: number, h: number, theme: "light" | "dark
 };
 
 for (const [w, h] of [[1440, 900], [1920, 1080], [2560, 1440]] as const) for (const theme of ["dark", "light"] as const) {
-  test(`Home の盤 ${w}x${h} ${theme}: 機械の今が 1 枚・次の一手・スクロールなし`, async ({ page, context }) => {
+  test(`Home の盤 ${w}x${h} ${theme}: ひとこと・盤・帯が 1 枚に収まり、スクロールなし`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E credentials required");
     await establishSession(page, context);
-    await openHome(page, w, h, theme, { attention: [] });
+    await openHome(page, w, h, theme, { attention: [], board: "busy" });
     const rect = (id: string) => page.getByTestId(id).evaluate((el) => { const r = el.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom }; });
-    const [deck, gpu, sys] = [await rect("home-deck"), await rect("home-gpu"), await rect("home-system")];
-    expect(Math.abs(gpu.t - sys.t), "GPU とシステムが横に並ぶ").toBeLessThanOrEqual(1);
-    expect(gpu.l).toBeGreaterThanOrEqual(deck.l); expect(sys.r).toBeLessThanOrEqual(deck.r + 1); expect(sys.l).toBeGreaterThanOrEqual(gpu.r - 1);
-    await expect(page.getByTestId("home-next")).toBeVisible();
-    await expect(page.getByTestId("home-next").getByRole("link").first()).toBeVisible();
-    await expect(page.getByTestId("home-attention")).toBeHidden();
+    const [lead, board, strip] = [await rect("home-status"), await rect("home-board"), await rect("home-strip")];
+    expect(lead.b, "ひとこと → 盤 → 帯の順").toBeLessThanOrEqual(board.t + 1); expect(board.b).toBeLessThanOrEqual(strip.t + 1);
+    expect(strip.b, "帯まで画面に入る").toBeLessThanOrEqual(h);
+    expect(board.b - board.t, "盤が主役（高さの半分より大きい）").toBeGreaterThan(h * 0.5);
+    expect(Math.abs(board.l - lead.l)).toBeLessThanOrEqual(1); expect(Math.abs(board.r - strip.r)).toBeLessThanOrEqual(1);
+    if (w >= 1600) await expect(page.getByTestId("home-lines")).toBeVisible(); else await expect(page.getByTestId("home-lines")).toBeHidden();      // 広い画面は、帯にこの機械の通信・ディスク・電力も出る
+    await expect(page.getByTestId("home-attention")).toHaveCount(0);
     const s = await page.getByTestId("home-grid").evaluate((el) => { const m = el.closest("[data-shell-main]")!; return [m.scrollHeight, m.clientHeight]; });
     expect(s[0], `スクロールなし（${s}）`).toBeLessThanOrEqual(s[1]);
     expect(await clipped(page)).toEqual([]);
@@ -63,23 +64,28 @@ for (const [w, h] of [[1440, 900], [1920, 1080], [2560, 1440]] as const) for (co
   });
 }
 
-test("Home の盤: 要対応があるときは、次の一手の列を要対応へ譲る（エキスパート入でも切れない）", async ({ page, context }) => {
+test("Home の盤: エキスパートでは、要対応の一覧が盤の上・計器が盤の下に出る（GPU とシステムが横に並び、切れない）", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
-  await openHome(page, 1920, 1080, "dark", {}, true);
+  await openHome(page, 1920, 1080, "dark", { board: "busy" }, true);
   await expect(page.getByTestId("home-attention")).toBeVisible();
-  await expect(page.getByTestId("home-next")).toBeHidden();
+  const top = (id: string) => page.getByTestId(id).evaluate((el) => el.getBoundingClientRect().top);
+  expect(await top("home-attention")).toBeLessThan(await top("home-board"));
+  expect(await top("home-gpu")).toBeGreaterThan(await top("home-board"));
+  expect(Math.abs(await top("home-gpu") - await top("home-system")), "GPU とシステムが横に並ぶ").toBeLessThanOrEqual(1);
+  await expect(page.getByTestId("home-next").getByRole("link").first()).toBeVisible();
   expect(await clipped(page)).toEqual([]);
   await shot(page, "home-1920-dark-attention-expert");
 });
 
-test("Home: 携帯では包みが消え、次の一手・目盛りは出ない。色の土台は前のまま", async ({ page, context }) => {
+test("Home: 携帯では次の一手・目盛りは出ない。色の土台は前のまま", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   await openHome(page, 390, 844, "dark", { attention: [] });
-  await expect(page.getByTestId("home-next")).toBeHidden();
-  expect(await page.getByTestId("home-deck").evaluate((el) => getComputedStyle(el).display)).toBe("contents");
-  expect(await page.locator(".hm-tick").evaluate((el) => getComputedStyle(el).display)).toBe("none");
+  await expect(page.getByTestId("home-next")).toHaveCount(0);
+  await page.getByTestId("home-machine-local").click();                  // この機械を開くと、輪の計器が出る（目盛りは出さない）
+  await expect(page.getByTestId("home-gpu")).toBeVisible();
+  expect(await page.locator(".hm-tick").evaluateAll((els) => els.filter((el) => getComputedStyle(el).display !== "none").length)).toBe(0);
   // zinc の染め直しは 768px〜 だけ（携帯は Tailwind の値のまま）
   expect(await page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe(await page.evaluate(() => {
     const probe = document.createElement("div"); probe.style.backgroundColor = "oklch(0.141 0.005 285.823)"; document.body.append(probe);
@@ -97,7 +103,7 @@ test("Home の流れ: 電力を読めない機械では「メモリ」、読め�
   for (const [name, make, shown, hidden] of [["読めない", without, "メモリ", "電力"], ["途中で 1 回だけ読めない", (i: number) => (i === 2 ? without() : snapshot()), "電力", "メモリ"]] as const) {
     await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.setViewportSize({ width: 1920, height: 1080 });
-    await presetNewHome(page, { theme: "dark", motion: "calm", celebrate: false });
+    await presetNewHome(page, { theme: "dark", motion: "calm", celebrate: false, expert: true });      // 流れの区画はエキスパートで出る
     await mockNewHome(page, { attention: [] }, { everyMs: 500, make });
     // 開く前の分も同じ機械の物にする（試験を流す PC の実測を混ぜない）
     await page.route("**/api/v1/system/metrics/history**", (route) => route.fulfill({ json: { resolution: "raw", samples: Array.from({ length: 60 }, (_, i) => ({ timestamp: new Date(Date.now() - (62 - i) * 2000).toISOString(), cpu_percent: 5, memory_percent: 40, gpu_percent: 3, vram_percent: 0, net_rx_bps: 0, net_tx_bps: 0, disk_bps: 0, power_watts: shown === "電力" ? 90 : null })) } }));
@@ -114,8 +120,8 @@ test("Home の流れ: 電力を読めない機械では「メモリ」、読め�
 test("Ctrl+K: 選んだ行の印が行から行へ動き、Esc で閉じる（PC）。広い Home には流れの区画が出る", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
-  await openHome(page, 1920, 1080, "dark", { attention: [] });
-  // 流れ: 4 本の線（GPU・電力・通信・ディスク）。新しい取得は無く、メトリクスの点から描く
+  await openHome(page, 1920, 1080, "dark", { attention: [] }, true);
+  // 流れ（エキスパート）: 4 本の線（GPU・電力・通信・ディスク）。新しい取得は無く、メトリクスの点から描く
   await expect(page.getByTestId("home-flow").getByRole("img")).toHaveCount(4);
   await page.keyboard.press("Control+k");
   const input = page.getByRole("textbox", { name: "コマンド検索" });

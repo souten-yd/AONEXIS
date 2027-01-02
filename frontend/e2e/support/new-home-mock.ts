@@ -48,7 +48,7 @@ export function boardSections(state: BoardState) {
   if (state === "down") {
     return { machines: { standby: { ...standby, state: "late" }, items: [{ ...mac, gpu: { ...mac.gpu, busy: 60 }, memory: gb(44, 64), slots: { total: 4, busy: 3 }, uses: ["会話", "コード"] },
       { ...pc, state: "unreachable", reason: "電源と回線を確かめてください", seen_at: ago(14), gpu: null, memory: null, cpu: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
-      { ...game, state: "gaming", reason: "ゲームを優先しています", game: "ゲーム中", since: ago(130), gpu: { ...game.gpu, busy: 90, vram_used_mb: 19 * 1024, temp: 74 }, memory: gb(21, 32), models: [], slots: { total: 0, busy: 0 }, uses: [] }] },
+      { ...game, state: "gaming", reason: "ゲームを優先しています", game: null, since: ago(130), gpu: { ...game.gpu, busy: 90, vram_used_mb: 19 * 1024, temp: 74 }, memory: gb(21, 32), models: [], slots: { total: 0, busy: 0 }, uses: [] }] },
     work: { running: 2, waiting: 0, items: [
       { ...part("w-fix", "設定画面の不具合を直す", "local", 12, null, { progress: { done: 0, total: 2, text: "" } }), kind: "code", to: "/code?id=w-fix", branch: { repo: "app", name: "fix/settings", base: "main", changes: 4 },
         parts: [part("d-a", "原因を直す", "local", 10, null, { branch: { name: "fix/settings" }, progress: { done: 2, total: 5, text: "" } }), part("d-b", "手順を書き直す", "local", 6, null, { status: "queued", progress: { done: null, total: null, text: "順番待ち" } })] },

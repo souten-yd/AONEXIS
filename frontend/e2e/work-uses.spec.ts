@@ -91,7 +91,7 @@ for (const width of [1280, 320]) {
     });
 
     test("ホームで、頼まれて動いている物と、借りた拡張機能の機械・切断が分かる", async ({ page }, info) => {
-      await presetNewHome(page, { motion: "calm" });
+      await presetNewHome(page, { motion: "calm", expert: true });      // 「動いているもの」はエキスパートで出る
       await mockNewHome(page);
       const job = (id: string, kind: string, title: string, progress: Record<string, unknown>) => ({ ...running, id, kind, title, progress });
       const cut = "推論 PC とつながりません（つなぎ直しています）";
@@ -115,7 +115,7 @@ for (const width of [1280, 320]) {
     });
 
     test("ホームの「動いているもの」に、機械と数と進みが出る", async ({ page }, info) => {
-      await presetNewHome(page, { motion: "calm" });
+      await presetNewHome(page, { motion: "calm", expert: true });
       await mockNewHome(page);
       await page.route(/\/api\/v1\/home\/summary$/, (r) => {
         const body = summaryBody();
