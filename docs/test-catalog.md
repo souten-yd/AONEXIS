@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 631 ファイル、8016 テスト（目的の未記入 7 ファイル）
-- E2E: 275 spec、851 テスト
+- E2E: 275 spec、852 テスト
 
 ## backend（backend/tests）
 
@@ -13249,6 +13249,7 @@
 
 - flick opens and closes the menu, and can be turned off
 - the menu follows the finger and settles without a jump
+- the menu keeps following when the touched element disappears
 - tapping the title scrolls back to the top
 - home graph reloads server history after the stream was interrupted
 
@@ -13409,7 +13410,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 906・試験 8867・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 410）
+- 試験ファイル 906・試験 8868・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 484 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

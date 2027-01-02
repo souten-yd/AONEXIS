@@ -122,8 +122,26 @@ export function useNavSwipe({ enabled, open, onOpen, onClose, onPeek }: {
       settleTimer = window.setTimeout(flushSettle, SETTLE_MS);
     };
 
+    /** 引き始めた所の部品が途中で画面から消えると（読み込み中の枠が本物に変わる）、その指の続きは document まで上がらない。
+     *  消えた後だけ、その部品から直に受け取る。受け取らないと、メニューが途中で止まったまま残る */
+    let gone: EventTarget | null = null;
+    const fromGone = (event: Event) => {
+      if (!(gone instanceof Node) || gone.isConnected) return;
+      if (event.type === "touchmove") onMove(event as TouchEvent);
+      else if (event.type === "touchend") onEnd();
+      else onCancel();
+    };
+    const listenGone = (target: EventTarget | null) => {
+      for (const type of ["touchmove", "touchend", "touchcancel"]) {
+        gone?.removeEventListener(type, fromGone);
+        target?.addEventListener(type, fromGone, { passive: false });
+      }
+      gone = target;
+    };
+
     const onStart = (event: TouchEvent) => {
       drag = null;
+      listenGone(null);
       if (!mobile.matches || event.touches.length !== 1) return;
       const touch = event.touches[0];
       const target = event.target;
@@ -144,6 +162,7 @@ export function useNavSwipe({ enabled, open, onOpen, onClose, onPeek }: {
         x0: touch.clientX, y0: touch.clientY, lastX: touch.clientX, lastY: touch.clientY, lastT: event.timeStamp,
         vx: 0, target, scroller: null,
       };
+      listenGone(target);
     };
 
     const onMove = (event: TouchEvent) => {
@@ -222,6 +241,7 @@ export function useNavSwipe({ enabled, open, onOpen, onClose, onPeek }: {
     document.addEventListener("touchcancel", onCancel, { passive: true });
     return () => {
       flushSettle();
+      listenGone(null);
       document.removeEventListener("touchstart", onStart);
       document.removeEventListener("touchmove", onMove);
       document.removeEventListener("touchend", onEnd);

@@ -138,6 +138,45 @@ test("the menu follows the finger and settles without a jump", async ({ page, co
   }
 });
 
+/** 目的: 引き始めた所の部品が途中で消えても（読み込み中の枠が本物に変わる）、メニューは指に付いて出て、離せば閉じるか開くかに決まる。
+ *  根拠: 利用者 2027-01-02「スライドでメニューが出る際にバーの表示が不安定」。消えた部品の指の動きは document まで上がらない（DOM の決まり）。 */
+test("the menu keeps following when the touched element disappears", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await page.evaluate(() => localStorage.removeItem("cd-ux-prefs-v1"));
+  await page.goto("/");
+  await expect(page.locator("[data-shell-main]")).toBeVisible();
+  for (const to of [260, 90]) {
+    const seen = await page.evaluate(async (to) => {
+      const target = document.createElement("div");
+      document.querySelector("[data-shell-main]")!.append(target);
+      const send = (type: string, x: number, end = false) => {
+        const touch = new Touch({ identifier: 1, target, clientX: x, clientY: 500 });
+        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: end ? [] : [touch], changedTouches: [touch] }));
+      };
+      const held: [number, number][] = [];
+      send("touchstart", 60);
+      for (let i = 1; i <= 10; i += 1) {
+        if (i === 5) target.remove();
+        const x = 60 + ((to - 60) * i) / 10;
+        send("touchmove", x);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        held.push([Math.round(x - 60), Math.round(document.querySelector("[data-nav-drawer] [role='dialog']")?.getBoundingClientRect().right ?? 0)]);
+      }
+      send("touchend", to, true);
+      return held;
+    }, to);
+    for (const [dx, right] of seen.slice(4)) expect(Math.abs(right - dx), `指 ${dx} のとき右端 ${right}`).toBeLessThanOrEqual(2);
+    if (to === 90) await expect(page.locator("[data-nav-drawer]")).toHaveCount(0);
+    else {
+      await expect(page.locator("[data-nav-drawer] [role='dialog']")).toBeVisible();
+      await page.waitForTimeout(400);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-nav-drawer]")).toHaveCount(0);
+    }
+  }
+});
+
 test("tapping the title scrolls back to the top", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
