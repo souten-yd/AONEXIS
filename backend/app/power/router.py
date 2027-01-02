@@ -100,17 +100,12 @@ def _require_totp(code: str, *, action: str, request: Request, user: User, db: S
         audit.record(db, f"power.{action}.reauth", user=user, resource_type="system", result="failure",
                      request=request, metadata={"reason": "totp_not_enabled"})
         raise HTTPException(status_code=409, detail="電源操作にはTOTPの有効化が必要です")
-    secret = totp.get_secret(user)
-    valid = bool(secret and code and totp.verify_code(secret, code))
-    if not valid and code:
-        valid = totp.consume_recovery_code(user, code)
-        if valid:
-            db.commit()
-    if not valid:
+    if refused := totp.refusal(user, code):
         failed_attempts.record(rate_key)
         audit.record(db, f"power.{action}.reauth", user=user, resource_type="system", result="failure",
                      request=request, metadata={"reason": "invalid_code"})
-        raise HTTPException(status_code=403, detail="TOTP認証コードが正しくありません")
+        raise HTTPException(status_code=403, detail=refused)
+    db.commit()                            # リカバリーコードを使ったとき、使った印を残す
     failed_attempts.reset(rate_key)
 
 

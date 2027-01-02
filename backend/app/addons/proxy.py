@@ -20,7 +20,7 @@ from app.database import SessionLocal, get_db
 from app.models import User
 from app.security.deps import ACTING, acting_user, authenticate_websocket_user, user_permissions
 from app.security.rate_limit import api_rate_limiter
-from app.security.sessions import SESSION_COOKIE, resolve_session
+from app.security.sessions import FRAME_COOKIE, FRAME_HEADER, SESSION_COOKIE, resolve_session
 from app.config import get_config
 
 router = APIRouter(prefix="/addon-frame", tags=["addon-frame"])
@@ -58,8 +58,7 @@ _PRIVATE_REQUEST_HEADERS = {
 }
 _PRIVATE_RESPONSE_HEADERS = {"set-cookie", "set-cookie2"}
 _BRIDGE_PROTOCOL_PREFIX = "control-deck-bridge."
-_FRAME_COOKIE = "cd_addon_frame"
-_FRAME_BRIDGE_HEADER = "x-control-deck-bridge-session"
+_FRAME_COOKIE, _FRAME_BRIDGE_HEADER = FRAME_COOKIE, FRAME_HEADER
 _FRAME_PREFLIGHT_HEADERS = {"content-type", _FRAME_BRIDGE_HEADER}
 _FRAME_STATIC_DESTINATIONS = {"audio", "font", "image", "script", "style", "track", "video"}
 

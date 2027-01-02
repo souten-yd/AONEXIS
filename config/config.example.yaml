@@ -21,6 +21,7 @@ security:
   api_rate_limit_per_minute: 5000   # 直接接続元ごとのAPI上限（health/metaを除く）
   download_rate_limit_per_minute: 300
   websocket_rate_limit_per_minute: 300
+  max_body_mb: 2                    # 1 回に受け取る本文の上限（添付・Files・LLM などの大きい物を受ける口は別に広い）。0 = 上限なし
   box_memory_gb: 0                  # 開発する箱（OpenCode・Nexarch の担い手・作業場）1 つのメモリの上限。0 = 自動（この機械の 1/3、少なくとも 8）
 
 files:

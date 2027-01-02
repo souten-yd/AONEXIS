@@ -30,6 +30,7 @@ from app.files.router import Blocks
 from app.models import User
 from app.models_mgmt.gateway import _authorize, is_confidential_request
 from app.security.deps import require_permission
+from app.security.localhost import bearer_of
 
 logger = logging.getLogger("control_deck.addon_lending")
 JSON_LIMIT = 2 * 1024 * 1024
@@ -127,7 +128,7 @@ class ReceivedRequest(Strict):
 @router.post("/borrowers", status_code=201)
 async def ask_to_borrow(request: Request) -> dict[str, Any]:
     body = BorrowerRequest.model_validate_json(await _read(request, 16 * 1024))
-    return await asyncio.to_thread(lending.ask, body.name, body.instance_id)
+    return await asyncio.to_thread(lending.ask, body.name, body.instance_id, bearer_of(request))
 
 
 @router.get("/borrowers/me")

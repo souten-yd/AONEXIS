@@ -445,8 +445,8 @@ def _terminals(look: _Look) -> list[tuple[dict[str, Any], None]]:
 
     out = []
     for row in manager.list_sessions():
-        owner, program = row.get("commander_run_owner"), str(row.get("program") or "")
-        if not (look.admin or owner == str(look.user_id)) or not row.get("alive", True):
+        program = str(row.get("program") or "")
+        if not (look.admin or look.mine(row.get("owner") or None)) or not row.get("alive", True):
             continue
         if program in OPEN_ENDED and look.now - float(row.get("activity_at") or 0) > QUIET_S or program in IDLE_COMMANDS and host.shell_idle(int(row.get("pid") or 0)):
             continue

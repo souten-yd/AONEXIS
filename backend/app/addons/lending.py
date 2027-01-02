@@ -168,12 +168,12 @@ def _borrower(rows: list[dict[str, Any]], borrower_id: str) -> dict[str, Any]:
     return row
 
 
-def ask(name: str, instance_id: str) -> dict[str, Any]:
+def ask(name: str, instance_id: str, key: str = "") -> dict[str, Any]:
     """借りたいという頼みを待ちの行にする。秘密の値を返すのはここだけ。"""
     try:
-        row, secret = _permits.ask(name, instance_id, addons=[], **dict.fromkeys(PERMITS, False))
+        row, secret = _permits.ask(name, instance_id, key=key, addons=[], **dict.fromkeys(PERMITS, False))
     except TooMany:
-        raise LendError(429, "too_many_pending", "許可を待っている頼みが多すぎます。貸す側の画面で片づけてください") from None
+        raise LendError(429, "too_many_pending", f"許可を待っている頼みが、もうあります。貸す側の画面で片づけてから、頼み直してください（待たなくなった頼みは {PENDING_SECONDS // 60} 分で消えます）") from None
     _audit("addon.lend.request", borrower=row["id"], name=name)
     from app.alerts.events import notify_event
 

@@ -256,9 +256,12 @@ def test_a_wrong_or_missing_secret_is_refused_everywhere(lender):
 
 
 def test_pending_requests_are_few_and_short_lived(lender, monkeypatch):
+    from app.addons import lending
     from app.security import permits
 
-    waiting = [lender.borrower(f"機械 {i}") for i in range(6)]
+    monkeypatch.setattr(lending, "TRIAL_SECONDS", 3600)
+    me = lender.client.get("/api/v1/auth/me").json()["id"]
+    waiting = [Borrower(lender.client, lending.link(f"機械 {i}", uuid.uuid4().hex, [], {}, me)[2], f"機械 {i}") for i in range(6)]      # 機械ごとの鍵
     assert [borrower.ask().status_code for borrower in waiting] == [201] * 5 + [429]
     assert waiting[0].ask().status_code == 201                                        # 同じ機械の頼み直しは、前の待ちと入れ替わる
     assert len({row["code"] for row in lender.client.get(ADMIN).json()["pending"]}) == 5
@@ -267,6 +270,27 @@ def test_pending_requests_are_few_and_short_lived(lender, monkeypatch):
     refused(waiting[1].call("GET", "/borrowers/me"), 403, "lend_not_approved")
     assert lender.client.get(ADMIN).json()["pending"] == []
     assert lender.client.post(f"{ADMIN}/{waiting[1].id}/approve", json={"addons": ["fake-addon"]}, headers=CSRF_HEADERS).status_code == 404
+
+
+def test_one_key_holds_only_one_waiting_request(lender):
+    """1 つの鍵が名前を変えて何度頼んでも、待ちは 1 件。ほかの機械の頼みは届き、ほかの鍵の待ちを消すこともできない。"""
+    from app.addons import lending
+
+    me = lender.client.get("/api/v1/auth/me").json()["id"]
+    first, other = (Borrower(lender.client, lending.link(name, uuid.uuid4().hex, [], {}, me)[2], name) for name in ("一台目", "二台目"))
+    again = [Borrower(lender.client, first.key, f"名前 {i}") for i in range(6)]
+    assert first.ask().status_code == 201
+    for borrower in again:
+        refused(borrower.ask(), 429, "too_many_pending")
+    assert other.ask().status_code == 201
+    other_waits = other.instance
+    thief = Borrower(lender.client, first.key, "なりすまし")
+    thief.instance = other_waits
+    refused(thief.ask(), 429, "too_many_pending")
+    assert {row["name"] for row in lender.client.get(ADMIN).json()["pending"]} == {"一台目", "二台目"}
+    assert first.ask().status_code == 201 and other.call("GET", "/borrowers/me").json()["state"] == "pending"
+    assert lender.client.post(f"{ADMIN}/{first.id}/approve", json={"addons": ["fake-addon"]}, headers=CSRF_HEADERS).status_code == 200
+    assert again[0].ask().status_code == 201                                          # 片づけば、次の頼みを受ける
 
 
 def test_the_same_machine_connecting_again_replaces_its_old_permission(lender):
