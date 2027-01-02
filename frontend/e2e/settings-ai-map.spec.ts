@@ -6,7 +6,9 @@
 //   - 場所が 1 つだけ（機械 1 台・家の外も無い）なら、札も盤も出さない。
 //   - 行を押すとその場で開き、「〜で変える」で変える面へ（目当ての枠まで送る）。値を変える部品は無い。
 //   - 置き場: 「AI の使い方」の最初の面。/settings/aitasks は今までどおり入り切り。今の様子・検索から 1 回で開く。
+//   - いま動く場所が頼むまで決まらない行は、盤に「いま」の印を置かず、理由を短く出す。
 //   - 取得は開いた時と 30 秒ごと。
+//   - 本物の応答（使い捨ての AONEXIS の GET /models/ai-map）でも崩れない。
 //   横のはみ出し 0・文字 11px 以上・押す所 44px を、1440・1280・390・320 の幅、暗い・明るい、エキスパートの切と入で見る。
 // 根拠: 2027-01-02 利用者「各設定の割り当てが多くなってきたので、サマリーとして表形式で設定事項をまとめる…みやすくクールな感じで」（docs/design-ai-map.md）。
 //   応答は作り物（page.route）。本物の設定・機械・外のサービスには触れない。
@@ -63,7 +65,8 @@ const MAP = {
       row("t_eval", "評価", { chosen: m("GPT-5 Codex", "codex"), now: now("GPT-5 Codex", "codex"), fallback: [fb("Claude Sonnet 5.6", "claude")], details: d("アカウント", "仕事用"), outside: "always", edit: TEAM }),
       row("t_research", "調査", { mode: "auto", now: now(G, "local"), fallback: [fb("Gemini 3 Flash", "openrouter")], outside: "allowed", limit: "月 $20", edit: TEAM }),
       row("t_ui", "画面の確認", { chosen: m("Qwen3-VL 8B", "local"), now: now("Qwen3-VL 8B", "local"), edit: TEAM }),
-      row("t_cmd", "確認のコマンドを動かす機械", { chosen: m(null, "game"), now: now(null, "game"), fallback: [fb(null, "local")], details: d("並列", "2"), edit: PLACE }),
+      row("t_cmd", "確認のコマンドを動かす機械", { mode: "auto", now: now(null, null, "頼むたびに、空いている機械を選びます"), fallback: [fb(null, "game"), fb(null, "local")], details: d("並列", "2"), edit: PLACE }),
+      row("t_cli", "Claude Code（チームの担い手）", { now: now(null, "claude", "モデルは、始めるときに選びます"), outside: "always", edit: TEAM }),
     ] },
     { id: "research", label: "調査と資料", rows: [
       row("deep", "Deep Research", { enabled: true, mode: "auto", now: now(G, "local"), fallback: [fb(G, "pc", false), fb("DeepSeek V4", "openrouter")], details: d("考える", "高", "文脈", "64K"), outside: "allowed", limit: "1 回 $2", edit: RES }),
@@ -158,6 +161,11 @@ for (const s of SIZES) {
     await expect(chat.locator(".am-now .am-pn")).toHaveText("Mac mini");
     await expect(chat.locator(pc ? ".am-mo" : ".am-mode")).toHaveText("自動で選ぶ");
     await expect(page.getByTestId("ai-map-row-chat_title").locator(pc ? ".am-mo" : ".am-mode")).toHaveText("会話に従う");
+    // 頼むまで場所が決まらない行: 「いま」の印を置かず、理由を出す。モデルを後で選ぶ行は、場所と理由
+    const cmd = page.getByTestId("ai-map-row-t_cmd");
+    await expect(cmd.locator(".am-g[data-k='now']")).toHaveCount(0);
+    await expect(cmd.locator(".am-now")).toContainText("頼むたびに、空いている機械を選びます");
+    await expect(page.getByTestId("ai-map-row-t_cli").locator(".am-now")).toContainText("モデルは、始めるときに選びます");
     // 機械は絵、家の外は字の印
     await expect(page.getByTestId("ai-map-place-local").locator("[data-machine-shape='mini']")).toHaveCount(1);
     await expect(page.getByTestId("ai-map-place-pc").locator("[data-machine-shape='tower']")).toHaveCount(1);
@@ -330,3 +338,28 @@ test("早見表の置き場: AI の使い方の最初の面・/settings/aitasks 
   await page.clock.fastForward(11_000);
   await expect.poll(() => calls).toBe(before + 1);
 });
+
+for (const s of [{ w: 1280, h: 720, theme: "dark" }, { w: 390, h: 844, theme: "light" }] as const) {
+  test(`早見表 本物の応答 ${s.w} ${s.theme}: 使い捨ての AONEXIS の今の設定で、表が出て崩れない`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    await page.setViewportSize({ width: s.w, height: s.h });
+    await page.emulateMedia({ colorScheme: s.theme });
+    await page.addInitScript((t) => { try { localStorage.setItem("cd-theme", t); localStorage.setItem("control-deck:commander-expert", "1"); } catch { /* 無視 */ } }, s.theme);
+    const got = page.waitForResponse((r) => r.url().endsWith("/api/v1/models/ai-map") && r.ok());
+    await page.goto("/settings/ai-map");
+    const body = await (await got).json() as { groups: { rows: { id: string }[] }[]; places: { id: string }[] };
+    expect(body.groups.length).toBeGreaterThan(0);
+    await expect(page.getByTestId("ai-map-table")).toBeVisible();
+    await expect(page.getByTestId("ai-map-error")).toHaveCount(0);
+    await expect(page.getByTestId("ai-map-table").locator(".am-grp")).toHaveCount(body.groups.filter((g) => g.rows.length > 0).length);
+    await expect(page.getByTestId("ai-map-places")).toHaveCount(body.places.length > 1 ? 1 : 0);
+    // 行を 1 つ開いて、変える所が出る
+    const first = page.getByTestId("ai-map-table").locator(".am-row:not([data-parent])").first();
+    await first.locator(".am-task").click();
+    await expect(first.locator(".am-panel .am-edit")).toBeVisible();
+    await quality(page);
+    await page.waitForTimeout(300);
+    await shot(page, `real-${s.w}-${s.theme}`);
+  });
+}

@@ -70,7 +70,7 @@
 .am-pl { display: contents; } .am-now .am-g { order: 0; } .am-md { order: 1; } .am-now .am-pn { order: 2; } .am-why { order: 3; }
 .am-md { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .am-now .am-pn, .am-why { font-size: 11px; color: var(--lx-ink-3); white-space: nowrap; } .am-now .am-pn { flex: none; }
-.am-why:not([data-bad]) { display: none; }
+.am-why:not([data-bad], [data-note]) { display: none; } .am-why[data-note] { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .am-md[data-quiet] { font-weight: 500; color: var(--lx-ink-3); } .am-now [data-bad] { color: var(--lx-warn-ink); } .am-why[data-bad] { overflow: hidden; text-overflow: ellipsis; }
 .am-next { grid-area: next; display: flex; gap: 4px; justify-content: flex-end; } .am-next .am-g { width: 18px; height: 18px; } .am-next .am-g svg { width: 12px; height: 12px; }
 .am-mx, .am-det, .am-out, .am-go { display: none; }
@@ -122,7 +122,7 @@
   .am-now { display: grid; gap: 3px; align-content: center; } .am-md { order: 0; } .am-pl { order: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
   .am-now .am-g { width: 16px; height: 16px; font-size: 0; border-radius: 4px; } .am-now .am-g svg { width: 11px; height: 11px; stroke-width: 2.4; }
   .am-now .am-g[data-type="cloud"] { border-radius: 50%; } .am-now .am-g[data-type="cli"] { border-radius: 8px 3px 8px 3px; } .am-now .am-g[data-type="gpu_cloud"] { border-radius: 8px 8px 3px 3px; }
-  .am-now .am-pn { font-size: 11.5px; color: var(--lx-ink-2); } .am-why:not([data-bad]) { display: inline; overflow: hidden; text-overflow: ellipsis; } .am-why:not([data-bad])::before { content: "· "; }
+  .am-now .am-pn { font-size: 11.5px; color: var(--lx-ink-2); } .am-why:not([data-bad]) { display: inline; overflow: hidden; text-overflow: ellipsis; } .am-why:not([data-bad], [data-note])::before { content: "· "; } .am-why[data-note] { font-size: 11.5px; color: var(--lx-ink-2); }
   .am-row[data-parent] .am-now { display: grid; } .am-row[data-parent] > .am-main { grid-template-areas: none; min-height: 44px; }
   .am-mx { display: grid; grid-template-columns: repeat(var(--n), var(--mw)); align-self: stretch; align-items: center; justify-items: center; position: relative; background: var(--am-band); }
   .am-cell { display: grid; place-items: center; }

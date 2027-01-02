@@ -47,7 +47,7 @@ function cellsOf(r: AiMapRow): Map<string, CellKind> {
   if (isParent(r)) return out;
   r.fallback.forEach((f, i) => { if (f.place) out.set(f.place, i + 1); });
   if (r.chosen?.place && r.chosen.place !== r.now?.place) out.set(r.chosen.place, "held");
-  if (r.now?.place && !isOff(r)) out.set(r.now.place, "now");
+  if (r.now?.place && !isOff(r)) out.set(r.now.place, r.warn && !r.now.model ? "held" : "now");      // 困りごとで動かせない所は、塗らない
   return out;
 }
 
@@ -121,7 +121,8 @@ function AiMap({ data }: { data: AiMapView }) {
     const cells = cellsOf(r);
     const parent = isParent(r);
     const off = isOff(r);
-    const dead = !parent && !off && !r.now?.place;
+    const dead = !parent && !off && !!r.warn && !r.now?.model;      // 困りごとがあって、動くモデルが無い
+    const open_ = !parent && !off && !dead && !r.now?.place;        // 頼むまで場所が決まらない（盤に印を置かず、理由を短く出す）
     const moved = !!r.chosen?.place && !!r.now?.place && r.chosen.place !== r.now.place;
     const nowPlace = r.now?.place ? byId.get(r.now.place) : undefined;
     const idx = [...cells.keys()].map((id) => byId.get(id)?.index ?? -1).filter((i) => i >= 0);
@@ -140,10 +141,11 @@ function AiMap({ data }: { data: AiMapView }) {
             {parent ? <span className="am-md" data-quiet>{mode}</span>
               : off ? <span className="am-md" data-quiet>切</span>
               : dead ? <><span className="am-md" data-bad>動かせない</span><span className="am-pl"><span className="am-why" data-bad>{r.warn?.text ?? r.now?.reason ?? ""}</span></span></>
+              : open_ ? <><span className="am-md" data-quiet={r.now?.model ? undefined : ""}>{r.now?.model ?? "頼むと決まる"}</span>{r.now?.reason && <span className="am-pl"><span className="am-why" data-note>{r.now.reason}</span></span>}</>
               : <>
                 <span className="am-md">{r.now!.model ?? nowPlace?.name ?? ""}</span>
-                <span className="am-pl"><Glyph place={nowPlace} kind="now" /><span className="am-pn">{r.now!.model ? nowPlace?.name : "モデルは使わない"}</span>
-                  {moved && <span className="am-why">指定は{byId.get(r.chosen!.place!)?.name}</span>}</span>
+                <span className="am-pl"><Glyph place={nowPlace} kind="now" />{r.now!.model && <span className="am-pn">{nowPlace?.name}</span>}
+                  {!r.now!.model && r.now!.reason ? <span className="am-why" data-note>{r.now!.reason}</span> : moved && <span className="am-why">指定は{byId.get(r.chosen!.place!)?.name}</span>}</span>
               </>}
           </div>
           <div className="am-next">
@@ -249,7 +251,7 @@ function Panel({ row: r, byId }: { row: AiMapRow; byId: Map<string, PlaceLook> }
     const p = byId.get(r.chosen.place);
     hops.push({ k: "指定", kind: "held", place: p, model: r.chosen.model, note: off || !p || p.state === "ready" ? "" : STATE[p.state] + (p.state === "asleep" && p.can_wake ? "・起こせる" : ""), usable: true });
   }
-  if (r.now?.place && !off) hops.push({ k: "いま", kind: "now", place: byId.get(r.now.place), model: r.now.model, note: r.now.reason, usable: true });
+  if (r.now && (r.now.place || r.now.model || r.now.reason) && !off) hops.push({ k: "いま", kind: "now", place: r.now.place ? byId.get(r.now.place) : undefined, model: r.now.model, note: r.now.reason, usable: true });
   r.fallback.forEach((f, i) => { if (f.place !== r.now?.place) hops.push({ k: `次 ${i + 1}`, kind: i + 1, place: byId.get(f.place), model: f.model, note: f.usable === false ? "いまは使えない" : "", usable: f.usable !== false }); });
   const facts = [...r.details.map((d) => [d.label, d.value]), ...(!isParent(r) && !off && r.outside !== "never" ? [["外", OUTSIDE[r.outside] + (r.limit ? `・${r.limit} まで` : "")]] : [])];
   return (
@@ -258,7 +260,7 @@ function Panel({ row: r, byId }: { row: AiMapRow; byId: Map<string, PlaceLook> }
       {r.warn && <p className="am-pw"><IconWarn />{r.warn.text}</p>}
       {hops.length > 0 && <ol className="am-hops">{hops.map((h) => (
         <li key={h.k}><span className="am-hk">{h.k}</span><Glyph place={h.place} kind={h.kind} usable={h.usable} />
-          <span className="am-hv"><b>{h.model ?? h.place?.name ?? "—"}</b>{h.model && h.place && <span>{h.place.name}</span>}{h.note && <span className="am-hn">{h.note}</span>}</span></li>
+          <span className="am-hv"><b>{h.model ?? h.place?.name ?? "頼むと決まる"}</b>{h.model && h.place && <span>{h.place.name}</span>}{h.note && <span className="am-hn">{h.note}</span>}</span></li>
       ))}</ol>}
       {facts.length > 0 && <dl className="am-facts num">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
       </div>

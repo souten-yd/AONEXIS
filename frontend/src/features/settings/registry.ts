@@ -66,7 +66,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
       "AI アシスタント", "AI の記憶", "記憶", "メモリ", "名前", "圧縮", "Deep Research", "調査", "根拠", "Knowledge", "資料", "取り込み", "品質", "開発", "OpenCode", "役割", "隔離", "権限", "Nexarch", "AI チーム", "チームリーダー", "担い手", "LLM"],
     allowed: manageOrRuns,
     faces: [
-      { id: "ai-map", label: "早見表", summary: "", allowed: manageOrRuns },
+      { id: "ai-map", label: "早見表", summary: "", allowed: manage },
       { id: "aitasks", label: "入り切り", summary: "作業ごとの AI の入・切とモデル。動かす機械も見渡せます。", allowed: manage },
       { id: "usage", label: "チャットと記憶", summary: "アシスタントの名前・長い会話の自動圧縮・会話をまたぐ記憶", allowed: runs },
       { id: "research", label: "調査", summary: "Deep Research が集める根拠の量・かけてよい時間・読み取りの決まり", allowed: runs },
