@@ -201,7 +201,7 @@ def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str
     place = found[2].id if found[2] else nodes.LOCAL_ID
     _remember(_thread(payload), place)
     swap_scheduler.expect(place)
-    node_router.note_answer(usage, asked, place)          # 読み込みや長い文の下読みの間も、ホームが行き先を描けるように（答え始めたら、ゲートウェイが書き直す）
+    node_router.note_answer(usage, asked, place, found[2].model if found[2] else "")          # 読み込みや長い文の下読みの間も、ホームが行き先を描けるように（答え始めたら、ゲートウェイが書き直す）
     return _queue(plan, found)
 
 

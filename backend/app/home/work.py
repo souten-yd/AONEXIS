@@ -95,6 +95,22 @@ def placed(model: str, usage: str, since: float | None = None, until: float | No
     return ("", None) if seen.how == "refuse" else _spot(seen.node)
 
 
+def runs_as(model: str, usage: str, since: float | None = None, until: float | None = None, *, going: bool = True) -> str | None:
+    """作業で動くモデルの名前。用途の割り当てが別のモデルへ替えるときは、その名前（記録、無ければ いま頼むと動く物）。
+    終わっていて記録が無い・断られるなど、替わった先が分からなければ None（頼んだ名前を、動いた名前と見せない）。"""
+    from app.models_mgmt import node_router, swap_scheduler, usage_placement
+    from app.security import caller_tier
+
+    name = model.removeprefix("controldeck/")
+    if not name or caller_tier.outside_model(name) or not usage_placement.wants_nodes(usage):
+        return name or None
+    if seen := node_router.answered(usage, name, since or time.time() - swap_scheduler.EXPECT_S, until):
+        ran = seen[1]
+    else:
+        ran = node_router.look(name, usage).model if going else ""
+    return ran or (name if all(target == name for _, target in node_router.placed_target(usage, name)) else None)
+
+
 def _spot(node: dict[str, Any] | None) -> tuple[str, str | None]:
     if node is None or nodes.on_this_machine(node):
         return LOCAL_ID, None
@@ -108,12 +124,19 @@ class _Look:
         self.user_id, self.admin, self.now, self.git = user_id, admin, time.time(), Reader()
         self.machines = {node["name"]: node["id"] for node in nodes.list_nodes()}
         self._placed: dict[tuple[Any, ...], tuple[str, str | None]] = {}
+        self._runs: dict[tuple[Any, ...], str | None] = {}
 
     def placed(self, *asked: Any) -> tuple[str, str | None]:
         """placed の控え（子エージェントが多くても、同じ問いは 1 回だけ）。"""
         if asked not in self._placed:
             self._placed[asked] = placed(*asked)
         return self._placed[asked]
+
+    def runs_as(self, *asked: Any, going: bool) -> str | None:
+        """runs_as の控え。"""
+        if (*asked, going) not in self._runs:
+            self._runs[(*asked, going)] = runs_as(*asked, going=going)
+        return self._runs[(*asked, going)]
 
     def mine(self, owner: int | None) -> bool:
         return owner == self.user_id or owner is None and self.admin
@@ -252,10 +275,11 @@ def _children(look: _Look, tools: list[dict[str, Any]], to: str, *, running: boo
         spec, child = tool.get("input") if isinstance(tool.get("input"), dict) else {}, tool.get("child") or {}
         role = str(spec.get("agent") or spec.get("subagent_type") or "子エージェント")
         model = str(tool.get("model") or "").removeprefix("controldeck/") or parent
-        machine, via = look.placed(model, "subagent", _whole(tool.get("started_at")), _whole(tool.get("ended_at")))          # ゲートウェイも、子の依頼をこの用途で振り分ける
+        asked = (model, "subagent", _whole(tool.get("started_at")), _whole(tool.get("ended_at")))
+        machine, via = look.placed(*asked)          # ゲートウェイも、子の依頼をこの用途で振り分ける
         todos = [todo for todo in child.get("todos") or [] if isinstance(todo, dict)]
         step = next((f"{one.get('name') or ''} {one.get('title') or ''}" for one in reversed(child.get("steps") or []) if one.get("status") == "running"), "")
-        parts.append(_part(tool.get("id"), role if secret else spec.get("description") or role, status, to, machine=machine, via=via, model=model,
+        parts.append(_part(tool.get("id"), role if secret else spec.get("description") or role, status, to, machine=machine, via=via, model=look.runs_as(*asked, going=status in ("running", "queued")),
                            started=tool.get("started_at"), finished=tool.get("ended_at"),
                            progress=_progress(sum(todo.get("status") == "completed" for todo in todos), len(todos), "" if secret or status != "running" else step)))
     parts.sort(key=lambda part: ORDER[part["status"]])

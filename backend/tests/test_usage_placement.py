@@ -246,10 +246,10 @@ def test_opencode_child_goes_to_its_own_machine(admin_client, mocks):
     _register(far, "game"), _register(near, "mac")
     key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
 
-    def ask(headers) -> tuple[int, int]:
+    def ask(headers, model="mock-m") -> tuple[int, int]:
         before = far.hits, near.hits
         reply = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}", **headers},
-                                  json={"model": "mock-m", "messages": [{"role": "user", "content": "hi"}]})
+                                  json={"model": model, "messages": [{"role": "user", "content": "hi"}]})
         assert reply.status_code == 200
         return far.hits - before[0], near.hits - before[1]
 
@@ -257,7 +257,8 @@ def test_opencode_child_goes_to_its_own_machine(admin_client, mocks):
     assert [ask(OPENCODE), ask(CHILD)] == [(0, 1), (0, 1)]
     usage_placement.set_placement("subagent", "only", "game")
     assert [ask(OPENCODE), ask(CHILD)] == [(0, 1), (1, 0)]
-    assert [node_router.answering(usage, "mock-m", 0) for usage in ("opencode", "subagent")] == ["mac", "game"]
+    assert [node_router.answered(usage, "mock-m", 0) for usage in ("opencode", "subagent")] == [("mac", "mock-m"), ("game", "mock-m")]
+    assert ask(CHILD, "auto") == (1, 0) and node_router.answered("subagent", "auto", 0) == ("game", "mock-m")          # 頼んだ名前と、動いたモデルの名前
     usage_placement.set_placement("subagent", "auto")
     assert ask(CHILD) == (0, 1)
 

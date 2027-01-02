@@ -372,6 +372,37 @@ test("ひとこと: 要対応を読めなかった時・要約が 500 の時も�
   }
 });
 
+test("ひとこと: 初めから一度も読めない時は、取り直しが始まっても「読み込み中」へ戻らない。届いたら盤が出る", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  test.setTimeout(90_000);
+  await establishSession(page, context);
+  let failing = true, failed = 0, asked = 0, let_go: () => void = () => {};
+  const gate = new Promise<void>((r) => { let_go = r; });
+  await openWith(page, 1440, 900, async (route) => {
+    if (failing) { failed += 1; return route.fulfill({ status: 500, json: { detail: "x" } }); }
+    asked += 1;
+    await gate;          // 取り直しは始まったが、まだ返らない
+    await route.fulfill({ json: body({ board: "busy" }) });
+  }, false);
+  await expect(head(page)).toHaveText("様子を読めませんでした", { timeout: 15_000 });
+  // ここから見出しの変わり方を全部写す（一瞬だけ戻るのも見逃さない）
+  await page.evaluate(() => {
+    const seen: string[] = (window as unknown as { heads: string[] }).heads = [];
+    const look = () => { const t = document.querySelector('[data-testid="home-status-head"]')?.textContent ?? ""; if (seen.at(-1) !== t) seen.push(t); };
+    look();
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await expect.poll(() => failed, { timeout: 15_000 }).toBeGreaterThan(1);          // すぐのやり直しも失敗し、次の間隔の取り直しを待つ所まで
+  await page.waitForTimeout(500);
+  failing = false;
+  await expect.poll(() => asked, { timeout: 40_000 }).toBeGreaterThan(0);
+  await page.waitForTimeout(1500);
+  await expect(head(page)).toHaveText("様子を読めませんでした");
+  let_go();
+  await expect(page.getByTestId("home-board")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { heads: string[] }).heads)).not.toContain("読み込み中");
+});
+
 test("ひとこと: 順番待ちだけ・外の AI だけの時に「静かです」と言わない", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);

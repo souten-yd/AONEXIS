@@ -67,7 +67,7 @@ for (const width of [320, 1280]) {
     const now = Date.now() / 1000;
     const tools = [{ id: "t1", name: "subagent", status: "running", input: { agent: "reviewer", description: "差分を確認" }, output: "",
       started_at: now - 3600, last_active_at: now - 1200, model: "controldeck/maya-ds4", machine: "この PC",
-      waiting: { slots: 1, busy: 3, waiting: 2 }, external: true,
+      waiting: { slots: 1, busy: 3, waiting: 2 }, external: true, ...(width === 1280 ? { ran: "small-x" } : {}),
       note: "秘密の会話では手元のモデルだけを使うため、外部の pod-qwen は使わず、親のモデルへ戻しました" }];
     await page.route(new RegExp(`/api/v1/chat/conversations/${id}/messages$`), (route) => route.fulfill({ json: {
       conversation: { id, title: "状態" },
@@ -85,7 +85,7 @@ for (const width of [320, 1280]) {
     await expect(page.locator("[data-subagent-external]")).toHaveText("外部");
     await expect(page.locator("[data-subagent-note]")).toContainText("親のモデルへ戻しました");
     await expect(page.locator("[data-subagent-stalled]")).toHaveCount(0);          // 20 分動きがなくても、待ちなら止まっているとは言わない
-    await expect(page.locator("[data-subagent-model]")).toContainText("この PC・controldeck/maya-ds4");
+    await expect(page.locator("[data-subagent-model]")).toHaveText(`この PC・${width === 1280 ? "small-x" : "controldeck/maya-ds4"}`);          // 割り当てが別のモデルへ替えたら、動くモデルの名前
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/child-queued-${width}.png` });
   });

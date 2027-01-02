@@ -1415,7 +1415,7 @@ async def _gateway_chat(request: Request):
         if plan is not None:
             node_response = await node_router.dispatch(request, payload, plan, confidential=confidential, usage=usage)
             if node_response is not None:
-                node_router.note_answer(usage, asked, getattr(request.state, "node_chosen", ""))
+                node_router.note_answer(usage, asked, getattr(request.state, "node_chosen", ""), getattr(request.state, "node_model", ""))
                 chain = llm_trace.current_chain()
                 if chain is not None:
                     chain.done = True        # ノードへの転送は鎖の記録の対象外（この機械の GPU の調停・起動を通らない）
@@ -1444,7 +1444,7 @@ async def _gateway_chat(request: Request):
             if node_response is not None:
                 chosen = next((c for c in others if c.id == getattr(request.state, "node_chosen", "")), others[0])
                 node_router.settle_stand(request, chosen, chosen.model)
-                node_router.note_answer(usage, asked, chosen.id)
+                node_router.note_answer(usage, asked, chosen.id, chosen.model)
                 return node_response
         if instance is None:
             raise node_router.nothing_left(request) from exc
@@ -1464,7 +1464,7 @@ async def _gateway_chat(request: Request):
         admission.adapter, admission.lease_id, admission.renew, admission.ticket, admission.swapped)
     if getattr(getattr(request, "state", None), "stood_in", ""):
         node_router.settle_stand(request, None, alias)          # この機械が代わりに答えると決まった（受け入れを通った）。その回の来歴に残す
-    node_router.note_answer(usage, asked, node_router.nodes.LOCAL_ID)
+    node_router.note_answer(usage, asked, node_router.nodes.LOCAL_ID, alias)
     release_all = admission.release
 
     try:

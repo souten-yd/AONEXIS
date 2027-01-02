@@ -726,7 +726,7 @@ def _child_agent_models(server: Server) -> tuple[str, dict[str, str]]:
     return "", {}
 
 
-def child_card_info(server: Server, ref: dict) -> dict:
+def child_card_info(server: Server, ref: dict, since: float | None = None) -> dict:
     """子のカードの機械名・外部の印・親へ戻した理由（child_models.card_info）。表示だけなので失敗しても空。"""
     from app.integrations.opencode import child_models
 
@@ -734,7 +734,7 @@ def child_card_info(server: Server, ref: dict) -> dict:
         parent = _child_agent_models(server)[0]
         model = f"{ref['providerID']}/{ref['id']}"
         value = ref["id"] if ref["providerID"] == "controldeck" else model     # Zen は provider 付きのまま
-        return child_models.card_info(value, parent)
+        return child_models.card_info(value, parent, since)
     except Exception:  # noqa: BLE001
         return {}
 
@@ -1041,7 +1041,14 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             if tool is None or tool.get("status") != "running":
                 continue
             model = str(tool.get("model") or "").partition("/")[2] or parent_model
-            state = await asyncio.to_thread(child_models.waiting_state, model)
+            if not tool.get("machine") and tool.get("model"):          # 起こした時は、動く所が決まっていなかった
+                provider_id, _, name = str(tool["model"]).partition("/")
+                info = await asyncio.to_thread(child_card_info, server, {"providerID": provider_id, "id": name}, tool.get("started_at"))
+                if info.get("machine"):
+                    tool.pop("note", None)
+                    tool.update({k: v for k, v in info.items() if v})
+                    await on_tool(tool)
+            state = await asyncio.to_thread(child_models.waiting_state, model, tool.get("started_at"))
             if state != tool.get("waiting"):
                 if state:
                     tool["waiting"] = state

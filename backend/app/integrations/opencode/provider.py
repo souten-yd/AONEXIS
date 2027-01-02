@@ -559,7 +559,7 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     reviewer_model = review   # 同じモデルでも明示する（空だと呼んだ側のモデルを引き継ぐ）
     parent = str(model or "").removeprefix("controldeck/")
     # 子が親と同じ同時 1 のモデルで動くか（子のモデルの設定が別のモデルを指していない・親が同時 1）。そうなら子を起こすと親が待たされる
-    children_contend = (str(child_plan.get("model") or "") or parent) == parent and child_models.shared_limit(parent) <= 1
+    children_contend = (str(child_plan.get("model") or "") or parent) == parent and child_models.contends(parent, parent)
     reviewer_solo = str(review).removeprefix("controldeck/") == parent and children_contend
     return {"plugins": plugins, "models": list(dict.fromkeys(models)), "agents": agents,
             "child_plan": child_plan, "reviewer_model": reviewer_model, "reviewer_solo": reviewer_solo, "children_contend": children_contend,
@@ -844,13 +844,14 @@ def _outside_node_models() -> dict[str, str]:
 def offered_models() -> list[str]:
     """会話のサーバーの設定に書いた、この機械と登録した機械のモデルの印。別の機械で動く物は窓の大きさも付ける。
     つないだ機械・用途の割り当てが変わったら印が変わり、使っていないサーバーを作り直す目印になる（chat_server.stale）。"""
+    from app.integrations.opencode import child_models
     from app.models_mgmt import node_router, nodes
 
     def mark(alias: str) -> str:
         found = node_router.destination(alias, "opencode")
         return f"{alias} ({nodes.fact_of(*found).get('ctx') or 0})" if found else alias
 
-    return [mark(alias) for alias in ("auto", *_local_aliases(), *_outside_node_models())]
+    return [mark(alias) for alias in ("auto", *_local_aliases(), *_outside_node_models())] + [child_models.place_mark()]
 
 
 def _cloud_models_for_opencode() -> list[dict]:

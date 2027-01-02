@@ -2,7 +2,9 @@
 
 目的: 同時 1 のモデルを親と裏の子が取り合って先頭の再利用が 0 になる問題（2026-12-20 本番）を、
 (1) 子を別の機械のモデルへ回せること、(2) 同じモデルへ流す子をスロット数までにすること、で防ぐ。
+(3) 「子エージェント」の割り当て（設定 › AI を動かす場所）があれば、上限・順番待ち・カードの機械が、子の行き先で決まること。
 根拠: docs/ISSUES.md「子エージェントがモデルのスロットを取り合う」。
+対象: feature:opencode, file:backend/app/integrations/opencode/child_models.py, file:backend/app/models_mgmt/node_router.py
 """
 from __future__ import annotations
 
@@ -209,13 +211,106 @@ def test_waiting_state_reports_queue(monkeypatch):
     assert child_models.waiting_state("maya") is None
 
 
-def test_card_names_the_machine_the_placement_sends_children_to(world, monkeypatch):
-    """子のカードの機械は、「子エージェント」の割り当ての行き先。割り当てが無い時・外部のモデルは、今までどおり。"""
+PC = {"id": "pc", "name": "推論 PC", "slots": 2}
+
+
+@pytest.fixture
+def placed(world, monkeypatch):
+    """「子エージェント」の割り当て。look["subagent"] が子の、look["opencode"] が親の行き先。on を False にすると割り当てなし。"""
     from app.models_mgmt import node_router, nodes, usage_placement
 
-    monkeypatch.setattr(node_router, "destination", lambda model, usage="": ({"id": "pc", "name": "推論 PC"}, model) if usage == "subagent" else None)
+    here = node_router.Outlook(None, "maya")
+    state = {"on": True, "subagent": node_router.Outlook(PC, "small"), "opencode": here}
+    monkeypatch.setattr(node_router, "look", lambda model, usage, **_: state[usage])
+    monkeypatch.setattr(node_router, "_answers", {})
+    monkeypatch.setattr(usage_placement, "resolve", lambda usage: {"chain": [{"node": "pc", "model": "small", "when": []}], "last": "auto", "mode": "prefer", "from": "subagent"}
+                        if state["on"] and usage == "subagent" else {"chain": [], "last": "auto", "mode": "auto", "from": ""})
     monkeypatch.setattr(nodes, "is_hand", lambda node: True)
-    assert child_models.card_info("maya", "maya")["machine"] == "この PC"
-    monkeypatch.setattr(usage_placement, "wants_nodes", lambda usage: usage == "subagent")
-    assert child_models.card_info("maya", "maya") == {"machine": "推論 PC", "external": False, "note": ""}
+    monkeypatch.setattr(nodes, "on_this_machine", lambda node: False)
+    monkeypatch.setattr(nodes, "get", lambda ident: PC if ident == "pc" else None)
+    return state
+
+
+def test_card_names_the_machine_the_placement_sends_children_to(placed):
+    """子のカードの機械は、「子エージェント」の割り当ての行き先（動き始めた子は、実際に送った機械）。割り当てが無い時・外部のモデルは、今までどおり。"""
+    from app.models_mgmt import node_router
+
+    assert child_models.card_info("maya", "maya") == {"machine": "推論 PC", "external": False, "note": "", "ran": "small"}
+    node_router.note_answer("subagent", "maya", "local", "maya")
+    assert child_models.card_info("maya", "maya", 1.0) == {"machine": "この PC", "external": False, "note": ""}
     assert child_models.card_info("cloud:openrouter/x/y", "maya")["external"] is True
+    placed["on"] = False
+    assert child_models.card_info("maya", "maya")["machine"] == "この PC"
+
+
+def test_card_does_not_say_this_machine_when_the_child_is_refused(placed):
+    """「その機械だけ」の相手がゲーム中などで断られるとき、カードに「この PC」と出さず、訳を出す（ホーム・早見表と同じ）。"""
+    from app.models_mgmt import node_router
+
+    placed["subagent"] = node_router.Outlook(None, "", "refuse", "機械 推論 PC はゲーム中です")
+    assert child_models.card_info("maya", "maya") == {"machine": "", "external": False, "note": "いまは動かせません。機械 推論 PC はゲーム中です"}
+
+
+def test_limits_follow_the_machine_children_are_sent_to(placed, monkeypatch):
+    """同時の上限は、子の行き先の枠。親と分け合わない枠は全部使い、分け合うなら 1 つ残す。割り当てが無ければ親のモデルの枠（今までどおり）。"""
+    from app.models_mgmt import node_router
+
+    agents = {"reviewer": "", "developer": "radiance-x"}
+    assert child_models.limits_for(agents, "maya") == {"agents": {"reviewer": "small（推論 PC）", "developer": "small（推論 PC）"}, "limits": {"small（推論 PC）": 2}}
+    assert not child_models.contends("maya", "maya")          # 親の同時 1 の枠を使わないので、レビューも子で起こせる
+    placed["opencode"] = node_router.Outlook(PC, "big")          # 親も同じ機械: 枠を分け合う
+    assert child_models.limits_for(agents, "maya")["limits"] == {"small（推論 PC）": 1} and child_models.contends("maya", "maya")
+    placed["opencode"], placed["subagent"] = node_router.Outlook(PC, "big"), node_router.Outlook(None, "maya")          # 親だけが別の機械
+    assert child_models.limits_for({"reviewer": ""}, "big") == {"agents": {"reviewer": "maya"}, "limits": {"maya": 1}} and not child_models.contends("big", "big")
+    placed["subagent"] = node_router.Outlook(None, "", "refuse", "x")
+    assert child_models.limits_for({"reviewer": ""}, "maya")["limits"] == {"maya": 1}
+    placed["on"] = False
+    monkeypatch.setattr(child_models, "slots_for", lambda m: 4)
+    assert child_models.limits_for(agents, "maya") == {"agents": {"reviewer": "maya", "developer": "radiance-x"}, "limits": {"maya": 3, "radiance-x": 3}}
+
+
+def test_waiting_is_read_from_the_machine_children_are_sent_to(placed, monkeypatch):
+    """順番待ちの印は、子の行き先の枠で決まる（親の機械が混んでいても出さず、行き先で枠が空くのを待っていれば出す）。"""
+    from app.models_mgmt import live_stats, local_llm, node_router, nodes
+
+    monkeypatch.setattr(local_llm, "find", lambda a: {"alias": a, "runtime": "maya-s", "port": 8106})
+    monkeypatch.setattr(live_stats, "snapshot", lambda port: {"busy": 3})
+    at = type("S", (), {"inflight": 0, "slots_busy_remote": 0, "slots_auto": 0})()
+    monkeypatch.setattr(nodes, "state", lambda ident: at)
+    monkeypatch.setattr(node_router, "_lined", {})
+    assert child_models.waiting_state("maya") is None
+    at.inflight = 2
+    node_router._lined["pc"] = 1  # noqa: SLF001
+    assert child_models.waiting_state("maya") == {"slots": 2, "busy": 3, "waiting": 1}
+    placed["on"] = False
+    assert child_models.waiting_state("maya") == {"slots": 1, "busy": 3, "waiting": 2}
+
+
+def test_requests_waiting_for_a_slot_are_counted(monkeypatch):
+    """枠が空くのを送る前に待つ依頼も、その機械の待ちに数える。終われば戻る。"""
+    import asyncio
+
+    from app.models_mgmt import node_router, nodes
+
+    at = type("S", (), {"inflight": 2, "slots_busy_remote": 0, "slots_auto": 0})()
+    monkeypatch.setattr(nodes, "state", lambda ident: at)
+    monkeypatch.setattr(nodes, "is_available", lambda node: True)
+    monkeypatch.setattr(node_router, "NODE_ONLY_POLL_S", 0.01)
+    monkeypatch.setattr(node_router, "_lined", {})
+
+    async def go() -> list[int]:
+        task = asyncio.create_task(node_router._wait_for_slot(PC, "small"))  # noqa: SLF001
+        await asyncio.sleep(0.03)
+        seen = [node_router.crowd(PC)]
+        at.inflight = 1
+        await task
+        return [*seen, node_router.crowd(PC)]
+
+    assert asyncio.run(go()) == [3, 1]
+
+
+def test_changing_the_child_placement_renews_the_chat_server(placed):
+    """子の割り当てを変えると、会話のサーバーの作り直しの印が変わる（外したときも）。"""
+    on = child_models.place_mark()
+    placed["on"] = False
+    assert on != child_models.place_mark() == "子"

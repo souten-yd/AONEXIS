@@ -164,7 +164,7 @@ STAND_IN_HEADER = "X-Control-Deck-Stand-In"      # ゲートウェイの応答�
 TURN_HEADER = "X-Control-Deck-Turn"              # 内部の依頼の見出し: どの会話の回（返事の id）の依頼か。「今すぐ答える」と来歴を、その回にだけ当てる
 _TURN_KEY = secrets.token_bytes(32)              # この起動だけの鍵。回の印は、これで署名した物だけを受ける（外から来た見出しは捨てる）
 _waiting: dict[str, dict[asyncio.Future, str]] = {}      # 機械 → 起きるのを待っている依頼（→ その回）。「この機械で今すぐ答える」で抜ける
-_answers: dict[tuple[str, str], tuple[float, str]] = {}          # (用途, 頼まれたモデル) → 最後に送った・答え始めた (時刻, 機械)。ホームが、動いている作業の機械を描くため
+_answers: dict[tuple[str, str], tuple[float, str, str]] = {}          # (用途, 頼まれたモデル) → 最後に送った・答え始めた (時刻, 機械, そこで動くモデル。分からなければ空)。ホームが、動いている作業の機械を描くため
 _answers_lock = threading.Lock()
 _left: deque[str] = deque(maxlen=200)              # 「今すぐ答える」で待つのをやめた回
 _stood: deque[dict] = deque(maxlen=50)             # 代わりに答えた記録（回・用途・答えた機械とモデル）。会話の来歴に 1 行を残すため
@@ -217,20 +217,26 @@ def read_turn(request: Any) -> str:
     return turn if turn and hmac.compare_digest(mark, _sign(turn)) else ""
 
 
-def note_answer(usage: str, asked: str, machine: str) -> None:
-    """この用途・このモデルの依頼に、いま送った・答え始めた機械を覚える（この起動の間だけ。中身も、だれの依頼かも残さない）。"""
+def note_answer(usage: str, asked: str, machine: str, model: str = "") -> None:
+    """この用途・このモデルの依頼に、いま送った・答え始めた機械と、そこで動くモデルを覚える（この起動の間だけ。中身も、だれの依頼かも残さない）。"""
     key = (usage, (asked or "auto")[:200])
     with _answers_lock:          # 振り分けは別のスレッドから、答え始めはイベントループから書く
         _answers.pop(key, None)
         while len(_answers) >= 200:
             _answers.pop(next(iter(_answers)))
-        _answers[key] = (time.time(), machine or nodes.LOCAL_ID)
+        _answers[key] = (time.time(), machine or nodes.LOCAL_ID, model)
 
 
 def answering(usage: str, asked: str, since: float, until: float | None = None) -> str | None:
     """この用途・このモデルの依頼に、since（〜until）の間に最後に送った・答え始めた機械。その間の記録が無ければ None。"""
-    at, machine = _answers.get((usage, (asked or "auto")[:200]), (0.0, ""))
-    return machine if machine and since <= at and (until is None or at <= until) else None
+    found = answered(usage, asked, since, until)
+    return found[0] if found else None
+
+
+def answered(usage: str, asked: str, since: float, until: float | None = None) -> tuple[str, str] | None:
+    """answering と同じ記録の (機械, そこで動いたモデル)。モデルが分からない記録は空の文字。"""
+    at, machine, model = _answers.get((usage, (asked or "auto")[:200]), (0.0, "", ""))
+    return (machine, model) if machine and since <= at and (until is None or at <= until) else None
 
 
 def answer_here(node_id: str, turn: str) -> int:
@@ -924,7 +930,27 @@ def _look(asked: str, usage: str, api: bool) -> Outlook:
         return Outlook(None, "", "refuse", str(exc.detail))
 
 
+_lined: dict[str, int] = {}          # 機械 → 枠が空くのを、送る前に待っている依頼の数（_wait_for_slot）
+
+
+def crowd(node: dict) -> int:
+    """その機械に今ある依頼の数（送った物と、枠が空くのを待っている物）。枠の数で頭打ちにしないので、slots_total を引けば待ちの数。"""
+    at = nodes.state(node["id"])
+    return max(at.inflight, at.slots_busy_remote) + _lined.get(node["id"], 0)
+
+
 async def _wait_for_slot(node: dict, model: str) -> None:
+    """枠が空くまで待つ（待っている間は、待ちの数に入れる）。"""
+    if nodes.slots_busy(node) < nodes.slots_total(node):
+        return
+    _lined[node["id"]] = _lined.get(node["id"], 0) + 1
+    try:
+        await _until_free(node, model)
+    finally:
+        _lined[node["id"]] -= 1
+
+
+async def _until_free(node: dict, model: str) -> None:
     """node_only のモデルだけ: ノードの枠（並列数）が埋まっているあいだ待つ。断って再試行させるより、空き次第すぐ流す方が速い
     （枠を超えて送るとノード側の待ちになり、時間切れ・中断の原因になる）。待っているあいだにノードが外れたら _Retry、上限を超えたら 503。
     最後の確認から _relay の inflight 加算までの間に await は無いので、同時の要求が同じ枠を取り合うことはない。"""
@@ -981,6 +1007,7 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
         nodes.state(cand.id).chosen += 1
         _record(model=model, chosen=cand.id, confidential=confidential)
         if request is not None:
+            request.state.node_model = cand.model or model
             request.state.node_chosen = cand.id      # Add-on 用 AI が、どのノードが答えたかを来歴に書くため
         return response
     detail = ("守る資料の仕事を受けられる手元のノードが落ちています（クラウドへは回しません）" if confidential
@@ -1294,3 +1321,4 @@ def reset() -> None:
     _left.clear()
     _stood.clear()
     _answers.clear()
+    _lined.clear()

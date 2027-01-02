@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7929 テスト（目的の未記入 7 ファイル）
-- E2E: 273 spec、839 テスト
+- backend: 625 ファイル、7935 テスト（目的の未記入 7 ファイル）
+- E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
 
@@ -4033,6 +4033,7 @@
 - `test_git_time_is_shared_by_the_calls` — git の時間切れは、1 回ごとに満額ではなく、残りの時間を渡す（遅い git が 3 回続いても、決めた時間で終わる）。
 - `test_reading_git_does_not_write_the_users_index` — git status は、見るついでに .git/index を書き直す。ホームが読んでも、利用者の索引は 1 バイトも・更新時刻も変わらない。
 - `test_running_auto_is_drawn_where_it_runs` — 「自動」の会話・OpenCode・子エージェントは、実際に送った機械に描く。次の依頼の行き先（node_router.look）が別の機械でも、動いている作業は動かさない。
+- `test_child_row_names_the_model_the_placement_switches_to` — 子の割り当てがモデルも選ぶとき、子の行のモデルは動くモデルの名前。終わった後の記録が無い・断られるときは出さない（親のモデルの名前を残さない）。割り当てが無ければ今までどおり。
 - `test_old_branch_is_marked` — 読み直せない間の枝は、前の値に stale: true を付ける（いまの値と見せない）。読めれば印は消える。
 
 ### backend/tests/test_hub_expand.py
@@ -6840,7 +6841,7 @@
 
 ### backend/tests/test_opencode_child_models.py
 
-目的: 子エージェントのモデルと同時数（child_models・権限プラグインの上限・設定の保存）。 目的: 同時 1 のモデルを親と裏の子が取り合って先頭の再利用が 0 になる問題（2026-12-20 本番）を、 (1) 子を別の機械のモデルへ回せること、(2) 同じモデルへ流す子をスロット数までにすること、で防ぐ。 根拠: docs/ISSUES.md「子エージェントがモデルのスロットを取り合う」。
+目的: 子エージェントのモデルと同時数（child_models・権限プラグインの上限・設定の保存）。 目的: 同時 1 のモデルを親と裏の子が取り合って先頭の再利用が 0 になる問題（2026-12-20 本番）を、 (1) 子を別の機械のモデルへ回せること、(2) 同じモデルへ流す子をスロット数までにすること、で防ぐ。 (3) 「子エージェント」の割り当て（設定 › AI を動かす場所）があれば、上限・順番待ち・カードの機械が、子の行き先で決まること。 根拠: docs/ISSUES.md「子エージェントがモデルのスロットを取り合う」。 対象: feature:opencode, file:backend/app/integrations/opencode/child_models.py, file:backend/app/models_mgmt/node_router.py
 
 - `test_parent_mode_keeps_child_on_parent_model`
 - `test_specified_model_used_when_up`
@@ -6860,7 +6861,12 @@
 - `test_plugin_denies_second_child_on_one_slot_model_but_not_on_other_machine`
 - `test_plugin_has_no_limit_without_state`
 - `test_waiting_state_reports_queue`
-- `test_card_names_the_machine_the_placement_sends_children_to` — 子のカードの機械は、「子エージェント」の割り当ての行き先。割り当てが無い時・外部のモデルは、今までどおり。
+- `test_card_names_the_machine_the_placement_sends_children_to` — 子のカードの機械は、「子エージェント」の割り当ての行き先（動き始めた子は、実際に送った機械）。割り当てが無い時・外部のモデルは、今までどおり。
+- `test_card_does_not_say_this_machine_when_the_child_is_refused` — 「その機械だけ」の相手がゲーム中などで断られるとき、カードに「この PC」と出さず、訳を出す（ホーム・早見表と同じ）。
+- `test_limits_follow_the_machine_children_are_sent_to` — 同時の上限は、子の行き先の枠。親と分け合わない枠は全部使い、分け合うなら 1 つ残す。割り当てが無ければ親のモデルの枠（今までどおり）。
+- `test_waiting_is_read_from_the_machine_children_are_sent_to` — 順番待ちの印は、子の行き先の枠で決まる（親の機械が混んでいても出さず、行き先で枠が空くのを待っていれば出す）。
+- `test_requests_waiting_for_a_slot_are_counted` — 枠が空くのを送る前に待つ依頼も、その機械の待ちに数える。終われば戻る。
+- `test_changing_the_child_placement_renews_the_chat_server` — 子の割り当てを変えると、会話のサーバーの作り直しの印が変わる（外したときも）。
 
 ### backend/tests/test_opencode_confidential_boundary.py
 
@@ -11852,6 +11858,7 @@
 - 盤: 前の値を返した区画（stale）は、値を出したまま「◯分前の値」。帯の区画が読めない時は、その場所だけ
 - 盤: ${n} 台・${state}・長い名前でも崩れない（1440 と 390）
 - ひとこと: 要対応を読めなかった時・要約が 500 の時も「読み込み中」のままにせず、作業を始められる。古い要対応には印
+- ひとこと: 初めから一度も読めない時は、取り直しが始まっても「読み込み中」へ戻らない。届いたら盤が出る
 - ひとこと: 順番待ちだけ・外の AI だけの時に「静かです」と言わない
 - ひとこと: 台数は、実行中で機械の中で動き、どの機械か分かる物だけ。外の AI・未定の作業を手元に数えない
 - ひとこと: 要対応があっても質問は消えない（件数に足し、質問を先に、ボタンは「答える」）。1 件だけの要対応は × で閉じられる
@@ -13270,7 +13277,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8768・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 試験ファイル 898・試験 8775・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13768,7 +13775,7 @@
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
-| `opencode` | 4 | 40 |
+| `opencode` | 5 | 39 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
 | `project-lab` | 7 | 28 |
