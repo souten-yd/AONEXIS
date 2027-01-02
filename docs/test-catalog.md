@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8076 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8083 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -136,6 +136,9 @@
 - `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
 - `test_cancel_reaches_the_lender` — 目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
+- `test_a_cancel_waits_for_a_sleeping_lender_without_waking_it` — 目的: 取り消しを伝えるためだけには、眠っている機械を起こさず、聞きもしない。控えに残し、本体を起動し直しても、相手が次に起きた時に必ず伝える。
+- `test_a_run_the_lender_never_got_is_not_started_by_the_cancel` — 目的: 届く前にやめた仕事を、取り消しのために始めてしまわない。遅れて届くことがあるので、間を空けてもう 1 回だけ聞き、それで終わりにする。
+- `test_undelivered_cancels_are_bounded_and_die_with_the_machine` — 目的: 伝わらない控えを、際限なく溜めない。登録し直した別の機械へ、前の機械の取り消しを送らない。評価: 上限・期限・登録し直し・登録の削除の後の控えを見る。対象: stops._keep・_rows・abandon。
 - `test_files_are_sent_in_pieces_and_only_once` — 目的: 入力の中の grant（この機械の id）は中身を送って渡し、切れたら続きから、同じ中身は送り直さないこと。
 - `test_pieces_are_sent_ahead_only_when_the_lender_allows` — 目的: 貸す側が受けると言った数だけ、返事を待たずに続きを送る。途中が抜けたら、貸す側の長さから 1 つずつ送り直す。
 - `test_someone_elses_or_expired_file_is_never_sent` — 目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
@@ -2698,6 +2701,9 @@
 - `test_a_line_that_stays_cut_fails_and_leaves_nothing`
 - `test_a_source_that_changes_after_a_cut_is_not_mixed` — 切れた後に元が変わっていたら、前半と後半をつながずに、理由を出して失敗する。
 - `test_canceling_stops_both_sides_and_cleans_up` — 受け取りの途中・送っている途中・相手が広げている途中のどこでやめても、どちらの機械にも途中の物が残らない。
+- `test_a_canceled_copy_is_cleaned_up_when_the_sleeping_machine_comes_back` — 目的: 相手が眠っている間にやめた写しの預かりも、起こさずに、次に起きた時に消してもらうこと。評価: 起こせば落ちる（two の wake）。起きた後の健康確認 1 回で、預かりと控えが消える。対象: desk_copy._give・stops。
+- `test_a_copy_started_again_is_not_cleaned_up_by_the_old_cancel` — 目的: やめた写しをもう一度始めたとき（預かりの名前は同じ）、前の取り消しが後から届いて、いま送っている物を消さないこと。
+- `test_the_real_lender_only_answers_about_a_run_it_knows` — 目的: 取り消すために印だけで聞く頼みを、本物の貸す側が「知っている物の id を返す・知らなければ断る」で受け、新しい仕事を 1 つも始めないこと。
 - `test_a_copy_asks_the_person_who_started_it` — 目的: 写している途中で相手が眠り、起こしてよいか聞くとき、写しを始めた本人に聞く（管理者だけに見える、持ち主の分からない問いにしない）。取り消せば、問いも消える。
 - `test_dropping_waits_for_a_piece_that_is_being_written` — 書いている最中に捨てると、書き終わりの記録だけが後から戻った（2026-12-28、2 台の確かめで 800 MB の取り消しの後に見つけた）。
 - `test_without_the_permission_nothing_is_read_or_written` — ファイルを使う許可は、ほかの許可とは別。無ければ相手の口が断り、手元も始める前に理由を出す。
@@ -11021,6 +11027,7 @@
 - `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
 - `test_nothing_can_run_it` — 目的: どの機械でも動かせない仕事だけが、理由つきで終わること。対象: _settle・WorkError。
 - `test_canceling_reaches_every_machine` — 目的: 頼みを取り消すと、この機械の箱も相手の仕事も止まり、記録には取り消しと残ること。評価: 両方で動き始めてから取り消す。対象: run の取り消し・Borrowed.stop。
+- `test_canceled_work_is_stopped_when_the_sleeping_machine_comes_back` — 目的: 相手が眠っている間に取り消したコマンドと試験も、起こさずに控えへ残し、起きた時に全部止めること。続きを動かさせない。
 - `test_fail_fast_stops_the_rest` — 目的: fail_fast なら、1 つ落ちた所で残りを全部の機械で止めること。対象: _finish。
 - `test_nothing_keeps_running_afterwards` — 目的: 終わったら、待つ通信もタスクも残らないこと（常駐のループを足さない）。評価: 終わった後の 0.3 秒に要求が 1 つも来ず、run のタスクが無い。
 - `test_a_sleeping_gaming_machine_is_woken_only_by_name` — 目的: ゲームをする機械が寝ていて「自動で起こす」が切で、ほかの機械でも出来る仕事なら、長さの分からない仕事がたくさんあっても自動では起こさない。人が選んだとき・「自動で起こす」が入のときは起こす。
@@ -13498,8 +13505,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8936・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 488 件
+- 試験ファイル 910・試験 8943・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 490 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13533,6 +13540,8 @@
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.start・_Watch.key。根拠: 約束の key。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.cancel`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `jobs.cancel。根拠: 約束の「取り消しは貸す側へも伝える」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `stops.stop・came`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `Link.patiently。根拠: 2027-01-02 の v0.492 の点検（前は、起こすか、3 分で忘れて、相手が起きた時に続きを動かした）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._send。根拠: 約束の `/lend/uploads`。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Papers.check（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._guard（nodes.is_hand）。根拠: 約束の「守る資料」。`（ファイルが無い）

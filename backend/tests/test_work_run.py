@@ -83,6 +83,8 @@ class WorkLender(Lender):
         if (method, path) == ("POST", "/runs"):
             held = next((view for view in self.units.values() if view["body"]["key"] == body["key"]), None)
             if held is None:
+                if body["tree"] not in self.trees:
+                    return self._no(404, "tree_not_found")
                 running = [view for view in self.units.values() if self._view(view)["state"] in ("preparing", "running")]
                 if len(running) >= self.cores:
                     return self._no(409, "work_full", retry_after=0.05)
@@ -677,6 +679,44 @@ def test_canceling_reaches_every_machine(farm):
     assert json.loads((report.folder / "report.json").read_text())["state"] == "canceled"
 
 
+def test_canceled_work_is_stopped_when_the_sleeping_machine_comes_back(farm, monkeypatch):
+    """目的: 相手が眠っている間に取り消したコマンドと試験も、起こさずに控えへ残し、起きた時に全部止めること。続きを動かさせない。
+    評価: 仕事を受けた相手を眠らせてから頼みを取り消し、合図が 0、起きた後の健康確認 1 回で相手の仕事が全部止まり、結果も片付く事を見る。対象: Borrowed.stop・stops。根拠: 2027-01-02 の v0.492 の点検。"""
+    from app.addons import remote
+    from app.models_mgmt import node_ops, node_wake, nodes
+    from app.work import run
+
+    pc, sent = farm.add("pc", power=WAKE), []
+    monkeypatch.setattr(node_wake, "_send_udp", lambda *args: sent.append(args))
+    monkeypatch.setattr(remote, "RECONNECT_S", 1.0)
+
+    async def alive(*_):
+        return not pc.down
+
+    async def go():
+        task = asyncio.create_task(run.run(farm.project, units(3, "ok 30"), machines=["pc"]))
+        while len(pc.units) < 3:
+            await asyncio.sleep(0.01)
+        pc.down = True
+        monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: pc.down)
+        monkeypatch.setattr(nodes, "machine_alive", alive)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(1.5)
+        kept = len(remote.load().get("stops", []))
+        pc.down = False
+        await nodes.probe(nodes.get("pc"))
+        for _ in range(200):
+            if not remote.load().get("stops"):
+                break
+            await asyncio.sleep(0.02)
+        return kept
+
+    assert farm.client.portal.call(go) == 3 and sent == [] and not remote.load()["stops"]
+    assert len(pc.units) == 3 and all(one["canceled"] and one.get("received") for one in pc.units.values())
+
+
 def test_fail_fast_stops_the_rest(farm):
     """目的: fail_fast なら、1 つ落ちた所で残りを全部の機械で止めること。対象: _finish。"""
     pc = farm.add("pc")
@@ -698,7 +738,7 @@ def test_nothing_keeps_running_afterwards(farm):
 
     names = farm.client.portal.call(left)
     assert len(pc.seen) == count
-    assert not [name for name in names if re.match(r"_Run|Borrowed|_cancel", name)]
+    assert not [name for name in names if re.match(r"_Run|Borrowed|stop|came|_deliver|_tell", name)]
 
 
 # ---- 寝ている機械 ----

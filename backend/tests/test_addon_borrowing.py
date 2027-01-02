@@ -234,6 +234,8 @@ class Lender:
             body = json.loads(content)
             run = next((row for row in self.runs.values() if row["key"] == body["key"]), None)
             if run is None:
+                if body["addon"] not in self.manifests:
+                    return self._no(403, "addon_not_lent")
                 run_id = f"r{len(self.runs) + 1}"
                 run = self.runs[run_id] = {"key": body["key"], "body": body, "contents": {}, "steps": deepcopy(self.steps), "view": {
                     "run_id": run_id, "job_id": f"lend{len(self.runs) + 1}", "revision": 1, "state": "queued", "phase": None,
@@ -967,6 +969,113 @@ def test_cancel_reaches_the_lender(world, monkeypatch, lost_reply):
         return job.status
     assert world.client.portal.call(scenario) == "canceled"
     assert world.lender.runs["r1"]["view"]["state"] == "canceled" and len(world.lender.runs) == 1
+
+
+def _stops() -> list[dict]:
+    from app.addons import remote
+
+    return remote.load().get("stops", [])
+
+
+def _settled(world, check) -> None:
+    """裏で伝え終わるまで待つ。"""
+    async def wait():
+        for _ in range(300):
+            if check():
+                return
+            await asyncio.sleep(0.02)
+        raise AssertionError(_stops())
+    world.client.portal.call(wait)
+
+
+@pytest.mark.parametrize("wake", ["auto", "ask"])
+@pytest.mark.parametrize("lost_reply", [False, True])
+def test_a_cancel_waits_for_a_sleeping_lender_without_waking_it(world, monkeypatch, tmp_path, lost_reply, wake):
+    """目的: 取り消しを伝えるためだけには、眠っている機械を起こさず、聞きもしない。控えに残し、本体を起動し直しても、相手が次に起きた時に必ず伝える。
+    評価: 走っている間（と、始めた返事を受け取れなかった時）に相手を眠らせてから取り消す。合図と問いが 0、控えに頼んだ中身が無い事、起きた後の健康確認 1 回で相手の仕事が canceled になり、控えが消える事を見る。
+    対象: stops.stop・came、Link.patiently。根拠: 2027-01-02 の v0.492 の点検（前は、起こすか、3 分で忘れて、相手が起きた時に続きを動かした）。"""
+    from app.addons import execution, remote
+    from app.jobs import service as jobs
+    from app.models_mgmt import node_ops, node_wake, nodes
+    from app.placement import asks, store
+
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path / "data")
+    asks.reset_for_tests()
+    async def alive(*_):                          # 偽の機械は、落ちていても TCP だけは受ける
+        return not world.lender.down
+
+    world.borrow(power=WAKE)
+    nodes.remember("pc", "games", False)
+    sent = []
+    monkeypatch.setattr(node_wake, "_send_udp", lambda *args: sent.append(args))
+    monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: world.lender.down)
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    world.lender.hold = True
+    if lost_reply:
+        monkeypatch.setattr(remote, "RETRY_S", 5.0)
+        world.lender.cut = [("after", "POST", "/runs")]
+
+    async def cancel():
+        job = await execution.create_agent_tool_job("media-forge", "fake.generate", {"prompt": "ひみつの頼み"}, owner_user_id=world.user_id, permissions=None)
+        while not world.lender.runs or not (lost_reply or world.lender.calls("GET", "/runs/r1")):
+            await asyncio.sleep(0.02)
+        world.lender.down = True
+        monkeypatch.setattr(remote, "RETRY_S", 0.02)
+        monkeypatch.setattr(remote, "RECONNECT_S", 0.3)
+        assert jobs.cancel(job.id)
+        await asyncio.gather(job.task, return_exceptions=True)
+        await asyncio.sleep(0.6)                      # 伝えるのを諦めるまで
+        return job.status
+
+    store.put_raw("prefs", {"wake": wake})
+    assert world.client.portal.call(cancel) == "canceled"
+    world.sleep()                                     # まだ眠っている。健康確認が来ても、起こさない
+    [row] = _stops()
+    assert sent == [] and asks.listing(0, manager=True) == [] and world.lender.runs["r1"]["view"]["state"] != "canceled"
+    assert (row["what"], row["machine"], bool(row["run"])) == ("run", "pc", not lost_reply) and "ひみつ" not in (tmp_path / "data" / "addon-borrow.json").read_text()
+    remote.reset_for_tests()
+    world.lender.down = False
+    world.call(nodes.probe, nodes.get("pc"))
+    _settled(world, lambda: not _stops())
+    assert world.lender.runs["r1"]["view"]["state"] == "canceled" and len(world.lender.runs) == 1
+
+
+def test_a_run_the_lender_never_got_is_not_started_by_the_cancel(world, monkeypatch):
+    """目的: 届く前にやめた仕事を、取り消しのために始めてしまわない。遅れて届くことがあるので、間を空けてもう 1 回だけ聞き、それで終わりにする。
+    評価: 相手の知らない印の取り消しを伝え、相手の仕事の数と聞いた数を見る。2 つ目の印は、1 回目の後に遅れて届いた形にする。対象: stops._deliver・_tell。"""
+    from app.addons import stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    node = nodes.get("pc")
+    world.call(stops.stop, node, stops.RUN, [("job:1", ""), ("job:2", "")])
+    assert world.lender.runs == {} and len(world.lender.calls("POST", "/runs")) == 2 and all(row["missed"] for row in _stops())
+    world.call(nodes.probe, node)
+    assert len(world.lender.calls("POST", "/runs")) == 2                       # すぐには聞き直さない
+    world.lender.runs["late"] = {"key": "job:2", "body": {}, "contents": {}, "steps": [], "view": {"run_id": "late", "state": "running", "revision": 1}}
+    monkeypatch.setattr(stops, "AGAIN_S", 0.0)
+    world.call(nodes.probe, node)
+    _settled(world, lambda: not _stops())
+    assert list(world.lender.runs) == ["late"] and world.lender.runs["late"]["view"]["state"] == "canceled"
+    assert len(world.lender.calls("POST", "/runs")) == 4
+
+
+def test_undelivered_cancels_are_bounded_and_die_with_the_machine(world, monkeypatch):
+    """目的: 伝わらない控えを、際限なく溜めない。登録し直した別の機械へ、前の機械の取り消しを送らない。評価: 上限・期限・登録し直し・登録の削除の後の控えを見る。対象: stops._keep・_rows・abandon。"""
+    from app.addons import remote, stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    node = nodes.get("pc")
+    stops._keep(node, stops.WORK, [(f"k{n}", "") for n in range(stops.LIMIT + 5)])  # noqa: SLF001
+    assert len(_stops()) == stops.LIMIT and _stops()[-1]["key"] == f"k{stops.LIMIT + 4}"
+    assert stops._rows({**node, "created_at": "別の登録"}) == []  # noqa: SLF001
+    remote.update(lambda raw: [row.update(at=time.time() - stops.KEEP_S - 1) for row in raw["stops"]])
+    assert stops._rows(node) == []  # noqa: SLF001
+    stops._keep(node, stops.RUN, [("one", "r9")])  # noqa: SLF001
+    assert [row["key"] for row in _stops()] == ["one"]
+    remote.purge("pc")
+    assert _stops() == []
 
 
 # ---- 資料を渡す ----

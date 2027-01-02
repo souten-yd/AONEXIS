@@ -397,7 +397,7 @@ ROUTES: tuple[Route, ...] = (
     Route("addon-borrow", "addons", "inference_nodes", "egress",
           "ほかの機械（登録したノード）の AONEXIS が貸す Add-on を、この機械の Add-on と同じ入口（会話・Workflow・Project Lab・MCP）から使う。頼みと資料を送り、様子を待ち、できた物を受け取る（約束は docs/addon-lending.md）",
           ("approval", "audit", "local_only", "confidential", "content_fingerprint", "ssrf_guard", "no_secrets", "path_check"),
-          _o("addons/remote.py", "addons/remote_run.py", "addons/execution.py", "addons/borrow_api.py", "addons/registry.py", "addon_runtime/grants.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "ui",
+          _o("addons/remote.py", "addons/remote_run.py", "addons/stops.py", "addons/execution.py", "addons/borrow_api.py", "addons/registry.py", "addon_runtime/grants.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "ui",
           "宛先は {ノードの base_url}/lend/… だけで、通信は nodes.http_client（出口の検査と証明書のピン留め）。相手の人が番号を見くらべて許可し、借りる側も settings.manage の人が選んだ物だけが動く。秘密の値は暗号化して data/addon-borrow.json（0600）。"
           "守る資料と、入力の中のファイル（grant）を送るのは手元の機械（nodes.is_hand）だけ。手元でない機械へは、本文も指紋と照らしてから送る。grant の持ち主・期限・Add-on の確かめは grants.load のまま。"
           "寝ていれば使うときだけ起こす（様子の確認では起こさない）。書き出した物は途中の名前 → SHA-256 → 上書きせずに頼んだフォルダへ、Add-on 自身の asset は受け取り箱〔addon-inbox〕へ。許可が無い・起きない・使用中は理由を出して失敗し、この機械の Add-on へ黙って切り替えない"),
@@ -408,13 +408,13 @@ ROUTES: tuple[Route, ...] = (
     Route("work-run", "backend", "inference_nodes", "egress",
           "コマンド（試験・確認・頼まれた実行）を、この機械と、登録したノードの AONEXIS（コマンドを任せる許可のある物）へ配る。作業場所の姿を束で 1 回送り、枠の空いた機械が次の仕事を取り、記録・差分・できた物を受け取る（約束は docs/distributed-work.md）",
           ("approval", "local_only", "confidential", "ssrf_guard", "no_secrets", "path_check"),
-          _o("work/run.py", "work/remote.py", "work/source.py", "work/uses.py", "project_lab/far_runs.py", "placement/choose.py", "placement/machines.py", "placement/pick.py", "addons/remote.py", "addons/remote_run.py", "commander/team_bundle.py", "models_mgmt/nodes.py"), "ui",
+          _o("work/run.py", "work/remote.py", "work/source.py", "work/uses.py", "project_lab/far_runs.py", "placement/choose.py", "placement/machines.py", "placement/pick.py", "addons/remote.py", "addons/remote_run.py", "addons/stops.py", "commander/team_bundle.py", "models_mgmt/nodes.py"), "ui",
           "宛先は {ノードの base_url}/lend/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。鍵らしいファイル・守る資料が入った作業場所は送らず、この機械だけで動かす。守る資料の仕事は手元の機械（nodes.is_hand）だけ。"
           "寝ている機械は、使うと決まってから起こす。返ってきた物は、名前・大きさ・SHA-256 を確かめて data/work/runs へ置く（作業場所へは書かない）。機械が落ちたときだけ、別の機械で 1 回やり直す"),
     Route("desk-copy", "backend", "inference_nodes", "egress",
           "機械の間の写し: 登録したノードの AONEXIS（ファイルを使う許可のある物）と、ファイル・フォルダを写し合う。会話の添付と道具 machine_files も、同じ道で相手のファイルを読む（約束は docs/one-desk.md）",
           ("auth", "approval", "audit", "confidential", "ssrf_guard", "no_secrets", "path_check"),
-          _o("addons/desk_copy.py", "files/tree.py", "addons/remote.py", "addons/remote_run.py", "models_mgmt/nodes.py"), "ui",
+          _o("addons/desk_copy.py", "files/tree.py", "addons/remote.py", "addons/remote_run.py", "addons/stops.py", "models_mgmt/nodes.py"), "ui",
           "宛先は {ノードの base_url}/lend/desk/… と /lend/uploads だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元のファイルを送るのは手元の機械（nodes.is_hand）だけ。読む側・書く側とも Files の置き場の決まりを通し、守る資料（ナレッジの置き場）・リンク・特別なファイルは写さない。"
           "届いた物は信じず、名前・数・大きさ・空き・SHA-256 を確かめ、下の名前で広げてから、上書きせずに本当の名前にする。圧縮の付いた答えは開かずに断る（remote.Link.fetch。小さな答えでメモリを使い切らせない）。相手へは書き足すだけで、消さない・上書きしない。寝ている機械は起こさず、理由を返す"),
     Route("desk-copy-lend", "inference_nodes", "backend", "gateway",

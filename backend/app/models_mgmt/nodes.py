@@ -1280,6 +1280,10 @@ async def probe(node: dict) -> dict:
         from app.models_mgmt import node_ops
 
         await node_ops.after_probe(node, parsed)       # 代理の出来事（ゲーム・配信・異常・戻し）を拾い、板と通知へ。失敗しても健康確認は続ける
+    if m_status == 200 or parsed.get("busy"):
+        from app.addons import stops
+
+        stops.came(node)               # 眠っている間に伝えられなかった取り消しを、裏で伝える
     if parsed.get("busy"):
         st.answered_at, st.game, st.busy_since = time.time(), parsed.get("game"), parsed.get("busy_since") or 0.0
         report_busy(node, parsed.get("reason") or "busy")

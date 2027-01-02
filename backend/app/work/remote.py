@@ -15,7 +15,7 @@ from typing import Any
 
 from pydantic import TypeAdapter, ValidationError
 
-from app.addons import remote, remote_run
+from app.addons import remote, remote_run, stops
 from app.addons.remote import Link, RemoteError, opaque
 from app.commander import team_bundle
 from app.work.source import Source
@@ -57,7 +57,7 @@ class Borrowed:
     def __init__(self, node: dict, run_id: str, source: Source, *, local_only: bool, say: Say) -> None:
         self.link, self.source, self.run_id, self.local_only, self.say = Link(node), source, run_id, local_only, say
         self.tree = ""
-        self._asked: dict[str, dict[str, Any]] = {}              # 答えを受け取り終えていない頼み: key → 頼んだ中身と run の id
+        self._asked: dict[str, str] = {}                         # 答えを受け取り終えていない頼み: key → run の id（始めた返事を受け取るまでは空）
         self._waiting: dict[str, tuple[asyncio.Future, Callable[[str], None]]] = {}
         self._follower: asyncio.Task | None = None
 
@@ -104,7 +104,7 @@ class Borrowed:
         key = f"{self.run_id}:{unit.id}:{attempt}"
         body = {"key": key, "tree": self.tree, "unit": unit.model_dump(mode="json"), "prepare": [one.model_dump(mode="json") for one in prepare],
                 "local_only": self.local_only}
-        asked = self._asked[key] = {"body": body, "run": ""}
+        self._asked[key] = ""
         try:
             view = self._checked(await self.link.patiently("POST", "/work/runs", json=body, say=self.say))
         except RemoteError as exc:
@@ -113,9 +113,9 @@ class Borrowed:
             if exc.code == "work_full":
                 raise Full(float(exc.data.get("retry_after") or 5)) from exc
             raise
-        asked["run"] = view["run"]
         if key not in self._asked:                 # 始めた返事を待つ間に、この機械を外した（stop が取り消しを伝えている）。待っても終わりは届かない
             raise RemoteError("lender_lost", f"{self.link.name} で動かすのをやめました")
+        self._asked[key] = view["run"]
         if view["state"] in RUNNING:
             view = await self._ended(view["run"], on_state)
         result = await self._receive(view, unit, folder)
@@ -206,22 +206,10 @@ class Borrowed:
     # ---- 止める ----
 
     async def stop(self, keys: Sequence[str]) -> None:
-        """頼んだ仕事を、相手でも止める。長くは待たない（通じなければ、裏で伝え続ける）。"""
-        waiting = [item for key in keys if (item := self._asked.pop(key, None)) is not None]
+        """頼んだ仕事を、相手でも止める。長くは待たない（通じなければ、裏で伝え続ける。届かなければ控えに残る。addons/stops.py）。"""
+        waiting = [(key, run) for key in keys if (run := self._asked.pop(key, None)) is not None]
         if waiting:
-            task = asyncio.ensure_future(_cancel(self.link.node, waiting))
+            task = asyncio.ensure_future(stops.stop(self.link.node, stops.WORK, waiting))
             _background.add(task)
             task.add_done_callback(_background.discard)
             await asyncio.wait({task}, timeout=CANCEL_WAIT_S)
-
-
-async def _cancel(node: dict, asked: list[dict[str, Any]]) -> None:
-    try:
-        async with Link(node) as link:
-            for item in asked:                     # 始めた返事を受け取る前にやめたときは、同じ key で聞き直して id を知る
-                run = item["run"] or opaque((await link.patiently("POST", "/work/runs", json=item["body"])).get("run"))
-                await link.patiently("POST", f"/work/runs/{run}/cancel", through_busy=True)
-                with contextlib.suppress(RemoteError):     # 結果は要らない。すぐ片付けて、眠ってよい
-                    await link.call("POST", f"/work/runs/{run}/received")
-    except RemoteError as exc:
-        logger.warning("仕事の取り消しを伝えられません node=%s code=%s", node["id"], exc.code)

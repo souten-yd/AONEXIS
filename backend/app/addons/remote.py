@@ -246,17 +246,18 @@ class Link:
         return value
 
     async def patiently(self, method: str, path: str, *, say: Callable[[str], None] | None = None,
-                        through_busy: bool = False, once: Callable[..., Awaitable[Any]] | None = None, **request: Any) -> Any:
+                        through_busy: bool = False, wakes: bool = True, once: Callable[..., Awaitable[Any]] | None = None, **request: Any) -> Any:
         """通信が切れても、RECONNECT_S までは待ち直す。through_busy は、始めた後の一時的な「使用中」も待つ
         （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。once は 1 回分の頼み方（既定は call）。
-        この AONEXIS が休ませた機械なら、起こしてよいかの表に聞き、よければ 1 回だけ起こす。だめなら切れた線として待ち、訳を say と終わりの文に出す。"""
+        この AONEXIS が休ませた機械なら、起こしてよいかの表に聞き、よければ 1 回だけ起こす。だめなら切れた線として待ち、訳を say と終わりの文に出す。
+        wakes=False（やめたことを伝えるだけの頼み。addons/stops.py）は、起こさず、聞きもしない。"""
         hold = asks.Hold()
         try:
-            return await self._patiently(hold, method, path, say, through_busy, once or self.call, request)
+            return await self._patiently(hold, method, path, say, through_busy, wakes, once or self.call, request)
         finally:
             asks.release(hold)                 # 待ち終わったら、この頼みだけが使っていた問いを閉じる
 
-    async def _patiently(self, hold: asks.Hold, method: str, path: str, say: Callable[[str], None] | None, through_busy: bool,
+    async def _patiently(self, hold: asks.Hold, method: str, path: str, say: Callable[[str], None] | None, through_busy: bool, wakes: bool,
                          once: Callable[..., Awaitable[Any]], request: dict[str, Any]) -> Any:
         lost_at: float | None = None
         delay, roused, why = RETRY_S, False, ""
@@ -270,7 +271,7 @@ class Link:
                 lost_at = lost_at or now
                 if now - lost_at >= (self.reconnect_s or RECONNECT_S):
                     raise RemoteError("lender_lost", f"{self.name} との通信が切れたまま戻りません（{exc}）{why}") from exc
-                resting = not roused and exc.code == "lender_unreachable" and await self._resting()
+                resting = wakes and not roused and exc.code == "lender_unreachable" and await self._resting()
             if resting:
                 answer, why = await asyncio.to_thread(self._may_wake, say is not None, hold)
                 if answer.ok:

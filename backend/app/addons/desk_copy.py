@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import HTTPException
 
-from app.addons import lending, remote, remote_run
+from app.addons import lending, remote, remote_run, stops
 from app.addons.desk_tree import BLOCK, DIGEST, SENT
 from app.addons.remote import Link, RemoteError
 from app.files import service as files
@@ -163,6 +163,7 @@ async def _give(node: dict, path: str, folder: str, name: str, say: Say, skip_re
     try:
         if pack.size > lending.UPLOAD_TOTAL_LIMIT:
             raise tree.TreeError(f"ほかの機械へ一度に送れるのは {lending.UPLOAD_TOTAL_LIMIT // 1024**3} GB までです。中のフォルダを分けて写してください")
+        await stops.forget(node, stops.COPY, name)          # 前にやめた写しの続き。その時の取り消しが後から届いて、これから送る物を消さないように
         async with DeskLink(node, owner) as link:
             digest = await save._disk(pack.sha256, halt.is_set, stop=halt.set)  # noqa: SLF001
             try:
@@ -180,17 +181,11 @@ async def _give(node: dict, path: str, folder: str, name: str, say: Say, skip_re
                 say(f"{node['name']} で広げています", answer.get("completed"), answer.get("total"))
     except BaseException:
         if not jobs.is_shutting_down():            # 再起動なら、送った分を残して続きから
-            await asyncio.wait({remote_run._spawn(_withdraw(node, name))}, timeout=remote_run.CANCEL_WAIT_S)  # noqa: SLF001
+            # 送った分を消してもらう。届かなければ控えに残る。伝わらなくても、相手が 3 日で消す
+            await asyncio.wait({remote_run._spawn(stops.stop(node, stops.COPY, [(name, "")]))}, timeout=remote_run.CANCEL_WAIT_S)  # noqa: SLF001
         raise
     finally:
         pack.close()
-
-
-async def _withdraw(node: dict, name: str) -> None:
-    """やめたことを相手へ伝え、送った分を消してもらう。伝わらなくても、相手が 3 日で消す。"""
-    with contextlib.suppress(RemoteError):
-        async with DeskLink(node) as link:
-            await link.patiently("DELETE", "/desk/tree", params={"name": name}, through_busy=True)
 
 
 # ---- Job ----

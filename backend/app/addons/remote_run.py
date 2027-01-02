@@ -31,7 +31,7 @@ import httpx
 
 from app.addon_runtime import grants
 from app.addon_runtime.auth import RuntimePrincipal
-from app.addons import inbox, registry, remote
+from app.addons import inbox, registry, remote, stops
 from app.addons.remote import Link, RemoteError, opaque
 from app.jobs import service as jobs
 from app.models_mgmt import nodes
@@ -299,15 +299,9 @@ class _Run:
         self.watch.say(f"{self.link.name}: {said}", done, total)
 
     async def cancel(self) -> None:
-        """やめたことを貸す側へ伝える。始めた返事を受け取る前にやめたときは、同じ key で聞き直して id を知る。"""
-        if self.body is None or self.view.get("state") in FINISHED:
-            return
-        try:
-            async with Link(self.link.node) as link:
-                run_id = self.view.get("run_id") or opaque((await link.patiently("POST", "/runs", json=self.body)).get("run_id"))
-                await link.patiently("POST", f"/runs/{run_id}/cancel", through_busy=True)
-        except RemoteError as exc:
-            logger.warning("貸し出しの取り消しを伝えられません node=%s code=%s", self.link.node["id"], exc.code)
+        """やめたことを貸す側へ伝える（届かなければ控えに残る。stops.py）。"""
+        if self.body is not None and self.view.get("state") not in FINISHED:
+            await stops.stop(self.link.node, stops.RUN, [(self.body["key"], self.view.get("run_id") or "")])
 
 
 async def _ticking(work: Awaitable[Any], tick: Callable[[], None]) -> Any:
@@ -635,7 +629,8 @@ def _give_up(row: dict[str, Any]) -> None:
 
 
 def abandon(machine: str) -> None:
-    """機械の登録か許可を消したので、そこから受け取れずにいた物をあきらめる。"""
+    """機械の登録か許可を消したので、そこから受け取れずにいた物と、伝えられずにいた取り消しをあきらめる。"""
+    stops.abandon(machine)
     for row in _waiting():
         if row.get("machine") == machine:
             _give_up(row)
