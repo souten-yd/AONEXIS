@@ -38,7 +38,7 @@
 
 ```ts
 machines: {
-  items: {
+  items: {                         // 並びは 手元 → 控え → ほか → ゲーム（同じ役の中は登録の順）
     id: string;                    // 手元は "local"、ほかは登録の id
     name: string;                  // 見せる名前（手元は製品名。"Mac mini" など）
     here: boolean;
@@ -49,11 +49,11 @@ machines: {
     reason: string;                // 利用者の言葉で 1 文（無ければ空）
     can_wake: boolean;             // 起こせる設定がある
     gpu: { name: string | null; busy: number | null; vram_used_mb: number | null; vram_total_mb: number | null; temp: number | null } | null;
-    cpu: number | null; memory: { used_mb: number; total_mb: number } | null;
+    cpu: number | null; memory: { used_mb: number; total_mb: number } | null;       // ほかの機械は、相手の AONEXIS が /v1/node の system で言った値。代理だけの機械と古い版は null
     models: { id: string; kind: string; runtime: string | null; tps: number | null }[];       // 載っている物だけ。tps は直前の 1 件の速さ（手元のモデルだけ）
     slots: { total: number; busy: number };
     uses: string[];                // いま使っている仕事の名前（その機械の in_use）
-    game: string | null;
+    game: string | null;           // state が gaming のとき、代理が言ったゲームの名前（分からなければ null。配信は名前なし）
     seen_at: number | null;        // 最後に答えた時刻（60 秒に丸める。ETag を毎回変えない）
   }[];
   standby: { active: string; standby: string; copied_at: number | null; state: "ok" | "late" | "none" } | null;

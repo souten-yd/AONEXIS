@@ -41,7 +41,7 @@
 ```ts
 {
   places: { id: string; name: string; type: "machine" | "cloud" | "cli" | "gpu_cloud"; state: "ready" | "asleep" | "unreachable" | "no_key" | "login" | "off"; note: string;
-            can_wake: boolean }[];            // 手元の機械も入る（id は "local"、名前はホームと同じ）。can_wake = 起こせる設定がある
+            role: "command" | "standby" | "gaming" | "node" | null; can_wake: boolean }[];            // 手元の機械も入る（id は "local"、名前はホームと同じ）。role はホームの machines と同じ（機械でない物は null）。can_wake = 起こせる設定がある
   groups: { id: string; label: string; rows: Row[] }[];
   warnings: number;
 }
@@ -62,6 +62,10 @@ Row = {
 
 - 「いま頼むと動く物」は、本番の選び方の関数（ゲートウェイの振り分け・OpenCode・Nexarch の役の解決）をそのまま呼ぶ。同じ判断をここへ書き写さない。問い合わせのためにモデルを起動したり、寝ている機械を起こしたりしない。
 - 寝ている機械を指定した行の `now.reason` は、起こして使うのか、ほかへ回すのかを言う。起こして使う決まりのときは困りごとに数えない（`warn` は null）。
+- ゲーム中・配信中の機械は `places` では `unreachable`（`note` に「ゲーム中です」）。終われば使えるので `warn` は null にし、`now.reason` でどうなるかを言う。
+- 「自動」がこの機械で動く行の `fallback` は、この機械が埋まっている・まだ読み込んでいないときに回る手元の機械（`auto_spread.helpers`）。いま受けられない機械は `model` が null・`usable` が false で後ろに並ぶ（起きたときに何が載っているかは、まだ決まっていない）。起動の直後でまだ確かめていない機械は `usable` が null。「1 台で」の設定なら空。
 - `warnings` は `warn` のある行の数（子の行も 1 件）。従っている行の困りごとは、従う先の行にだけ出す。利用者が 1 つだけ切った自動の作業と、入れていない拡張機能は数えない。
 - 権限は `settings.manage`。
 - 鍵・アカウントのメール・宛先の IP は入れない。アカウントは画面で付けた呼び名だけ。
+
+見本（docs/ui-mock-ai-map）は、本物の画面（設定 › AI の使い方 › 早見表）ができたので消した。

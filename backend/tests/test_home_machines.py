@@ -111,6 +111,40 @@ def test_small_changes_keep_the_etag(world, monkeypatch):
     assert summary.etag_of(machines.collect([])) == first
 
 
+def test_cpu_and_memory_of_the_others(world):
+    """ほかの機械の CPU・メモリは、相手の AONEXIS が言った物だけ。言わない古い版・欠けた値・答えていない間は null。"""
+    _up("infer", system={"cpu_percent": 37, "memory_used_mb": 10_001, "memory_total_mb": 64_000})
+    _up("game")
+    rows = _rows()
+    assert (rows["infer"]["cpu"], rows["infer"]["memory"]) == (35, {"used_mb": 9984, "total_mb": 64_000}) and (rows["game"]["cpu"], rows["game"]["memory"]) == (None, None)
+    nodes.state("infer").system = {"cpu_percent": 0, "memory_total_mb": 64_000}
+    assert (_rows()["infer"]["cpu"], _rows()["infer"]["memory"]) == (0, None)
+    nodes.state("infer").healthy = False
+    assert _rows()["infer"]["cpu"] is None
+
+
+def test_the_game_and_its_start(world):
+    """ゲーム中だけ、代理が言った名前と始まった時刻を出す。名前が分からなければ null。モデルの読み込み中は、ゲーム中と言わない。"""
+    held = nodes.state("game")
+    held.busy, held.busy_reason, held.game, held.busy_since = True, "gaming", "作り物の冒険", 1_790_000_000.5
+    row = _rows()["game"]
+    assert (row["state"], row["game"], row["since"]) == ("gaming", "作り物の冒険", 1_790_000_000)
+    held.game = None
+    assert _rows()["game"]["game"] is None
+    held.busy_reason, held.game = "loading", "作り物の冒険"
+    row = _rows()["game"]
+    assert row["state"] != "gaming" and row["game"] is None
+
+
+def test_order_is_here_standby_others_games(world):
+    """並びは 手元 → 控え → ほか → ゲーム。登録の順や様子が変わっても動かない。"""
+    world.insert(0, _node("extra", "足した機械"))
+    world.reverse()
+    assert [row["id"] for row in machines.collect([])["items"]] == ["local", "infer", "extra", "game"]
+    _up("game")
+    assert [row["id"] for row in machines.collect([])["items"]] == ["local", "infer", "extra", "game"]
+
+
 def test_standby_copy_age(world, monkeypatch):
     """写しは、間隔の 2 倍を過ぎたら遅れ。控えが寝ている間は写せないので、1 日まで待つ。まだ写していなければ none、控えが無ければ null。"""
     def at(seconds, **extra):

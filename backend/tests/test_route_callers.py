@@ -71,7 +71,6 @@ UNCALLED = {
     "GET /diagnostics/llm-usage": "画面なし: LLM の使用の内訳を期間を変えて見る（route_map の llm-trace-record の読み出し口）",
     "GET /diagnostics/malware-scan": "画面なし: 検査の履歴を期間を変えて見る（docs/design-malware-scan.md）",
     "GET /inference-nodes/capacity": "外: ノードの空き枠（route_map の契約）",
-    "GET /models/ai-map": "画面が後から呼ぶ: 設定の「早見表」（/settings/ai-map。docs/design-ai-map.md）。画面が入ったら消す",
     "GET /knowledge/assets/{sha256}": "外: 文書の Markdown の中の画像の URL（backend が文に埋める）",
     "GET /knowledge/collections/{name}/export": "画面なし: 資料集の書き出し（守る資料は断る）の唯一の口",
     "POST /knowledge/collections/{name}/import": "画面なし: 書き出しの取り込みの唯一の口",

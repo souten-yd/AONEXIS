@@ -8,7 +8,7 @@ import { SETTINGS_CATEGORIES, SETTINGS_ITEMS, searchSettings } from "../src/feat
 /** Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。
  *
  *  目的:
- *   - 左の一覧が 11 カテゴリで並び、AI の使い方（入り切り／チャットと記憶／調査／資料／開発／AI チーム）と
+ *   - 左の一覧が 11 カテゴリで並び、AI の使い方（早見表／入り切り／チャットと記憶／調査／資料／開発／AI チーム）と
  *     AI を動かす場所（この機械／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。
  *   - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。
  *   - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。
@@ -32,7 +32,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${shotDir}/accept-${name}.png`, fullPage: true });
 }
 
-const AITASK_FACES = ["入り切り", "チャットと記憶", "調査", "資料", "開発", "AI チーム"];
+const AITASK_FACES = ["早見表", "入り切り", "チャットと記憶", "調査", "資料", "開発", "AI チーム"];
 const MODEL_FACES = ["この機械", "別の機械", "仕事の配り方", "外部の GPU", "クラウドの AI", "モデルの共有"];
 
 test("Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）", async ({ page, context }) => {
@@ -62,6 +62,8 @@ test("Settings: 11 のカテゴリと面で並び、面には案内でなく部�
   await nav.getByRole("link", { name: "AI の使い方" }).click();
   const usage = page.getByRole("navigation", { name: "AI の使い方" });
   await expect(usage.getByRole("link")).toHaveText(AITASK_FACES);
+  await expect(usage.locator("[aria-current='page']")).toHaveText("早見表");      // 最初の面は早見表（中身は settings-ai-map の spec が見る）
+  await usage.getByRole("link", { name: "入り切り" }).click();
   await expect(page.getByTestId("ai-tasks")).toBeVisible();
   await usage.getByRole("link", { name: "チャットと記憶" }).click();
   await expect(page.getByTestId("usage-rows")).toBeVisible();
@@ -83,7 +85,7 @@ test("Settings: 11 のカテゴリと面で並び、面には案内でなく部�
 const OLD_URLS: [string, string, string | null][] = [
   ["account", "アカウント", null], ["companion", "時計", null], ["appearance", "表示と操作", null], ["experience", "表示と操作", null],
   ["news", "ニュースと Noesis", null], ["news?tab=display", "ニュースと Noesis", null],
-  ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI を動かす場所", "仕事の配り方"],
+  ["ai-map", "AI の使い方", "早見表"], ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI を動かす場所", "仕事の配り方"],
   ["models", "AI を動かす場所", "この機械"], ["compute", "AI を動かす場所", "この機械"], ["nodes", "AI を動かす場所", "別の機械"],
   ["modelshare", "AI を動かす場所", "モデルの共有"], ["runpod", "AI を動かす場所", "外部の GPU"], ["cloud", "AI を動かす場所", "クラウドの AI"],
   ["frontier", "AI を動かす場所", "クラウドの AI"], ["keys", "鍵・守り・費用", "API キー"],
@@ -128,7 +130,8 @@ test("Settings: 目録の全項目が、実在する面と枠を指す", async (
   await presetExpert(page, true);
   await establishSession(page, context);
   // OpenCode を入れた機械・RunPod の鍵がある機械でだけ出る枠（中身は dev-workspace-settings・runpod-lifecycle の spec が見る）
-  const needsSetup = ["#dev-roles", "#dev-workflow", "[data-testid='runpod-summary']", "[data-testid='runpod-manual']"];
+  // 早見表の枠は、表の応答・場所が 2 つ以上・確かめる行がある時に出る（中身は settings-ai-map の spec が作り物の応答で見る）
+  const needsSetup = ["#dev-roles", "#dev-workflow", "[data-testid='runpod-summary']", "[data-testid='runpod-manual']", "[data-testid='ai-map-table']", "[data-testid='ai-map-places']", "[data-testid='ai-map-check']"];
   const macOnlyGone = (await serverIsMac(page)) ? ["gpu", "hardware"] : [];      // Mac に無い面の枠
   const anchored = SETTINGS_ITEMS.filter((i) => i.face && i.anchor && !needsSetup.includes(i.anchor) && !macOnlyGone.includes(i.face));
   for (const face of new Set(anchored.map((i) => i.face!))) {
@@ -179,6 +182,9 @@ const NEEDS: Record<string, string[]> = {
     "AI チームのアカウント・自動で戻す・再開の文言"
   ],
   "settings.manage": [
+    "AI の早見表（どの作業が、どのモデル・どの機械で動くか）",
+    "場所ごとに、頼っている作業を見る（推論 PC を止めると何が止まるか）",
+    "確かめる AI の設定（鍵が無い・寝ている機械だけの指定・切）",
     "受け取った物の置き場（ほかの機械で作った成果物・外付けの SSD・自動で消す日数）",
     "外付けディスクへの毎日のバックアップ",
     "開ける名前",
