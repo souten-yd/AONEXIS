@@ -24,12 +24,13 @@ export function Meter({ label, ratio, text }: { label: string; ratio: number; te
 /** 要約の値（ほかの機械。5 に丸めてある）。値が無い行は出さない。full は CPU とメモリも。 */
 export function Meters({ m, full }: { m: HomeMachine; full?: boolean }) {
   const vram = m.gpu?.vram_total_mb ? <Meter label="VRAM" ratio={(m.gpu.vram_used_mb ?? 0) / m.gpu.vram_total_mb} text={`${gbOf(m.gpu.vram_used_mb ?? 0)}/${gbOf(m.gpu.vram_total_mb)} GB`} /> : null;
-  const mem = m.memory?.total_mb ? <Meter label="メモリ" ratio={m.memory.used_mb / m.memory.total_mb} text={`${gbOf(m.memory.used_mb)}/${gbOf(m.memory.total_mb)} GB`} /> : null;
+  // GPU のメモリが別にある機械は「RAM」、共用の機械（Mac）は「メモリ」1 段（2 重に出さない）
+  const mem = m.memory?.total_mb ? <Meter label={vram ? "RAM" : "メモリ"} ratio={m.memory.used_mb / m.memory.total_mb} text={`${gbOf(m.memory.used_mb)}/${gbOf(m.memory.total_mb)} GB`} /> : null;
   return <>
     {m.gpu?.busy != null && <Meter label="GPU" ratio={m.gpu.busy / 100} text={`${Math.round(m.gpu.busy)}%`} />}
     {vram}
+    {mem}
     {full && m.cpu != null && <Meter label="CPU" ratio={m.cpu / 100} text={`${Math.round(m.cpu)}%`} />}
-    {(full || !vram) && mem}
   </>;
 }
 /** この機械の値（メトリクスの WebSocket。届くまでは要約の値） */
@@ -42,8 +43,8 @@ export function HereMeters({ m, full }: { m: HomeMachine; full?: boolean }) {
   return <>
     {gpu?.utilization_percent != null && <Meter label="GPU" ratio={gpu.utilization_percent / 100} text={`${Math.round(gpu.utilization_percent)}%`} />}
     {vram}
+    {mem ? <Meter label={vram ? "RAM" : "メモリ"} ratio={mem.percent / 100} text={`${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`} /> : null}
     {full && cpu != null && <Meter label="CPU" ratio={cpu / 100} text={`${Math.round(cpu)}%`} />}
-    {(full || !vram) && mem ? <Meter label="メモリ" ratio={mem.percent / 100} text={`${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`} /> : null}
   </>;
 }
 const tileLoad = (m: HomeMachine) => (m.gpu?.busy ?? m.cpu ?? 0) / 100;
@@ -77,10 +78,10 @@ export function HereFacts() {
 }
 
 export const standbyText = (s: HomeStandby | null, now: number) => (!s || s.state === "none" ? "" : s.state === "late" ? "写しが遅れています" : s.copied_at ? `写し ${agoText(s.copied_at, now)}` : "");
-const modelLine = (m: HomeMachine) => { const x = m.models[0]; return x ? { id: x.id, rest: [m.models.length > 1 ? `ほか ${m.models.length - 1}` : "", m.slots.total ? `並列 ${m.slots.busy}/${m.slots.total}` : ""].filter(Boolean).join("　") } : null; };
+export const modelLine = (m: HomeMachine) => { const x = m.models[0]; return x ? { id: x.id, rest: [m.models.length > 1 ? `ほか ${m.models.length - 1}` : "", m.slots.total ? `並列 ${m.slots.busy}/${m.slots.total}` : ""].filter(Boolean).join("　") } : null; };
 
 /** 押して開いた機械の中身（PC は機械の欄の中、スマホは板の下）。 */
-function MachineDetail({ m, standby, now, full }: { m: HomeMachine; standby: HomeStandby | null; now: number; full: boolean }) {
+export function MachineDetail({ m, standby, now, full }: { m: HomeMachine; standby: HomeStandby | null; now: number; full: boolean }) {
   const model = modelLine(m);
   const copy = m.role === "standby" ? standbyText(standby, now) : "";
   const manage = useAuth((s) => s.can)("settings.manage");
@@ -92,21 +93,21 @@ function MachineDetail({ m, standby, now, full }: { m: HomeMachine; standby: Hom
       {m.here ? <HereFacts /> : <>
         {m.gpu?.temp != null && <Fact k="温度">GPU {Math.round(m.gpu.temp)}°C</Fact>}
         {m.cpu != null && <Fact k="CPU">{Math.round(m.cpu)}%</Fact>}
-        {m.gpu?.vram_total_mb && m.memory ? <Fact k="メモリ">{gbOf(m.memory.used_mb)}/{gbOf(m.memory.total_mb)} GB</Fact> : null}
+        {m.gpu?.vram_total_mb && m.memory ? <Fact k="RAM">{gbOf(m.memory.used_mb)}/{gbOf(m.memory.total_mb)} GB</Fact> : null}
       </>}
       {full && model && <Fact k="モデル"><code>{model.id}</code>{model.rest ? `　${model.rest}` : ""}</Fact>}
       {m.uses.length > 0 && <Fact k="いまの仕事">{m.uses.join("・")}</Fact>}
       {full && copy && <Fact k="控え">{copy}</Fact>}
       <div className="hb-open-acts">
         {manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn pri" />}
-        {m.here ? <><Link className="hb-btn" to="/system">システム</Link><Link className="hb-btn" to="/models?tab=llm">モデル</Link></>
+        {m.here ? <><Link className="hb-btn" to="/system">システム</Link><Link className="hb-btn" to="/models?tab=llm">モデル</Link>{full && <Link className="hb-btn" to="/settings/ai-map">早見表</Link>}</>
           : m.state === "ready" || m.state === "working" ? <Link className="hb-btn" to={`/files?on=${encodeURIComponent(m.id)}`}>この機械を開く</Link> : null}
       </div>
     </div>
   );
 }
 
-function Right({ t }: { t: Track }) {
+export function Right({ t }: { t: Track }) {
   if (t.status === "waiting") return <span className="hb-chip">質問</span>;
   if (t.status === "done") return <span className="hb-pg ok"><HomeIcon name="check" />{t.part ? "合流" : "完了"}</span>;
   if (t.status === "failed") return <span className="hb-pg bad">失敗</span>;
@@ -115,12 +116,12 @@ function Right({ t }: { t: Track }) {
   if (p?.total) return <span className="hb-pg"><span className="num">{p.done ?? 0}/{p.total}</span><i><b style={{ transform: `scaleX(${Math.min(1, (p.done ?? 0) / p.total).toFixed(3)})` }} /></i></span>;
   return null;
 }
-function Meta({ t, now, machine, short }: { t: Track; now: number; machine?: string; short?: boolean }) {
+export function Meta({ t, now, machine, short }: { t: Track; now: number; machine?: string; short?: boolean }) {
   const x = trackMeta(t, now, machine);
   return <span className="hb-meta">{x.machine && <span>{x.machine}</span>}{x.model && !(short && x.branch) && <code>{x.model}</code>}{x.branch && <code>{x.branch}</code>}<span>{x.tail}</span></span>;
 }
-const rowClass = (t: Track) => `${t.trunk ? "trunk" : ""} ${t.solo ? "solo" : ""} ${t.status}`;
-const rowLabel = (t: Track) => `${t.title}（${t.status === "running" ? "進行中" : t.status === "waiting" ? "質問待ち" : t.status === "queued" ? "順番待ち" : t.status === "done" ? "完了" : "失敗"}）`;
+export const rowClass = (t: Track) => `${t.trunk ? "trunk" : ""} ${t.solo ? "solo" : ""} ${t.status}`;
+export const rowLabel = (t: Track) => `${t.title}（${t.status === "running" ? "進行中" : t.status === "waiting" ? "質問待ち" : t.status === "queued" ? "順番待ち" : t.status === "done" ? "完了" : "失敗"}）`;
 
 export interface BoardProps { board: Board; standby: HomeStandby | null; now: number; openId: string | null; onOpen: (id: string | null) => void;
   /** 機械ごとの隠した行の数・開いている機械・開け閉め（作業が多い時） */ hidden?: Record<string, number>; hiddenFailed?: Record<string, number>; more?: ReadonlySet<string>; onMore?: (id: string) => void }

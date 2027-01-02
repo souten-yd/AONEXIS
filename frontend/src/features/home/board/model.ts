@@ -145,6 +145,17 @@ export function capBoard(board: Board, cap: number, open: ReadonlySet<string> = 
     works: board.works.filter((w) => !drop.has(w.id)).map((w) => ({ id: w.id, parts: w.parts.filter((id) => !drop.has(id)) })) } };
 }
 
+/** スマホの 1 画面（Dense.tsx）に出す行を n 本に絞る。並びは盤と同じ（幹 → その枝）で、残す物だけを選ぶ。
+ *  残す順は、質問待ち → 失敗 → 進行中の幹・ひとりの作業 → 進行中の枝 → 順番待ち → 終わった物。hidden は隠した数、failed はそのうちの失敗。 */
+export function pickRows(board: Board, n: number): { ids: string[]; hidden: number; failed: number } {
+  const all = board.works.flatMap((w) => [w.id, ...w.parts]);
+  if (all.length <= n) return { ids: all, hidden: 0, failed: 0 };
+  const rank = (t: Track) => (t.status === "waiting" ? 0 : t.status === "failed" ? 1 : t.status === "running" ? (t.part ? 3 : 2) : t.status === "queued" ? 4 : 5);
+  const keep = new Set(all.map((id, i) => ({ id, i, r: rank(board.tracks[id]) })).sort((a, b) => a.r - b.r || a.i - b.i).slice(0, Math.max(0, n)).map((x) => x.id));
+  const gone = all.filter((id) => !keep.has(id));
+  return { ids: all.filter((id) => keep.has(id)), hidden: gone.length, failed: gone.filter((id) => board.tracks[id].status === "failed").length };
+}
+
 /** 機械と作業から盤を作る。横は時刻に比べず、出来事の順番（始まり・終わり）で並べる。 */
 export function buildBoard(machines: HomeMachine[], work: HomeWork[], slots: Record<string, number>, now: number): Board {
   const known = new Set(machines.map((m) => m.id));

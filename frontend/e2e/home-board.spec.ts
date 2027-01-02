@@ -4,6 +4,7 @@
 //   - エキスパートの切: 細かい計器（GPU とモデル・システム・動いているもの・次の一手）は出ない。入: 出る。機械を押すと、その場で開く。
 //   - 要対応が 2 件以上なら、見出しのボタンで一覧が開く。1 件なら、ボタンがその行き先へ。
 //   - machines・work の区画が無い本体（古い版）でも、この機械 1 台の盤で崩れない。
+//   - スマホ（幅 639px まで）は 1 画面の形（Dense.tsx。枝の絵は無く、行は入るだけ出して残りは「ほか n」、機械はシートで開く）。細かい確認は home-dense-mobile.spec.ts。
 //   - 動き: 進行中は光と脈が動き、控えめ・画面が隠れた時は止まる。静かな時は動く物が無い。
 // 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。
 //   写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。
@@ -47,9 +48,11 @@ for (const state of ["busy", "quiet", "down", "single"] as const) for (const [w,
     await open(page, w, h, scheme, { board: state }, { motion: "calm" });
     expect(await overflowX(page), "横のはみ出し").toBeLessThanOrEqual(0);
     await expect(page.getByTestId("home-status-head")).toHaveText(HEAD[state]);
-    await expect(page.getByTestId("home-track")).toHaveCount(TRACKS[state]);
+    const phone = w < 640;      // スマホの 1 画面: 行は入るだけ。残りは「ほか n」（捨てない）
+    if (phone) { const shown = await page.getByTestId("home-track").count(); expect(shown).toBeGreaterThanOrEqual(2); if (shown < TRACKS[state]) await expect(page.getByTestId("home-more")).toHaveText(new RegExp(`ほか ${TRACKS[state] - shown}`)); else await expect(page.getByTestId("home-more")).toHaveCount(0); }
+    else await expect(page.getByTestId("home-track")).toHaveCount(TRACKS[state]);
     for (const id of state === "single" ? ["local"] : ["local", "pc", "game"]) await expect(page.getByTestId(`home-machine-${id}`)).toBeVisible();
-    await expect(page.getByTestId("home-graph").locator("path").first()).toBeAttached();
+    if (!phone) await expect(page.getByTestId("home-graph").locator("path").first()).toBeAttached();
     for (const id of ["home-gpu", "home-system", "home-activity", "home-next", "home-attention"]) await expect(page.getByTestId(id), `エキスパート切では ${id} を出さない`).toHaveCount(0);
     if (w >= 1024) {
       expect(await scrolls(page), "PC はスクロールなし").toBeLessThanOrEqual(0);
@@ -61,18 +64,19 @@ for (const state of ["busy", "quiet", "down", "single"] as const) for (const [w,
       expect(await small(page), "押す所は 44px").toEqual([]);
       // 最初の画面に、ひとこと・機械・作業の先頭が入る
       expect(await page.getByTestId("home-track").first().evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(h);
-      await expect(page.getByTestId("home-news")).toBeVisible();
+      await expect(page.getByTestId("home-telop")).toBeVisible();      // ニュースは、流れる 1 行
     }
     if (state === "busy") await expect(page.getByTestId("home-status-btn")).toHaveAttribute("href", /part=p-index/);
     if (state === "quiet") { await expect(page.getByTestId("home-status-btn")).toHaveText("作業を始める"); await expect(page.getByTestId("home-graph").locator(".hb-halo, .hb-comet")).toHaveCount(0); }
-    if (state === "single") await expect(page.getByTestId("home-traces")).toBeVisible();
-    await expect(page.getByTestId("home-ai").getByRole("link", { name: /早見表/ })).toHaveAttribute("href", "/settings/ai-map");
+    if (state === "single" && !phone) await expect(page.getByTestId("home-traces")).toBeVisible();
+    if (phone) await expect(page.getByTestId("home-machine-local")).toContainText("qwen-4-32b");      // 載っているモデルは機械の板に。早見表は機械のシートから
+    else await expect(page.getByTestId("home-ai").getByRole("link", { name: /早見表/ })).toHaveAttribute("href", "/settings/ai-map");
     const shot = SHOTS && ({ "busy-1440-dark": "work3-pc", "busy-390-dark": "work3-phone", "quiet-1440-light": "pc-1440-light-quiet", "down-320-dark": "iphone-320-dark-down", "single-1440-dark": "pc-1440-dark-single" } as Record<string, string>)[`${state}-${w}-${scheme}`];
     if (shot) await page.screenshot({ path: `${SHOTS}/${shot}.png`, fullPage: w < 1024 });
   });
 }
 
-test("盤: 機械を押すとその場で開き、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる", async ({ page, context }) => {
+test("盤: 機械を押すと開き（スマホはシート）、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   await open(page, 390, 844, "dark", { board: "quiet" }, { motion: "calm" });
@@ -81,6 +85,7 @@ test("盤: 機械を押すとその場で開き、この機械は細かい計器
   await expect(detail).toContainText("02:14 から寝ています");
   await expect(detail.getByRole("button", { name: "起こす" })).toBeVisible();
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
   await page.getByTestId("home-machine-local").click();
   await expect(detail).toContainText("62°C");
   await expect(detail).toContainText("1480");
@@ -88,7 +93,8 @@ test("盤: 機械を押すとその場で開き、この機械は細かい計器
   await expect(page.getByTestId("home-gpu")).toBeVisible();          // GPU とモデル・システムのカードは、この機械を開いた時だけ
   await expect(page.getByTestId("home-system").getByTestId("capacity")).toContainText("52 / 128 GB");
   expect(await small(page)).toEqual([]);
-  await page.getByTestId("home-machine-local").click();
+  expect(await page.getByRole("dialog").getByRole("link").evaluateAll((els) => els.filter((el) => el.getBoundingClientRect().height < 43.5).map((el) => el.textContent)), "シートの押す所も 44px").toEqual([]);
+  await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
   await expect(detail).toHaveCount(0);
   await expect(page.getByTestId("home-gpu")).toHaveCount(0);
 });
@@ -132,8 +138,8 @@ test("盤: machines・work の区画が無い本体でも、この機械 1 台�
     await expect(page.getByTestId("home-machine-local")).toBeVisible();
     await expect(page.getByTestId("home-track")).toHaveCount(3);          // 実行中・順番待ち・直前に終わった物
     await expect(page.getByTestId("home-app-failed")).toContainText("Noesis");
-    await expect(page.getByTestId("home-cloud-running")).toContainText("OpenRouter");
-    await expect(page.getByTestId("home-ai")).toContainText("qwen-4-32b");
+    await expect(page.getByTestId("home-cloud-running")).toContainText(w < 640 ? "外の AI 1" : "OpenRouter");
+    await expect(page.getByTestId(w < 640 ? "home-machine-local" : "home-ai")).toContainText("qwen-4-32b");
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
   }
 });
@@ -204,7 +210,7 @@ for (const [w, h, scheme] of [[1440, 900, "dark"], [1440, 900, "light"], [1280, 
     await expect(page.getByTestId("home-machine-pc")).toContainText("CPU");
     await expect(page.getByTestId("home-machine-pc")).toContainText("写し");
     await expect(page.getByTestId("home-machine-game").locator(".hb-meter")).toHaveCount(0);      // 値の無い行は出さない
-    await expect(page.getByTestId("home-traces")).toBeVisible();                                    // この機械は直近の線も
+    if (w >= 640) await expect(page.getByTestId("home-traces")).toBeVisible();                      // この機械は直近の線も（スマホの 1 画面は、値と棒だけ）
     await expect(page.getByTestId("home-graph")).toHaveCount(0);                                    // 行き先の無い線を描かない
     await expect(page.getByTestId("home-track")).toHaveCount(0);
     await expect(page.getByTestId("home-starts").getByRole("link", { name: /AI に聞く/ })).toHaveAttribute("href", "/assistant");
@@ -237,7 +243,7 @@ test("盤: 作業が 1 件だけの時は、盤の高さを中身に合わせ、
     await expect(page.getByTestId("home-status-head")).toHaveText("1 件の作業が 1 台で進行中");
     await expect(page.getByTestId("home-track")).toHaveCount(1);
     await expect(page.getByTestId("home-uses")).toContainText("端末で動いている作業 2 件");
-    await expect(page.getByTestId("home-graph").locator("path, line").first()).toBeAttached();      // 作業と一緒に初めて出た盤でも、枝が描かれる
+    if (w >= 640) await expect(page.getByTestId("home-graph").locator("path, line").first()).toBeAttached();      // 作業と一緒に初めて出た盤でも、枝が描かれる
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
     if (w >= 1024) {
       await expect(page.locator(".hb-lane.fold")).toHaveCount(0);
@@ -299,7 +305,7 @@ test("盤: 前の値を返した区画（stale）は、値を出したまま「�
     await expect(page.getByTestId("home-track")).toHaveCount(7);
     await expect(page.getByTestId("home-apps")).toContainText("読めませんでした");
     if (w >= 1024) await expect(page.getByTestId("home-news-brief")).toContainText("読めませんでした");
-    await expect(page.getByTestId("home-ai")).toContainText("qwen-4-32b");                    // ほかの区画は今までどおり
+    await expect(page.getByTestId(w < 640 ? "home-machine-local" : "home-ai")).toContainText("qwen-4-32b");                    // ほかの区画は今までどおり
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/stale-${w}.png` });
   }
@@ -317,7 +323,7 @@ for (const n of [2, 4, 5]) for (const state of ["idle", "busy"] as const) {
       // 名前・様子が枠からはみ出さない、枠どうしが重ならない
       const bad = await page.evaluate(() => {
         const out: string[] = [];
-        const boxes = [...document.querySelectorAll<HTMLElement>(".hf-card, .hb-lane, .hb-mt")];
+        const boxes = [...document.querySelectorAll<HTMLElement>(".hf-card, .hb-lane, .hb-mt, .hd-tile")];
         for (const el of boxes) { const r = el.getBoundingClientRect(); for (const k of el.querySelectorAll<HTMLElement>(".hf-name, .hf-state, .hb-mname, .hb-mstate, .hf-stat, .hb-btn")) { const b = k.getBoundingClientRect(); if (b.width && (b.right > r.right + 1 || b.left < r.left - 1 || b.bottom > r.bottom + 1)) out.push(`${k.className}: ${k.textContent?.slice(0, 12)}`); } }
         for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) { const a = boxes[i].getBoundingClientRect(), b = boxes[j].getBoundingClientRect(); if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(`重なり ${i}-${j}`); }
         return out;

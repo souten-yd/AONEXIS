@@ -1,0 +1,151 @@
+/* スマホの 1 画面のホーム（Dense.tsx。幅 639px まで）。画面の高さに全部を入れる:
+   ひとこと → 待っている事（2 列）→ 機械（横に 3 台）→ 作業（入るだけ。残りは「ほか n」）→ 始める入口 → 常駐とニュース。
+   文字は 11px から、押す所は高さ 44px から。機械の色は --m（styles/machines.css）。様子と失敗は、色だけでなく言葉と形で。
+   動く物は、ニュースの流れる 1 行（今ある Marquee）と、値の棒の伸び縮みだけ。 */
+.hb[data-view="dense"] { gap: 6px; padding: 6px 10px 4px; }
+.hb[data-view="dense"] .hb-btn { min-height: 44px; font-size: 13px; }
+.hb[data-view="dense"] code { font-size: 1em; }      /* 等幅の名前も 11px より小さくしない */
+.hb[data-view="dense"] .hb-btn.hb-x { width: 44px; }
+
+/* ---- ひとこと: 2〜3 行に詰める ---- */
+.hb[data-view="dense"] .hb-lead { column-gap: 10px; min-height: 44px; }
+.hb[data-view="dense"] .hb-orb { width: 24px; height: 24px; grid-row: 1 / 3; }
+.hb[data-view="dense"] .hb-lead h2 { font-size: 16px; line-height: 1.25; }
+.hb[data-view="dense"] .hb-lead p { font-size: 12px; margin-top: 0; min-height: 0; line-height: 1.35; min-width: 0; }
+.hb[data-view="dense"] .hb-lead p > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hb[data-view="dense"] .hb-lead p b { margin: 0; font-size: 13px; }
+/* 質問の文が無い時は、下の 1 文を 2 行まで出す（「◯ は寝ています」を切らない） */
+.hb[data-view="dense"] .hb-lead p > span:only-child { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; }
+.hb[data-view="dense"] .hb-lead-acts { gap: 6px; }
+.hb[data-view="dense"] .hb-lead .hb-btn { padding-inline: 12px; }
+.hb[data-view="dense"] .hb-lead .hb-btn.pri { height: 44px; padding-inline: 16px; }
+/* × の押せる範囲（右上へ広げてある）を、札の角の丸みで切らない */
+.hb[data-view="dense"] .hm-att-row { border-radius: 8px; }
+.hb[data-view="dense"] .hb-health { margin: -2px 0 0; font-size: 11px; }
+
+/* ---- 待っている事（ひとことに出ていない物） ---- */
+.hd-todo { flex: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.hd-todo > li { min-width: 0; display: grid; }
+.hd-todo > li:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.hd-chip { all: unset; box-sizing: border-box; cursor: pointer; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; min-height: 44px; padding: 4px 10px 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--lx-warn) 42%, var(--lx-line)); border-radius: 10px; background: var(--hb-warn-soft); font-size: 12px; line-height: 1.3; color: var(--lx-ink); min-width: 0; }
+.hd-chip[data-level="error"] { border-color: color-mix(in srgb, var(--lx-err) 50%, var(--lx-line)); background: color-mix(in srgb, var(--lx-err) 10%, transparent); }
+.hd-chip[data-level="info"] { border-color: var(--lx-line-2); background: transparent; }
+.hd-lv { display: grid; justify-items: center; gap: 1px; min-width: 30px; font-size: 11px; font-weight: 700; color: var(--lx-warn-ink); white-space: nowrap; } .hd-lv svg { font-size: 13px; }
+.hd-chip[data-level="error"] .hd-lv { color: var(--lx-err-ink); } .hd-chip[data-level="info"] .hd-lv { color: var(--lx-ink-2); }
+.hd-chip b { font-weight: 550; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.hd-chip.more { grid-template-columns: minmax(0, 1fr) auto; border-color: var(--lx-line-2); background: transparent; color: var(--lx-ink-2); font-weight: 600; padding-left: 12px; }
+
+/* ---- 機械と作業 ---- */
+.hd-board { flex: 1 1 auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.hd-board[data-empty] { flex: none; }
+.hd-machines { position: relative; flex: none; display: grid; grid-template-columns: repeat(var(--m-count, 3), minmax(0, 1fr)); background: var(--lx-bg-2); border: 1px solid var(--lx-line); border-radius: var(--lx-r-panel); overflow: hidden; }
+.hd-tile { position: relative; display: flex; min-width: 0; border-left: 1px solid var(--lx-line); }
+.hd-tile:first-child { border-left: 0; }
+/* 機械の色の細い線（どの機械か）。寝ている・切れている機械は灰色 */
+.hd-tile::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--m, var(--m-gray)); opacity: .9; pointer-events: none; }
+.hd-tile:is([data-state="asleep"], [data-state="off"], [data-state="unreachable"])::before { background: var(--m-gray); opacity: .5; }
+.hd-tile[data-worry]::before { background: var(--lx-warn); opacity: 1; }
+.hd-tile[data-state="gaming"] { background: linear-gradient(180deg, color-mix(in srgb, var(--m) 13%, transparent), transparent 70%); }
+.hd-t-main { all: unset; box-sizing: border-box; cursor: pointer; flex: 1; min-width: 0; display: grid; grid-template-columns: 24px minmax(0, 1fr); align-content: start; gap: 3px 6px; padding: 9px 8px 8px 9px; min-height: 64px; }
+.hd-t-main:active { background: var(--lx-bg-3); }
+.hd-t-main > * { grid-column: 1 / -1; min-width: 0; }
+.hd-t-ico { grid-column: 1; display: grid; place-items: center; height: 24px; }
+.hd-t-name { grid-column: 2; align-self: center; font-size: 13px; }
+/* 様子の言葉は切らない。幅が足りない時は、温度が次の行へ下がる */
+.hd-t-state { font-size: 11px; margin: 0; gap: 0 5px; align-self: auto; flex-wrap: wrap; white-space: normal; } .hd-t-state > span:nth-child(2) { white-space: nowrap; }
+.hd-t-temp { margin-left: auto; color: var(--lx-ink-3); flex: none; }
+.hd-tile[data-worry] .hd-t-state { color: var(--lx-warn-ink); }
+.hd-t-meters { display: grid; gap: 3px; margin-top: 1px; }
+.hd-t-meters .hb-meter { grid-template-columns: auto minmax(0, 1fr); gap: 1px 6px; font-size: 11px; line-height: 1.25; color: var(--lx-ink-3); }
+.hd-t-meters .hb-meter > .num { justify-self: end; white-space: nowrap; }
+.hd-t-meters .hb-meter > i { grid-row: 2; grid-column: 1 / -1; }
+.hd-t-model { display: flex; align-items: baseline; gap: 4px; font-size: 11px; color: var(--lx-ink-3); margin-top: 1px; }
+.hd-t-model code { color: var(--lx-ink); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; font-size: 11px; } .hd-t-model .num { flex: none; }
+/* 速さと並列。幅が足りない時は、並列を途中で切らずに丸ごと出さない（折り返した 2 行目は見せない。シートにある） */
+.hd-t-tps { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; height: 15px; font-size: 11px; line-height: 15px; color: var(--lx-ink-2); white-space: nowrap; overflow: hidden; } .hd-t-slots { color: var(--lx-ink-3); }
+.hd-t-note { font-size: 11px; line-height: 1.35; color: var(--lx-ink-3); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+/* 4 台から: 2 列に折り返し、1 台は名前・様子・値 1 本（モデルと速さはシートに） */
+.hd-machines[data-layout="grid"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.hd-machines[data-layout="grid"] .hd-tile { border-left: 0; box-shadow: 0 0 0 .5px var(--lx-line); }
+.hd-machines[data-layout="grid"] :is(.hd-t-model, .hd-t-tps, .hd-t-note:not(.uses), .hb-meter + .hb-meter) { display: none; }
+/* 作業が無い時: 機械を横長の行に（絵を大きく、値を横に並べる。寝ている機械はその場で起こせる） */
+.hd-machines[data-layout="rows"] { grid-template-columns: minmax(0, 1fr); }
+.hd-machines[data-layout="rows"] .hd-tile { border-left: 0; border-top: 1px solid var(--lx-line); align-items: center; }
+.hd-machines[data-layout="rows"] .hd-tile:first-child { border-top: 0; }
+.hd-machines[data-layout="rows"] .hd-tile::before { right: auto; bottom: 0; width: 2px; height: auto; }
+.hd-machines[data-layout="rows"] .hd-t-main { grid-template-columns: 40px minmax(0, 1fr) auto; gap: 2px 12px; padding: 10px 12px 10px 14px; align-content: center; }
+.hd-machines[data-layout="rows"] .hd-t-ico { grid-row: 1 / 3; height: 40px; }
+.hd-machines[data-layout="rows"] .hd-t-name { grid-column: 2 / -1; font-size: 15px; align-self: end; }
+.hd-machines[data-layout="rows"] .hd-t-state { grid-column: 2 / -1; font-size: 12px; align-self: start; }
+.hd-machines[data-layout="rows"] .hd-t-meters { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 12px; margin-top: 6px; }
+.hd-machines[data-layout="rows"] .hd-t-model { margin-top: 4px; font-size: 12px; } .hd-machines[data-layout="rows"] .hd-t-model code { font-size: 12px; }
+.hd-machines[data-layout="rows"] .hd-t-note { font-size: 12px; } .hd-machines[data-layout="rows"] .hd-t-state + .hd-t-note { grid-column: 2 / -1; }
+.hd-t-note.uses { color: var(--lx-ink-2); }
+.hd-machines[data-layout="rows"] .hd-tile > .hb-btn { flex: none; margin-right: 12px; }
+
+.hd-work { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
+.hd-cap { flex: none; display: flex; align-items: center; gap: 10px; height: 22px; padding: 0 2px; font-size: 11px; color: var(--lx-ink-3); }
+.hd-cap h3 { font-size: 11px; font-weight: 500; color: var(--lx-metal); margin: 0; }
+.hd-counts { display: flex; gap: 10px; white-space: nowrap; overflow: hidden; } .hd-counts b { font-weight: 600; color: var(--lx-ink); }
+.hd-counts [data-tone="wait"], .hd-counts [data-tone="wait"] b { color: var(--lx-warn-ink); } .hd-counts [data-tone="bad"], .hd-counts [data-tone="bad"] b { color: var(--lx-err-ink); }
+.hd-more { all: unset; box-sizing: border-box; cursor: pointer; margin: -11px 0 -11px auto; min-height: 44px; min-width: 44px; padding-left: 12px; display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; flex: none;
+  font-size: 12px; font-weight: 600; color: var(--lx-accent-ink); white-space: nowrap; position: relative; z-index: 1; }
+.hd-more svg { font-size: 13px; transform: rotate(90deg); } .hd-more[aria-expanded="true"] svg { transform: rotate(-90deg); } .hd-more.go svg { transform: none; }
+/* 行は、余った高さに入るだけ（Dense.tsx が数える）。全部出す時は、中身の高さ */
+.hd-rows { flex: 1 1 0; min-height: 89px; overflow: hidden; border-top: 1px solid var(--lx-line); display: flex; flex-direction: column; }
+.hd-work[data-all] .hd-rows { flex: none; overflow: visible; }
+.hd-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; flex: 1 1 44px; min-height: 44px; max-height: 56px; padding: 0 2px 0 13px; border-bottom: 1px solid var(--lx-line); }
+.hd-work[data-all] .hd-row { flex: none; height: 44px; }
+.hd-row:active { background: var(--lx-bg-2); }
+/* 左の線 = その仕事をしている機械の色（名前は下の小さな行の頭にも出る）。枝は幹から下がる */
+.hd-row::before { content: ""; position: absolute; left: 1px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--m, var(--m-gray)); }
+.hd-row.part { padding-left: 29px; } .hd-row.part::before { left: 17px; }
+.hd-row.part::after { content: ""; position: absolute; left: 6px; top: -1px; height: 23px; width: 8px; border-left: 1.5px solid var(--lx-line-2); border-bottom: 1.5px solid var(--lx-line-2); border-bottom-left-radius: 7px; }
+.hd-row:is(.done, .queued)::before { opacity: .45; } .hd-row.queued::before { background: repeating-linear-gradient(180deg, var(--m, var(--m-gray)) 0 3px, transparent 3px 6px); opacity: .8; }
+.hd-row .hb-tt b { font-size: 13px; line-height: 1.3; } .hd-row:is(.trunk, .solo) .hb-tt b { font-size: 13px; font-weight: 650; }
+.hd-row .hb-meta { line-height: 1.35; } .hd-row .hb-meta > :first-child:not(:last-child) { max-width: 8.5em; }
+.hd-row .hb-pg i { width: 40px; } .hd-row .hb-chip { height: 24px; padding: 0 10px; }
+
+/* ---- 始める入口: 絵と短い名前の 1 段 ---- */
+.hd-starts { flex: none; display: grid; grid-template-columns: repeat(var(--n, 5), minmax(0, 1fr)); gap: 6px; }
+.hd-start { display: grid; justify-items: center; align-content: center; gap: 3px; min-height: 48px; padding: 4px 2px; border: 1px solid var(--lx-line); border-radius: 11px; background: var(--lx-bg-2); min-width: 0; transition: transform 140ms var(--lx-ease); }
+.hd-start:active { transform: scale(.96); }
+.hd-start svg { font-size: 17px; color: var(--lx-accent-ink); }
+.hd-start b { font-size: 11px; font-weight: 600; line-height: 1.2; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---- 下の行: 常駐と Add-on・ニュース ---- */
+.hd-foot { flex: none; display: flex; flex-direction: column; min-height: 0; }
+.hd-foot[data-roomy] { flex: 1 1 auto; }
+.hd-heads { flex: 1 1 0; min-height: 45px; overflow: hidden; border-top: 1px solid var(--lx-line); display: flex; flex-direction: column; }
+.hd-heads > li { flex: 1 1 44px; min-height: 44px; max-height: 56px; display: grid; }
+.hd-head { display: grid; align-content: center; gap: 1px; border-bottom: 1px solid var(--lx-line); padding: 0 2px; min-width: 0; }
+.hd-head b { font-size: 13px; font-weight: 500; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd-head > span { font-size: 11px; color: var(--lx-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd-bar { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr); margin-top: auto; }
+.hd-foot:not([data-roomy]) .hd-bar { border-top: 1px solid var(--lx-line); }
+.hd-bar > :only-child { grid-column: 1 / -1; max-width: none; }
+.hd-cell { display: grid; align-content: center; gap: 1px; min-height: 44px; min-width: 0; padding: 2px; }
+.hd-cell + .hd-cell { border-left: 1px solid var(--lx-line); margin-left: 10px; padding-left: 10px; }
+.hd-apps { max-width: 54vw; }
+.hd-k { display: flex; align-items: center; gap: 8px; font-size: 11px; line-height: 1.3; color: var(--lx-metal); white-space: nowrap; } .hd-k svg { font-size: 11px; color: var(--lx-ink-3); margin-left: -4px; }
+.hd-k .hb-pips { margin: 0; } .hd-k .hb-pips i.bad { border-radius: 1px; }
+.hd-v { font-size: 12px; line-height: 1.4; color: var(--lx-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hd-v.bad { color: var(--lx-err-ink); font-weight: 600; display: flex; align-items: center; gap: 4px; } .hd-v.bad svg { font-size: 13px; }
+/* ニュースの流れる 1 行（今あるテロップ）。流す物が無い時だけ、先頭の見出しを出す */
+.hd-news .nw.nwh { display: block; min-width: 0; } .hd-news .nw.nwh:empty { display: none; }
+.hd-news .nw.nwh .nwh-telop { height: 18px !important; } .hd-news .nw.nwh [data-marquee] { font-size: 12px; }
+.hd-news .nw.nwh:not(:empty) + .hd-news-none { display: none; }
+
+/* ---- 機械のシート ---- */
+.hm.hd-sheet { height: auto; display: grid; gap: 14px; padding-bottom: 8px; }
+.hd-sheet .hb-open { padding: 0; gap: 10px; } .hd-sheet .hb-kv { font-size: 13px; } .hd-sheet .hb-meters { gap: 9px; font-size: 13px; }
+.hd-sheet .hb-meter { grid-template-columns: 52px 1fr auto; } .hd-sheet .hb-meter i { background: var(--lx-line-2); height: 4px; } .hd-sheet .hb-meter .num { font-size: 12px; }
+.hd-sheet .hb-open-acts { margin-top: 4px; } .hd-sheet .hb-open-acts > * { flex: 1; min-height: 44px; font-size: 13px; }
+/* シートの中のカードの「Models ›」「System ›」も 44px */
+.hd-sheet .hm-more { min-height: 44px; margin-block: -12px; padding-left: 12px; }
+.hd-sheet code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
+
+/* 幅の狭い端末（320px 級）: 並列は出さない（シートにある）。入口の名前は短い物だけ */
+@media (max-width: 359px) { .hb[data-view="dense"] { padding-inline: 8px; } .hd-t-main { padding-inline: 7px 6px; grid-template-columns: 20px minmax(0, 1fr); column-gap: 4px; } .hd-machines:not([data-layout="rows"]) .hd-t-name { font-size: 12px; } .hd-machines:not([data-layout="rows"]) .hd-t-ico svg { width: 20px !important; height: 20px !important; } .hd-t-slots { display: none; } .hd-start b { font-size: 11px; } .hd-apps { max-width: 50vw; } }
+:root[data-motion="reduce"] .hd-start { transition: none; }

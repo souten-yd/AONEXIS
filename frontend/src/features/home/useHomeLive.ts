@@ -37,6 +37,22 @@ export function useFitCount(ref: RefObject<HTMLElement | null>, rowPx: number, g
   return n;
 }
 
+/** 余った高さを使う一覧（スマホの 1 画面）で、高さ rowPx の行が何本入るか。入れ物の高さは中身で変わらない物（flex: 1 1 0・overflow: hidden）。
+ *  on が偽の間は測らない（全部出す時）。あふれた分は呼ぶ側が「ほか n」にする。 */
+export function useRowsFit(ref: RefObject<HTMLElement | null>, rowPx: number, on = true): number {
+  const [n, setN] = useState(2);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!on || !el || typeof ResizeObserver === "undefined") return;
+    const measure = () => setN(Math.max(1, Math.floor((el.clientHeight + 0.5) / rowPx)));
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, rowPx, on]);
+  return n;
+}
+
 /** 一覧から消えた行を 240ms だけ「抜ける」状態で残す（右へ抜けて、残りが詰まる）。控えめでは残さない。 */
 export function useLeaving<T extends { key: string }>(items: T[]): { item: T; leaving: boolean }[] {
   const prev = useRef<T[]>(items);

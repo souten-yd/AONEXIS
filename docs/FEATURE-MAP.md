@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 39 件、画面: 31 本、API: 1230 本、ファイル: 1399 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 39・backend の試験 15・E2E 39 は持ち主が決まらないだけで不合格にしない）
+- 機能: 39 件、画面: 31 本、API: 1230 本、ファイル: 1401 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 39・backend の試験 15・E2E 40 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -63,7 +63,7 @@
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 40 | 0 | 30 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 25 | 45 | 61 | 38 | 1 | 9 |
 | 通知（`alerts`） | - | 20 | 14 | 19 | 0 | 1 | 8 |
-| 画面の骨組み（`shell`） | `/` | 1 | 82 | 4 | 0 | 3 | 0 |
+| 画面の骨組み（`shell`） | `/` | 1 | 84 | 4 | 0 | 3 | 0 |
 
 ## 基盤
 
@@ -478,7 +478,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/`（`frontend/src/pages/Home.tsx`）
 - API（1 本）: `/home/summary`（1）
-- ファイル（82 件）: `backend/app/home/`（5）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（13）、`frontend/src/components/lux/`（1）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（18）、`frontend/src/features/home/board/`（9）、`frontend/src/features/lux/`（3）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（12）、`frontend/src/pages/`（1）、`frontend/src/styles/`（4）、`frontend/src/types/`（1）
+- ファイル（84 件）: `backend/app/home/`（5）、`frontend/src/`（5）、`frontend/src/api/`（3）、`frontend/src/components/`（13）、`frontend/src/components/lux/`（1）、`frontend/src/constants/`（1）、`frontend/src/features/home/`（18）、`frontend/src/features/home/board/`（11）、`frontend/src/features/lux/`（3）、`frontend/src/hooks/`（4）、`frontend/src/layouts/`（2）、`frontend/src/lib/`（12）、`frontend/src/pages/`（1）、`frontend/src/styles/`（4）、`frontend/src/types/`（1）
 - 試験（backend 4 件）: `test_home_summary.py`、`test_home_work.py`、`test_owned_shells_and_teams.py`、`test_server_mode.py`
 - 資料: `docs/design-home-redesign.md`、`docs/mobile-layout.md`、`docs/ui-ux-guidelines.md`
 
@@ -507,4 +507,4 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 資料（39）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/LIVE-KV-PLACEMENT.md`、`docs/LOCAL-MODEL-REGISTRATION.md`、`docs/PLAN-assistant-generated-images.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-mac-command-server.md`、`docs/PLAN-source-catalog.md`、`docs/PLAN-three-machines.md`、`docs/PROTECTED-KNOWLEDGE-ROUTES.md`、`docs/connect-machines.md`、`docs/design-ai-map.md`、`docs/design-board-and-cli.md`、`docs/design-deep-research-stage-progress.md`、`docs/design-display-power.md`、`docs/design-home-three-machines.md`、`docs/design-lux-desktop.md`、`docs/design-mac-memory-and-storage.md`、`docs/design-machine-roles.md`、`docs/design-malware-scan.md`、`docs/design-nexarch-control-room.md`、`docs/design-power-and-handover.md`、`docs/design-research-quality-evaluation.md`、`docs/design-research-renewal.md`、`docs/design-research-shape.md`、`docs/design-resilience-and-security.md`、`docs/design-runpod-strata-maya.md`、`docs/design-server-mode.md`、`docs/design-settings-ux.md`、`docs/design-skill-ledger.md`、`docs/design-three-machines.md`、`docs/features-overview.md`、`docs/motherboard-sensors.md`、`docs/project-lab-cast.md`、`docs/research-mac-llm-runtimes.md`、`docs/research-rustxng.md`、`docs/setup-and-operations.md`、`docs/setup-gaming-pc.md`、`docs/speech-engine-updates.md`
 - backend の試験（`app.` を import していない）（15）: `test_addon_runtime_job_credentials.py`、`test_apps_url.py`、`test_backup_restore_scripts.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_macos_service.py`、`test_python311_syntax.py`、`test_route_callers.py`、`test_route_map_macos.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
-- E2E（画面を開かず、名前でも決まらない）（39）: `a11y.spec.ts`、`addon-borrow.spec.ts`、`addon-borrowed-screen.spec.ts`、`addon-locale.spec.ts`、`addon-update.spec.ts`、`client-id.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`feature-outside.spec.ts`、`feature-resident.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`guard-categories.spec.ts`、`home-board.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`home-wave.spec.ts`、`lux-boards.spec.ts`、`lux-settings.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
+- E2E（画面を開かず、名前でも決まらない）（40）: `a11y.spec.ts`、`addon-borrow.spec.ts`、`addon-borrowed-screen.spec.ts`、`addon-locale.spec.ts`、`addon-update.spec.ts`、`client-id.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`feature-outside.spec.ts`、`feature-resident.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`guard-categories.spec.ts`、`home-board.spec.ts`、`home-dense-mobile.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`home-wave.spec.ts`、`lux-boards.spec.ts`、`lux-settings.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`

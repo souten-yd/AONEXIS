@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 631 ファイル、8016 テスト（目的の未記入 7 ファイル）
-- E2E: 274 spec、844 テスト
+- E2E: 275 spec、851 テスト
 
 ## backend（backend/tests）
 
@@ -11952,10 +11952,10 @@
 
 ### frontend/e2e/home-board.spec.ts
 
-目的: 目的: ホームの盤（docs/design-home-three-machines.md）が、機械と作業の枝分かれを 1 画面で見せ、決まりを守ること。 - 忙しい（3 台・4 つに枝分かれ・質問待ち 1 件）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ × 1440×900・390×844・320×568 × 暗い・明るい: 横のはみ出し 0・PC はスクロールなし・機械と行と見出しが出る・押す所は 44px（スマホ）。 - エキスパートの切: 細かい計器（GPU とモデル・システム・動いているもの・次の一手）は出ない。入: 出る。機械を押すと、その場で開く。 - 要対応が 2 件以上なら、見出しのボタンで一覧が開く。1 件なら、ボタンがその行き先へ。 - machines・work の区画が無い本体（古い版）でも、この機械 1 台の盤で崩れない。 - 動き: 進行中は光と脈が動き、控えめ・画面が隠れた時は止まる。静かな時は動く物が無い。 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。 写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
+目的: 目的: ホームの盤（docs/design-home-three-machines.md）が、機械と作業の枝分かれを 1 画面で見せ、決まりを守ること。 - 忙しい（3 台・4 つに枝分かれ・質問待ち 1 件）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ × 1440×900・390×844・320×568 × 暗い・明るい: 横のはみ出し 0・PC はスクロールなし・機械と行と見出しが出る・押す所は 44px（スマホ）。 - エキスパートの切: 細かい計器（GPU とモデル・システム・動いているもの・次の一手）は出ない。入: 出る。機械を押すと、その場で開く。 - 要対応が 2 件以上なら、見出しのボタンで一覧が開く。1 件なら、ボタンがその行き先へ。 - machines・work の区画が無い本体（古い版）でも、この機械 1 台の盤で崩れない。 - スマホ（幅 639px まで）は 1 画面の形（Dense.tsx。枝の絵は無く、行は入るだけ出して残りは「ほか n」、機械はシートで開く）。細かい確認は home-dense-mobile.spec.ts。 - 動き: 進行中は光と脈が動き、控えめ・画面が隠れた時は止まる。静かな時は動く物が無い。 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。 写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
 
 - 盤: ${state} ${w}x${h} ${scheme}
-- 盤: 機械を押すとその場で開き、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる
+- 盤: 機械を押すと開き（スマホはシート）、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる
 - 盤: エキスパートでは細かい計器が下に出る（1440 と 390・横のはみ出し 0）
 - 盤: 要対応が 2 件以上なら見出しから一覧が開き、1 件ならボタンがその行き先へ
 - 盤: machines・work の区画が無い本体でも、この機械 1 台の盤になる（仕事は jobs から）・落ちたアプリは帯に出る
@@ -11980,6 +11980,18 @@
 - 静かな形: 1024 幅で 4 台でも名前と値が重ならない。1 台だけの時は役を言わない。線は流さない
 - 盤: 「ほか n」は失敗を隠さない。隠れる時は「ほか n（失敗 m）」
 - 盤: 新しい値が 45 秒届かなければ「新しい様子を読めていません」（返らない応答・オフラインでも）。1 台だけの時の線も流さない
+
+### frontend/e2e/home-dense-mobile.spec.ts
+
+目的: 目的: スマホのホーム（幅 639px まで。features/home/board/Dense.tsx）が、スクロールせずに必要な物を全部見せること。 2027-01-02 利用者「モバイルのホーム画面は高集積化しても良いので、必要な情報はスクロールせずに見れるようにしてみて」。 評価: - ふだん・忙しい（作業 12 件・3 台・長い名前）・静か（推論 PC は休み）・異常あり × iPhone の Safari 相当（390×664・375×640・430×740）と ホーム画面に足した形（393×852・上 59px と下 34px の safe-area）× 明るい・暗い: スクロールの要る高さ 0・横のはみ出し 0。 待っている事・機械 3 台・作業・始める入口・常駐とニュースの全部が、見えている範囲に入る。 - 読める: 文字は 11px から・押す所は高さ 44px から・数字が途中で切れない・作業の名前と右の様子が重ならない。 - あふれた作業は捨てず「ほか n」に畳む（出ている行 + n = 全部）。押すと全部出て、もう一度で畳む。質問待ちと失敗は先に残す。 - 静かな時に空の枠を並べない（作業の欄を出さず、機械を横長に・余りはニュースの見出し）。寝ている機械はその場で起こせる。 - 機械を押すとシートで詳しい値（温度・メモリ・モデル・早見表への入口）。 - 320×568 では、横にはみ出さず、何も捨てない（少しのスクロールはよい）。PC（1440）と タブレット（768）の形は変えない。 - 動きを控える設定では、繰り返しの動きが無い（ニュースの流れる 1 行は、止めて省略表示）。 対象: frontend/src/features/home/board/Dense.tsx・dense.css、NewHome.tsx の切り替え、model.ts の pickRows。 根拠: docs/design-home-three-machines.md「3. 置き方」、AGENTS.md「UI ルール」。要約は作り物（support/home-dense-mock.ts。名前は全部が架空）。 写真: frontend/.shots-dir に置き場を書くと、390×664 の 4 つ（after-<様子>.png と暗い色の -dark）を 3 倍の画素で撮る（コミットしない）。
+
+- 1 画面: ${state} ${size.w}x${size.h}${size.pwa ?
+- 1 画面: 「ほか n」を押すと全部の作業が出て、もう一度で畳む。一覧で見る は要対応の一覧を開く
+- 1 画面: 機械を押すとシートで詳しい値が開く（温度・メモリ・モデル・早見表）。寝ている機械は起こせる
+- 1 画面: 320×568 でも横にはみ出さず、何も捨てない（4 つの様子）
+- 1 画面: 機械が 4 台・5 台でも板を 2 列に折り返して崩れない（名前・様子・値 1 本。細かい値はシート）
+- 1 画面: PC（1440）とタブレット（768）の形は変えない・エキスパートでは細かい計器が下に続く
+- 1 画面: 動きを控える設定では繰り返しの動きが無く、流れる 1 行は止めて省略表示。動かす設定でも 1 画面のまま
 
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
@@ -13397,8 +13409,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 905・試験 8860・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 481 件
+- 試験ファイル 906・試験 8867・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 484 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13861,6 +13873,9 @@
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/home-dense-mobile.spec.ts`: `frontend/src/features/home/board/Dense.tsx・dense.css`（ファイルが無い）
+  - `frontend/e2e/home-dense-mobile.spec.ts`: `NewHome.tsx の切り替え`（ファイルが無い）
+  - `frontend/e2e/home-dense-mobile.spec.ts`: `model.ts の pickRows。`（ファイルが無い）
   - `frontend/e2e/lux-desktop.spec.ts`: `feature:home`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
