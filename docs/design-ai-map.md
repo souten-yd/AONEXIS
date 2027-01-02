@@ -42,28 +42,35 @@
 {
   places: { id: string; name: string; type: "machine" | "cloud" | "cli" | "gpu_cloud"; state: "ready" | "asleep" | "unreachable" | "no_key" | "login" | "off"; note: string;
             role: "command" | "standby" | "gaming" | "node" | null; can_wake: boolean }[];            // 手元の機械も入る（id は "local"、名前はホームと同じ）。role はホームの machines と同じ（機械でない物は null）。can_wake = 起こせる設定がある
-  groups: { id: string; label: string; rows: Row[] }[];
+  groups: { id: string; label: string; rows: Row[]; error?: string }[];          // error = まとまりごと読めなかった（rows は空）
   warnings: number;
+  errors?: string[];                                         // 読めなかった元の設定の名前（その分は、無い物として並べている）
 }
 Row = {
   id: string; label: string; expert: boolean;
   enabled: boolean | null;                                  // 入切の無い物は null
   mode: "auto" | "fixed" | "inherit" | null; inherit_from: string | null;      // 従う先の行の id。mode は、rows のある親の行だけ null
   chosen: { model: string | null; place: string | null } | null;        // 指定した物
-  now: { model: string | null; place: string | null; reason: string } | null;     // いま頼むと動く物（分からなければ null と理由）
+  now: { model: string | null; place: string | null; reason: string; ok: boolean | null } | null;     // いま頼むと動く物（分からなければ null と理由）。ok = いま動くか（false は動かせない、null はまだ確かめていない）
   fallback: { model: string | null; place: string; usable: boolean | null }[];      // usable = いま使えるか（分からなければ null）
   details: { label: string; value: string }[];              // 考えるレベル・文脈・並列・アカウントの呼び名
   outside: "never" | "allowed" | "always"; limit: string | null;
   edit: { to: string; anchor: string | null; where: string };
   warn: { kind: "off" | "no_key" | "asleep" | "unreachable" | "no_model" | "login" | "other"; text: string } | null;
   rows?: Row[];                                             // 役・作業ごとの子
+  error?: string;                                           // この行は読めなかった（ほかの欄は空。warn も付く）
 }
 ```
 
 - 「いま頼むと動く物」は、本番の選び方の関数（ゲートウェイの振り分け・OpenCode・Nexarch の役の解決）をそのまま呼ぶ。同じ判断をここへ書き写さない。問い合わせのためにモデルを起動したり、寝ている機械を起こしたりしない。
+- 手元の行き先は `node_router.look`（見るだけ）。ゲートウェイの `plan_with_wake` → `auto_spread.widen` と同じ部品で決めるので、表と本番は食い違わない（試験が、割り当て × 機械の様子 × 読み込み の組み合わせで突き合わせる）。
+- `now.ok` は、場所だけ分かっていて動かせない行（従う先が動かない子の行・断る決まり）で false。まだ健康確認をしていない機械は null で、理由に「まだ確かめていません」と書く。
+- 人が待っていない仕事（ニュース・Noesis・予定や出来事で始まるワークフロー `workflow:unattended`）は、寝ている機械を起こさず、名指しのモデルの代わりにも答えない。
+- 割り当ての条件（ゲーム中でない・空きあり）に合わない機械は使わない。困りごとには数えず、`now.reason` に条件の名前を書く。
+- AI チームの候補は、仕事を始めるときと同じ列（`usable_chain`）。特別な能力が要る仕事でだけ呼ぶ担い手は `details` の「その能力が要るときだけ」に出す。
 - 寝ている機械を指定した行の `now.reason` は、起こして使うのか、ほかへ回すのかを言う。起こして使う決まりのときは困りごとに数えない（`warn` は null）。
 - ゲーム中・配信中の機械は `places` では `unreachable`（`note` に「ゲーム中です」）。終われば使えるので `warn` は null にし、`now.reason` でどうなるかを言う。
-- 「自動」がこの機械で動く行の `fallback` は、この機械が埋まっている・まだ読み込んでいないときに回る手元の機械（`auto_spread.helpers`）。いま受けられない機械は `model` が null・`usable` が false で後ろに並ぶ（起きたときに何が載っているかは、まだ決まっていない）。起動の直後でまだ確かめていない機械は `usable` が null。「1 台で」の設定なら空。
+- 「自動」がこの機械で動く行の `fallback` は、この機械が埋まっている・まだ読み込んでいないときに回る手元の機械（`auto_spread.helpers`）。いま受けられない機械は `model` が null・`usable` が false で後ろに並ぶ（起きたときに何が載っているかは、まだ決まっていない）。起動の直後でまだ確かめていない機械は `usable` が null。この機械がまだ読み込んでいなければ、空いている機械が `now` になり、この機械は `fallback` の最後。「1 台で」の設定なら空。
 - `warnings` は `warn` のある行の数（子の行も 1 件）。従っている行の困りごとは、従う先の行にだけ出す。利用者が 1 つだけ切った自動の作業と、入れていない拡張機能は数えない。
 - 権限は `settings.manage`。
 - 鍵・アカウントのメール・宛先の IP は入れない。アカウントは画面で付けた呼び名だけ。

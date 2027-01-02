@@ -135,6 +135,11 @@ async def do_image(job: dict, conf: dict, runner=None) -> tuple[dict, str]:
 
 # ---- 借りて返す ----
 
+def model_of(kind: str, conf: dict) -> str:
+    """この種類の仕事に使うモデル（まとめ・一言要約の物を使う。画像は news/imagegen が選ぶので空）。"""
+    return {"summarize_hq": conf["llm"]["digest_model"], "extract_retry": conf["llm"]["gist_model"]}.get(kind, "")
+
+
 def _usable_kinds(conf: dict) -> tuple[list[str], list[str]]:
     """借りてよい種類と、借りない理由。"""
     wanted = conf["hub"]["jobs"]["kinds"]
@@ -148,9 +153,8 @@ def _usable_kinds(conf: dict) -> tuple[list[str], list[str]]:
             else:
                 ok.append(kind)
             continue
-        model = conf["llm"]["digest_model"] if kind == "summarize_hq" else conf["llm"]["gist_model"]
         try:
-            llm.check_allowed(model)
+            llm.check_allowed(model_of(kind, conf))
             ok.append(kind)
         except llm.LlmNotAllowed as exc:
             why.append(f"{kind}: {exc}")
@@ -195,9 +199,9 @@ async def run_once(*, runner=None) -> dict:
             kind = job["kind"]
             try:
                 if kind == "summarize_hq":
-                    result, model = await do_summarize(job, conf["llm"]["digest_model"])
+                    result, model = await do_summarize(job, model_of(kind, conf))
                 elif kind == "extract_retry":
-                    result, model = await do_extract(job, conf["llm"]["gist_model"])
+                    result, model = await do_extract(job, model_of(kind, conf))
                 else:
                     result, model = await do_image(job, conf, runner)
                 results.append({"job_id": job["id"], "status": "done", "result": result, "model": model})

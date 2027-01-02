@@ -18,7 +18,10 @@ export interface AiMapRow {
   /** rows がある親は null。 */
   mode: "auto" | "fixed" | "inherit" | null; inherit_from: string | null;
   chosen: AiMapTarget | null;
-  now: (AiMapTarget & { reason: string }) | null;
+  /** ok: いま動くか。false＝動かせない、null＝まだ確かめていない。 */
+  now: (AiMapTarget & { reason: string; ok?: boolean | null }) | null;
+  /** 情報側がこの行を読めなかった時の文（無ければ読めた）。 */
+  error?: string | null;
   fallback: { model: string | null; place: string; usable: boolean | null }[]      /* usable: true＝いま使える・false＝使えない・null＝まだ確かめていない */;
   details: { label: string; value: string }[];
   outside: "never" | "allowed" | "always"; limit: string | null;
@@ -26,7 +29,8 @@ export interface AiMapRow {
   warn: { kind: AiMapWarnKind; text: string } | null;
   rows?: AiMapRow[];
 }
-export interface AiMapView { places: AiMapPlace[]; groups: { id: string; label: string; rows: AiMapRow[] }[]; warnings: number }
+/** errors: 読めなかった元の設定の名前（その分は、無い物として並んでいる）。 */
+export interface AiMapView { errors?: string[]; places: AiMapPlace[]; groups: { id: string; label: string; rows: AiMapRow[]; error?: string | null }[]; warnings: number }
 
 export const AI_MAP_KEY = ["models", "ai-map"] as const;
 /** 開いた時と 30 秒ごと。画面が隠れている間は取りに行かない。 */

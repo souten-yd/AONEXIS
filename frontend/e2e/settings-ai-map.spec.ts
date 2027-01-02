@@ -365,11 +365,13 @@ for (const s of [{ w: 1280, h: 720, theme: "dark" }, { w: 390, h: 844, theme: "l
     await page.addInitScript((t) => { try { localStorage.setItem("cd-theme", t); localStorage.setItem("control-deck:commander-expert", "1"); } catch { /* 無視 */ } }, s.theme);
     const got = page.waitForResponse((r) => r.url().endsWith("/api/v1/models/ai-map") && r.ok());
     await page.goto("/settings/ai-map");
-    const body = await (await got).json() as { groups: { rows: { id: string }[] }[]; places: { id: string }[] };
+    const body = await (await got).json() as { groups: { rows: { id: string }[]; error?: string }[]; places: { id: string }[]; warnings: number };
     expect(body.groups.length).toBeGreaterThan(0);
     await expect(page.getByTestId("ai-map-table")).toBeVisible();
     await expect(page.getByTestId("ai-map-error")).toHaveCount(0);
-    await expect(page.getByTestId("ai-map-table").locator(".am-grp")).toHaveCount(body.groups.filter((g) => g.rows.length > 0).length);
+    await expect(page.getByTestId("ai-map-table").locator(".am-grp")).toHaveCount(body.groups.filter((g) => g.rows.length > 0 || g.error).length);
+    if (body.warnings > 0) await expect(page.getByTestId("ai-map-check").locator(".am-chk-h")).toContainText(`${body.warnings} 件`);
+    else await expect(page.getByTestId("ai-map-check")).toHaveCount(0);
     await expect(page.getByTestId("ai-map-places")).toHaveCount(body.places.length > 1 ? 1 : 0);
     // 行を 1 つ開いて、変える所が出る
     const first = page.getByTestId("ai-map-table").locator(".am-row:not([data-parent])").first();
@@ -427,3 +429,62 @@ test("早見表: 切の行は札だけ・盤の番号は出す分だけで 1 か
   await expect(page.getByTestId("ai-map-panel-sort_pc").locator(".am-hops li").filter({ hasText: "いま" })).toHaveCount(0);
   await shot(page, "off-next-away-1440-dark");
 });
+
+// 長い名前・候補 5 つ・動かない従う先・読めなかった行とまとまり
+const LONG = "とても長い名前の推論用ワークステーション";      // 20 字
+const HARD = {
+  places: [
+    { ...MAP.places[0], name: LONG },
+    { ...MAP.places[1], name: "控えの機械", state: "ready", note: "ゲーム中" },
+    ...MAP.places.slice(2, 6),
+    { id: "zen", name: "OpenCode Zen", type: "cloud", state: "ready", note: "", can_wake: false, role: null },
+  ],
+  warnings: 2, errors: ["クラウドの AI"],
+  groups: [
+    { id: "talk", label: "会話と開発", rows: [
+      row("unsure", "まだ確かめていない行", { mode: "auto", now: { model: G, place: "game", reason: "", ok: null } }),
+      row("five", "候補が 5 つ", { mode: "auto", now: now("gemma-4-26b-a4b-long-name", "local"), fallback: [fb(G, "pc"), fb(G, "game"), fb("a/b:free", "openrouter"), fb("Sonnet", "claude"), fb("GLM", "zen")], outside: "allowed" }),
+      row("lead", "会話", { chosen: m("GPT-5 Codex", "codex"), now: now(null, "codex", "Codex が入っていません"), warn: { kind: "other", text: "Codex が入っていません" } }),
+      row("follow", "題名", { mode: "inherit", inherit_from: "lead", now: { model: "GPT-5 Codex", place: "codex", reason: "会話が動かせません", ok: false } }),
+      row("broken", "読めない行", { error: "読めませんでした", warn: { kind: "other", text: "読めませんでした" } }),
+    ] },
+    { id: "news", label: "ニュース", rows: [], error: "読めませんでした" },
+  ],
+};
+for (const s of [{ w: 320, h: 568 }, { w: 390, h: 844 }, { w: 1440, h: 900 }]) {
+  test(`早見表 ${s.w}: 20 字の機械の名前と候補 5 つでもモデル名が残る・動かない従う先は塗らない・読めない所は「読めませんでした」`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    await openMap(page, { ...s, theme: "dark", expert: true, data: HARD });
+    const five = page.getByTestId("ai-map-row-five");
+    // モデル名に幅が残り、場所の名前は欄の中で省略される（下へ潜らない）
+    const box = async (sel: string) => (await five.locator(sel).first().boundingBox())!;
+    const md = await box(".am-md"), pn = await box(".am-now .am-pn"), cell = await box(".am-now");
+    expect(md.width).toBeGreaterThanOrEqual(56);
+    expect(pn.x + pn.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5);
+    expect(await five.locator(".am-now .am-pn").evaluate((e) => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === "ellipsis")).toBe(true);
+    await expect(five.locator(s.w < 768 ? ".am-next .am-g" : ".am-mx .am-g:not([data-k='now'])")).toHaveCount(5);
+    // 従う先が動かせない行: 塗らず破線
+    const follow = page.getByTestId("ai-map-row-follow");
+    await expect(follow.locator(".am-g[data-k='now']")).toHaveCount(0);
+    await expect(follow.locator(".am-now .am-g[data-k='held']")).toHaveCount(1);
+    // 札の補足は文字で読める
+    await expect(page.getByTestId("ai-map-place-pc")).toContainText("ゲーム中");
+    await page.getByTestId("ai-map-place-pc").click();
+    await expect(page.getByTestId("ai-map-filter-note")).toHaveText("ゲーム中");      // 長い補足は、選ぶと全部読める
+    await page.getByTestId("ai-map-place-pc").click();
+    // 読めなかった行・まとまり
+    await expect(page.getByTestId("ai-map-row-broken")).toContainText("読めませんでした");
+    await expect(page.getByTestId("ai-map-group-error-news")).toContainText("読めませんでした");
+    await expect(page.getByTestId("ai-map-errors")).toContainText("クラウドの AI");
+    await expect(page.getByTestId("ai-map-check").locator(".am-chk-h")).toContainText(`${HARD.warnings} 件`);      // 画面で数えた数と warnings が同じ
+    // まだ確かめていない（ok: null）: 塗りは普通、開いた行に書く
+    const unsure = page.getByTestId("ai-map-row-unsure");
+    await expect(unsure.locator(".am-now .am-g[data-k='now']")).toHaveCount(1);
+    await unsure.locator(".am-task").click();
+    await expect(page.getByTestId("ai-map-panel-unsure")).toContainText("まだ確かめていない");
+    await unsure.locator(".am-task").click();
+    await quality(page);
+    await shot(page, `hard-${s.w}-dark`);
+  });
+}

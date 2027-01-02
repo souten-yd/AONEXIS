@@ -105,11 +105,18 @@ def _load() -> dict:
     if not isinstance(data, dict):
         data = {}
     nodes = data.get("nodes")
-    data["nodes"] = [n for n in nodes if isinstance(n, dict) and n.get("id")] if isinstance(nodes, list) else []
+    data["nodes"] = [_shaped(n) for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str) and n["id"]] if isinstance(nodes, list) else []
     settings = data.get("settings")
     data["settings"] = settings if isinstance(settings, dict) else {}
     _cache = (str(path), mtime, copy.deepcopy(data))
     return data
+
+
+def _shaped(node: dict) -> dict:
+    """手で直した・途中で切れた登録でも、読む側が落ちない形にする（欠けた欄は、いちばん控えめな値）。"""
+    texts = {"name": node["id"], "base_url": "", "kind": "linux", "trust": "external"}
+    return {**node, **{key: node[key] if isinstance(node.get(key), str) and node[key] else value for key, value in texts.items()},
+            **({} if isinstance(node.get("models"), list) else {"models": []})}
 
 
 def _save(data: dict) -> None:

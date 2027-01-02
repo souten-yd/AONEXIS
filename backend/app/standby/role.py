@@ -54,7 +54,12 @@ def root(*parts: str) -> Path:
 
 
 def load() -> dict[str, Any]:
-    return {**DEFAULT, **keystore.read_json(path())}
+    """覚えている役。手で直して形の崩れた欄は、既定に戻して読む（起動と画面を止めない）。"""
+    state = {**DEFAULT, **keystore.read_json(path())}
+    for key in ("peer", "last_copy", "reverse", "settings"):
+        if not isinstance(state[key], dict):
+            state[key] = DEFAULT[key]
+    return state
 
 
 def update(**values: Any) -> dict[str, Any]:
