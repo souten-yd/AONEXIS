@@ -114,6 +114,11 @@ START_GRACE = 120       # 「開始待ち」を書いてから仕事が登録さ
 _lost_lock = threading.Lock()
 
 
+def going() -> bool:
+    """本体の更新か、前の版へ戻す仕事が、予定か実行中か。仕事が消えていれば偽（_saved_state が失敗へ直す）。"""
+    return _saved_state().get("phase") in ("scheduled", "running")
+
+
 def _in_progress(state: dict) -> bool:
     phase = state.get("phase")
     return phase == "running" or (phase == "scheduled" and time.time() - float(state.get("started_at") or 0) > START_GRACE)

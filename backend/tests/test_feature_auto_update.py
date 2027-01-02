@@ -24,7 +24,12 @@ def env(monkeypatch, tmp_path):
     from app.maintenance import auto_update as core, self_update
 
     monkeypatch.setattr(core, "busy_reasons", lambda: list(busy))
+    from app.models_mgmt import node_status
+
+    monkeypatch.setattr(node_status, "lent_out", lambda: [])
     monkeypatch.setattr(self_update, "_saved_state", lambda: {})
+    monkeypatch.setattr(auto_update, "_awake_since", None)
+    monkeypatch.setattr(auto_update, "_free_since", None)
     return {"started": started, "busy": busy}
 
 
@@ -56,6 +61,104 @@ def test_waits_while_in_use(env):
     assert not asyncio.run(auto_update.tick(at("03:05")))
     env["busy"].clear()
     assert asyncio.run(auto_update.tick(at("05:40"))), "空いたら同じ日のうちに走る"
+
+
+class Night:
+    """見張りの繰り返しを、試験の時計で回す。plan は 1 分ごとに呼ばれ、眠っていた秒を返せる。"""
+
+    def __init__(self, monkeypatch, hhmm: str) -> None:
+        self.now, self.mono, self.minute = at(hhmm).timestamp(), 1000.0, 0
+        self.patch = monkeypatch
+        only_in(monkeypatch, auto_update, "time", time=lambda: self.now, monotonic=lambda: self.mono)
+        clock = self
+
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.fromtimestamp(clock.now, tz)
+
+        monkeypatch.setattr(auto_update, "datetime", Clock)
+
+    def said(self) -> str:
+        return auto_update.awaited(datetime.fromtimestamp(self.now))
+
+    def run(self, minutes: int, plan=lambda minute: 0) -> None:
+        end = self.minute + minutes
+
+        async def sleep(seconds):
+            if self.minute >= end:
+                raise asyncio.CancelledError
+            self.minute += 1
+            self.mono += seconds                                     # 眠っている間、monotonic は進まない
+            self.now += seconds + (plan(self.minute) or 0)
+
+        only_in(self.patch, auto_update, "asyncio", sleep=sleep)
+        with contextlib.suppress(asyncio.CancelledError):
+            asyncio.run(auto_update.feature_auto_update_loop())
+
+
+def test_a_machine_is_kept_awake_shortly_before_the_update(env, monkeypatch):
+    """目的: 決めた時刻の直前に眠らせない。評価: 10 分前からだけ理由が出る。切・済んだ日・見張りの無い起動では出ない。日をまたぐ時刻でも同じ。
+    対象: file:backend/app/features/auto_update.py（awaited）。根拠: 2027-01-02 の通しの試しで、10 分後に更新がある機械が自動で眠った。"""
+    auto_update.save_settings({"enabled": True, "time": "18:00"})
+    assert auto_update.awaited(at("17:55")) == ""
+    monkeypatch.setattr(auto_update, "_awake_since", 0.0)
+    assert auto_update.awaited(at("17:49")) == "" and "もうすぐ予約がある" in auto_update.awaited(at("17:50"))
+    auto_update.save_settings({"time": "00:05"})
+    auto_update._write(auto_update._state_path(), {"scheduled_date": "2026-11-20"})
+    assert "7 分後" in auto_update.awaited(at("23:58")) and auto_update.awaited(at("00:01")) == ""
+    auto_update.save_settings({"enabled": False})
+    assert auto_update.awaited(at("23:58")) == ""
+
+
+def test_an_update_missed_in_sleep_waits_for_the_work_the_machine_was_woken_for(env, monkeypatch):
+    """目的: 時刻を眠って過ぎた機械が仕事のために起こされても、すぐには更新しない。起きて 10 分たち、任された仕事も済んでから始め、始まるまで眠らせない。
+    評価: 17:00 に起動し、17:03 から 19:00 まで眠る。起きた直後・仕事の間・仕事の後に、始めた回数と眠らせない理由を見る。
+    対象: file:backend/app/features/auto_update.py, file:backend/app/models_mgmt/node_status.py（lent_out）。根拠: 2027-01-02 の通しの試し。起きて 1 分以内に更新の判断が走った。"""
+    from app.models_mgmt import node_status
+
+    work: list[str] = []
+    monkeypatch.setattr(node_status, "lent_out", lambda: list(work))
+    auto_update.save_settings({"enabled": True, "time": "18:00"})
+    night = Night(monkeypatch, "17:00")
+    seen = {}
+
+    def plan(minute):
+        seen[minute] = (len(env["started"]), bool(night.said()))
+        if minute == 8:
+            work.append("任された仕事 1 件")
+        if minute == 40:
+            work.clear()
+        return 7000 if minute == 3 else 0
+
+    night.run(45, plan)
+    assert seen[3] == (0, False)
+    assert seen[5] == (0, True) and seen[7] == (0, True)             # 起きた直後。始めず、眠らせない
+    assert seen[39][0] == 0                                          # 仕事の間
+    assert env["started"] == ["schedule"] and seen[42][0] == 1 and seen[44] == (1, False)
+
+
+def test_an_update_that_cannot_start_does_not_keep_the_machine_awake(env, monkeypatch):
+    """目的: 更新が始められないまま、機械がいつまでも眠れなくならない。始めて失敗した分は、その日はもう待たない。
+    評価: 判断が毎回失敗する形と、本体の更新が「実行中」のままの形で、理由が 15 分で消えることを見る。対象: awaited・feature_auto_update_loop。根拠: 同上。"""
+    from app.maintenance import self_update
+    from app.models_mgmt import node_status
+
+    def broken():
+        raise RuntimeError("確かめられない")
+
+    auto_update.save_settings({"enabled": True, "time": "18:00"})
+    for name, module, value in (("lent_out", node_status, broken), ("_saved_state", self_update, lambda: {"phase": "running"})):
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, value)
+            patch.setattr(auto_update, "_free_since", None)
+            night = Night(patch, "18:30")
+            night.run(5)
+            assert night.said()
+            night.minute = 0
+            held = []
+            night.run(25, lambda _minute: held.append(bool(night.said())))      # noqa: B023
+            assert held[0] and not held[-1] and not env["started"]
 
 
 def test_updates_only_managed_healthy_features_and_keeps_going(monkeypatch, env):
