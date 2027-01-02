@@ -18,12 +18,13 @@ export const snapshot = () => ({
 
 const LONG_TELOP = "とても長い 1 本目の見出しで、狭い画面では収まらず右から左へ流れていく必要がある文章です。さらにもう少しだけ長くして確実にはみ出させます。";
 
-export type BoardState = "busy" | "quiet" | "down" | "single" | "idle" | "one";
+export type BoardState = "busy" | "quiet" | "down" | "single" | "idle" | "one" | "rest" | "lost";
 export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean; longTelop?: boolean; board?: BoardState; appsOk?: boolean;
   /** 読めずに抜けた区画・前の値を返した区画（と、その値の時刻からの分）・機械の台数（2・4・5）・20 字の名前 */
   errors?: string[]; stale?: string[]; staleMin?: Record<string, number>; machines?: number; longName?: boolean }
 
-/** 盤の区画（machines・work）の作り物。idle = 作業が 1 つも無い（控えは端末の作業で動いていて、ゲーム用は電源が切れている）、one = 作業が 1 件だけ。忙しい（3 台・4 つに枝分かれ）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ。 */
+/** 盤の区画（machines・work）の作り物。idle = 作業が 1 つも無い（控えは端末の作業で動いていて、ゲーム用は電源が切れている）、one = 作業が 1 件だけ。忙しい（3 台・4 つに枝分かれ）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ。
+ *  rest = 推論 PC は休ませてあり、開いていた CLI などが「最後に見た様子」で残る。lost = 動いている途中で、推論 PC が応答しなくなった。 */
 export function boardSections(state: BoardState) {
   const now = Math.floor(Date.now() / 1000);
   const ago = (m: number) => now - m * 60;
@@ -55,6 +56,19 @@ export function boardSections(state: BoardState) {
       { ...part("w-fix", "設定画面の不具合を直す", "local", 12, null, { progress: { done: 0, total: 2, text: "" } }), kind: "code", to: "/code?id=w-fix", branch: { repo: "app", name: "fix/settings", base: "main", changes: 4 },
         parts: [part("d-a", "原因を直す", "local", 10, null, { branch: { name: "fix/settings" }, progress: { done: 2, total: 5, text: "" } }), part("d-b", "手順を書き直す", "local", 6, null, { status: "queued", progress: { done: null, total: null, text: "順番待ち" } })] },
       { ...part("w-chat", "献立を考える", "local", 4, null, { progress: { done: null, total: null, text: "返事を書いています" } }), kind: "chat", to: "/assistant?c=2", parts: [] }] } };
+  }
+  if (state === "rest" || state === "lost") {
+    const far = (id: string, title: string, start: number, extra = {}) => ({ ...part(`pc:${id}`, title, "pc", start, null, { model: null, seen_at: ago(38) - 20, ...extra }), kind: "code", to: `/terminal?on=pc&session=${id}`, parts: [] });
+    const pcRow = { ...pc, gpu: null, memory: null, cpu: null, models: [], slots: { total: 0, busy: 0 }, uses: [], can_wake: true };
+    return { machines: { standby, items: [{ ...mac, slots: { total: 4, busy: 1 }, uses: ["会話"] },
+      state === "rest" ? { ...pcRow, state: "asleep", rest: "resting", rest_text: "休んでいます", reason: "休んでいます", since: ago(38) } : { ...pcRow, state: "asleep", rest: "silent", rest_text: "応答がありません（休んでいるか、電源が切れています）", reason: "電源と回線を確かめてください", since: null },
+      { ...game, state: "ready", gpu: { ...game.gpu, busy: 0, vram_used_mb: 1024 }, memory: gb(6, 32), models: [], slots: { total: 1, busy: 0 }, uses: [] }] },
+    work: { running: 1, waiting: 0, items: [
+      { ...part("w-chat", "旅行の計画を相談", "local", 9, null, { progress: { done: null, total: null, text: "返事を書いています" } }), kind: "chat", to: "/assistant?c=1", parts: [] },
+      { ...part("terminal:aaaaaaaa", "claude（notes）", "local", 90, null, { status: "idle", model: null, branch: { repo: "notes", name: "main" } }), kind: "code", to: "/terminal?session=aaaaaaaa", parts: [] },
+      state === "rest" ? far("bbbbbbbb", "claude（app）", 260, { status: "idle", branch: { repo: "app", name: "feat/search" } }) : far("bbbbbbbb", "make（app）", 52),
+      far("cccccccc", "codex（とても長い名前のプロジェクトのフォルダー）", 300, { status: "idle" }),
+      { ...part("pc:terminal:dddddddd", "opencode（tools）", "pc", 500, 30, { status: "gone", model: null, progress: { done: null, total: null, text: "終わりを確かめられません" } }), kind: "code", to: "/files?on=pc", parts: [] }] } };
   }
   if (state === "idle" || state === "one") {
     return { machines: { standby, items: [{ ...mac, state: "ready", slots: { total: 4, busy: 0 }, uses: [] },

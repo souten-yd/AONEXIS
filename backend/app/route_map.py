@@ -430,7 +430,7 @@ ROUTES: tuple[Route, ...] = (
     Route("desk-far", "backend", "inference_nodes", "egress",
           "ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面で使う: /api/v1/at/<機械>/<相手の道> を、相手の画面の API へ渡し、答えを流す（WebSocket も。約束は docs/one-desk.md）",
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
-          _o("addons/at.py", "addons/desk.py", "addons/screen.py", "addons/remote.py", "addons/remote_run.py", "http_body.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
+          _o("addons/at.py", "addons/desk.py", "addons/desk_seen.py", "addons/screen.py", "addons/remote.py", "addons/remote_run.py", "http_body.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
           "手元で使えるのは settings.manage だけ。宛先は {ノードの base_url}/lend/desk/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元の Cookie・鍵は送らない。監査は相手の側に残る。"
           "相手の答えは信じない: 見出しは許した物だけを組み直し、HTML・SVG・分からない種類は sandbox（304 でも外れない）、転送は GET・HEAD で同じ機械の口の下だけ、溜めて読む物は 8 MiB まで、WebSocket の 1 行は 16 MiB までで、少しずつ届く長い行を探し直さない。相手の AONEXIS 自身の 401 は 403 に替え、相手で動く Web アプリ自身の 401 は印（X-Control-Deck-App）で見分けてそのまま返すが、WWW-Authenticate は通さない（手元の名前で資格情報を尋ねる窓を出させない）。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
           "寝ている機械は起こさず、理由を返す。版が違う機械とは使わない。"
@@ -474,7 +474,7 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/desk.py", "addons/desk_started.py", "addons/desk_marks.py", "addons/desk_grants.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
           "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「画面をそのまま使わせる」（desk。既定は切）を選んだ相手だけ。端末と CLI は、別に選ぶ許可（shell。既定は切）も要る。通す道と、行ごとの許可の種類は desk.ROUTES の表が全部で、設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデルは入れない。"
           "同じプロセスのアプリを、許可した管理者として呼ぶ。だれとして動くかは scope の印だけで渡し、外からの要求では作れない。ファイルの置き場と見せない場所は、この機械の Files の決まりのまま。鍵つきの会話・守る資料のチームは、一覧から除き、id で呼ばれても断る。"
-          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。変更は、本文が届き終わってから許可を確かめ直して渡す。取り消すと、流れている答えと WebSocket を切り、相手が始めた端末・実行・返事・送信待ちの発言・仕事も止める（監査 desk.stop）。返事は頼まれた返事の番号で覚え、持ち主が同じ会話で待っている返事と、持ち主がもう動かしている物（already_running）は止めない。使っている間と、その後 10 分は、自動で眠らない。"
+          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。変更は、本文が届き終わってから許可を確かめ直して渡す。取り消すと、流れている答えと WebSocket を切り、相手が始めた端末・実行・返事・送信待ちの発言・仕事も止める（監査 desk.stop）。返事は頼まれた返事の番号で覚え、持ち主が同じ会話で待っている返事と、持ち主がもう動かしている物（already_running）は止めない。使っている間と、その後 10 分は、自動で眠らない。作業の名前と様子だけの一覧（/work）は、健康確認のたびに読まれるので、使用中に数えず監査にも書かない。会話・Job の題と画面の文字は入れない。"
           "貸している Add-on の画面（addon-frame/…）も道の 1 つで、貸した Add-on だけ。借りている物の画面は出さない（又貸しをしない）。画面で選んだファイルと書き出し先は、この機械が決めた箱（data/addon-lending/screens/<借り手>/<箱>。/llm/v1/lend/desk/grants）にだけ作り、"
           "許可を取り消すと全部消し、残った箱も 3 日で消す（監査 desk.grant）"),
     Route("work-box", "backend", "workdir", "subprocess",

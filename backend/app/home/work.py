@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 from app.home.branches import Reader
 from app.models_mgmt import nodes
 from app.models_mgmt.nodes import LOCAL_ID
@@ -27,7 +29,8 @@ TITLE_MAX, TEXT_MAX = 120, 120
 NO_HANDS = "引き継ぐ担い手がありません"
 SECRET = "秘密の会話"
 ASKS = ("許可を待っています", "答えを待っています")
-ORDER = {"running": 0, "waiting": 1, "queued": 2, "idle": 3, "failed": 4, "done": 5}          # idle = 開いたままで、次のひとことを待っている CLI（答えの要る waiting とは別）
+ORDER = {"running": 0, "waiting": 1, "queued": 2, "idle": 3, "failed": 4, "done": 5, "gone": 5}          # idle = 開いたままで、次のひとことを待っている CLI（答えの要る waiting とは別）、gone = ほかの機械で、見ていない間に終わった物
+OVER = ("done", "failed", "gone")
 JOB_STATUS = {"running": "running", "queued": "queued", "succeeded": "done", "failed": "failed", "interrupted": "failed"}          # 取り消した物は出さない
 TASK_STATUS = {"doing": "running", "todo": "queued", "rejected": "queued", "review": "waiting", "blocked": "waiting", "done": "done"}
 UNIT_STATUS = {"waiting": "queued", "preparing": "running", "running": "running", "passed": "done", "failed": "failed", "error": "failed"}
@@ -456,7 +459,20 @@ def _terminals(look: _Look) -> list[tuple[dict[str, Any], None]]:
     return out
 
 
-SOURCES = (_jobs, _teams, _runs, _lent, _projects, _workflows, _terminals)
+def _far(look: _Look) -> list[tuple[dict[str, Any], None]]:
+    """ほかの機械の作業（覚えてある物だけ。聞きに行かない）。seen_at があれば、いまの様子ではなく、最後に見た様子。"""
+    from app.addons import desk_seen
+
+    return [({**_item(row["id"], row["kind"], row["title"], row["status"], row["to"], machine=row["machine"], started=row["started_at"], finished=row["finished_at"], branch=row["branch"], progress=row["progress"]),
+              "seen_at": row["seen_at"]}, None) for row in (desk_seen.rows() if look.admin else [])]
+
+
+SOURCES = (_jobs, _teams, _runs, _lent, _projects, _workflows, _terminals, _far)
+
+
+def _order(row: dict[str, Any]) -> tuple[bool, int, float]:
+    """並べる順。最後に見た様子は、いまの物の後ろ。"""
+    return bool(row.get("seen_at")), ORDER[row["status"]], -(row["started_at"] or 0)
 
 
 def collect(user_id: int, *, admin: bool) -> dict[str, Any]:
@@ -466,10 +482,10 @@ def collect(user_id: int, *, admin: bool) -> dict[str, Any]:
             found += source(look)
         except Exception:  # noqa: BLE001 - 1 つの元が読めなくても、ほかの作業は見せる
             logger.warning("作業の一覧の元を読めません: %s", source.__name__, exc_info=True)
-    going = [pair for pair in found if pair[0]["status"] not in ("done", "failed")]
-    ended = sorted((pair for pair in found if pair[0]["status"] in ("done", "failed")), key=lambda pair: -(pair[0]["finished_at"] or 0))
-    ended = [pair for pair in ended if look.now - (pair[0]["finished_at"] or 0) <= RECENT_S][:RECENT_MAX] if any(pair[0]["status"] != "idle" for pair in going) else ended[:DAY_MAX]
-    going.sort(key=lambda pair: (ORDER[pair[0]["status"]], -(pair[0]["started_at"] or 0)))
+    going = [pair for pair in found if pair[0]["status"] not in OVER]
+    ended = sorted((pair for pair in found if pair[0]["status"] in OVER), key=lambda pair: -(pair[0]["finished_at"] or 0))
+    ended = [pair for pair in ended if look.now - (pair[0]["finished_at"] or 0) <= RECENT_S][:RECENT_MAX] if any(pair[0]["status"] != "idle" and not pair[0].get("seen_at") for pair in going) else ended[:DAY_MAX]
+    going.sort(key=lambda pair: _order(pair[0]))
     rows = []
     for base, detail in [*going[:ITEMS_MAX], *ended]:
         try:
@@ -477,9 +493,66 @@ def collect(user_id: int, *, admin: bool) -> dict[str, Any]:
         except Exception:  # noqa: BLE001 - 形の壊れた記録 1 つで、全部を消さない。題は、秘密かどうかが分からないので出さない
             logger.warning("作業の中身を読めません: %s", base["id"], exc_info=True)
             rows.append({**base, "title": "作業", "progress": None})
-    live = [row for row in rows if row["status"] not in ("done", "failed")]
-    live.sort(key=lambda row: (ORDER[row["status"]], -(row["started_at"] or 0)))           # 会話は、読んで初めて「待っている」と分かる
-    counted = [row["status"] for row in (*live, *(pair[0] for pair in going[ITEMS_MAX:]))]
+    live = [row for row in rows if row["status"] not in OVER]
+    live.sort(key=_order)           # 会話は、読んで初めて「待っている」と分かる
+    counted = [row["status"] for row in (*live, *(pair[0] for pair in going[ITEMS_MAX:])) if not row.get("seen_at")]
     talking = {row["to"] for row in live if row["kind"] in ("chat", "code")}
-    return {"items": [*live, *(row for row in rows if row["status"] in ("done", "failed") and row["to"] not in talking)],
+    return {"items": [*live, *(row for row in rows if row["status"] in OVER and row["to"] not in talking)],
             "running": counted.count("running"), "waiting": counted.count("waiting") + counted.count("queued")}
+
+
+# ---------------------------------------------------------------- ほかの機械へ渡す一覧（addons/desk.py の /work。受け取るのは addons/desk_seen.py）
+WORDS = {"chat": "会話", "code": "コードの作業", "command": "実行", "terminal": "端末", "tool": "作業"}
+JOB_WORDS = {"opencode.": WORDS["code"], "files.": "ファイルの作業", "work.run": "コマンドの実行"}
+NAMES_KEEP_S, NAMES_MAX = 3600.0, 500
+_names: dict[tuple[str, ...], tuple[float, bool]] = {}
+
+
+def _sayable(*names: str) -> bool:
+    """フォルダーと枝の名前に、秘密らしい値・守る資料が入っていないか（掲示板へ書く時と同じ確かめ。確かめられなければ、入っているとみなす）。"""
+    from app.board import guard
+
+    at, fine = _names.get(names, (-NAMES_KEEP_S, False))
+    if time.monotonic() - at < NAMES_KEEP_S:
+        return fine
+    try:
+        guard.check_secret(list(names))
+        guard.check_content_sync(list(names))
+        fine = True
+    except guard.Refused:
+        fine = False
+    if len(_names) >= NAMES_MAX:
+        _names.clear()
+    _names[names] = time.monotonic(), fine
+    return fine
+
+
+def brief(user_id: int, *, admin: bool, shell: bool, shown: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+    """この機械の作業の、名前と様子だけ。会話の題・Job の題・進みの文・聞かれている事は渡さない。端末は shell の許可がある時だけ。shown は、見せてよい仕事か。
+    チームとワークフローは、守る資料を扱うことがあるので渡さない。"""
+    look, out = _Look(user_id, admin), []
+
+    def add(row: dict[str, Any], title: str, ref: str = "", plain: str = "") -> None:
+        branch = row["branch"] and {"repo": str(row["branch"].get("repo") or ""), "name": str(row["branch"]["name"])}
+        if not _sayable(title, *(branch or {}).values()):
+            title, branch = plain or WORDS[row["kind"]], None
+        out.append({**{name: row[name] for name in ("id", "kind", "status", "started_at", "finished_at")}, "title": title, "ref": ref, "branch": branch, "limited": False})
+
+    for job in _shown_jobs(look):
+        if job.status not in ("queued", "running") and look.now - float(job.finished_at or 0) > RECENT_S or not shown({"id": job.id, "kind": job.kind}):
+            continue
+        row = _job_item(look, job)
+        if job.kind == "chat.completion":
+            row = _chat(look, job, row)
+            add(row, WORDS[row["kind"]], row["to"].partition("?conversation=")[2])
+        else:
+            add(row, next(word for head, word in JOB_WORDS.items() if job.kind.startswith(head)))
+    for row, _detail in _projects(look):
+        project, _, run = row["to"].removeprefix("/project-lab?project=").rpartition("&run=")
+        add(row, f"{project} の実行", f"{project}/{run}")
+    for row, _detail in _terminals(look) if shell else ():
+        add(row, row["title"], row["id"].removeprefix("terminal:"), "AI の CLI" if row["kind"] == "code" else "")
+        out[-1]["limited"] = row["progress"] is not None
+    live = sorted((row for row in out if row["status"] not in OVER), key=_order)
+    over = sorted((row for row in out if row["status"] in OVER), key=lambda row: -(row["finished_at"] or 0))
+    return {"boot": int(psutil.boot_time()), "rows": [*live[:ITEMS_MAX - RECENT_MAX], *over[:RECENT_MAX]]}

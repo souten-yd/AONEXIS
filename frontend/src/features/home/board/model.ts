@@ -1,10 +1,10 @@
 /** ホームの盤の元（docs/design-home-three-machines.md）。要約の machines・work を、機械の列と行と時間の並びへ直す。
  *  ここは純粋な関数だけ（画面・取得・時計に触らない）。試験は model.test.mjs。機械の様子の言葉は、様子の表（features/machines/mood.ts）から。 */
-import { MOOD, moodOf, moodSentence, type Rest } from "../../machines/mood.ts";
+import { agoWords, MOOD, moodOf, moodSentence, type Rest } from "../../machines/mood.ts";
 
 export type MachineState = "ready" | "working" | "gaming" | "asleep" | "waking" | "unreachable" | "off";
-/** idle = 開いたままで、次のひとことを待っている CLI（答えの要る質問 waiting とは別。進行中にも数えない） */
-export type WorkStatus = "running" | "queued" | "waiting" | "idle" | "done" | "failed";
+/** idle = 開いたままで、次のひとことを待っている CLI（答えの要る質問 waiting とは別。進行中にも数えない）。gone = ほかの機械で、見ていない間に終わった物 */
+export type WorkStatus = "running" | "queued" | "waiting" | "idle" | "done" | "failed" | "gone";
 
 export interface HomeMachine {
   id: string; name: string; here: boolean;
@@ -38,13 +38,18 @@ export interface HomeWork extends HomeWorkPart {
   parts: HomeWorkPart[];
   /** 分かれた仕事の全部の数（parts は最大 24 件） */
   parts_total?: number;
+  /** ほかの機械の、いまの様子ではない行: 最後に見た時刻（秒）。status は、その時の様子 */
+  seen_at?: number | null;
 }
 export interface HomeMachines { items: HomeMachine[]; standby: HomeStandby | null }
 export interface HomeWorkSection { items: HomeWork[]; running: number; waiting: number }
 
 /** 盤の 1 行（幹・枝・ひとりの作業）。 */
 export interface Track {
-  id: string; work: string; kind: string; title: string; status: WorkStatus; machine: string; model: string | null;
+  id: string; work: string; kind: string; title: string;
+  /** seen = いまの様子が分からず、最後に見た様子（was）だけがある。進行中・質問・順番待ちのどれにも数えない */
+  status: WorkStatus | "seen"; was: WorkStatus; seenAt: number | null; /** seen の時の、機械の様子の言葉 */ rest: string;
+  machine: string; model: string | null;
   branch: HomeBranch | null; progress: HomeProgress | null; to: string; ask: string | null; via: string | null;
   /** 盤に出していない枝の数（幹だけ） */
   more: number;
@@ -59,12 +64,18 @@ export interface Track {
 export interface Lane { machine: HomeMachine; slot: number; tracks: string[] }
 export interface Board { lanes: Lane[]; tracks: Record<string, Track>; works: { id: string; parts: string[] }[]; columns: number; oldest: number | null; active: boolean }
 
-const ACTIVE: WorkStatus[] = ["running", "queued", "waiting"];
-export const isActive = (status: WorkStatus) => ACTIVE.includes(status);
-const ended = (status: WorkStatus) => status === "done" || status === "failed";
+const ACTIVE: string[] = ["running", "queued", "waiting"];
+export const isActive = (status: Track["status"]) => ACTIVE.includes(status);
+const ended = (status: WorkStatus) => status === "done" || status === "failed" || status === "gone";
+const STOPPED = "止まったかもしれません";
+/** 最後に見た様子の前に添える、機械の様子。動いていた物が、休ませた記録の無いまま応答しなくなったら、止まったかもしれないと言う。 */
+function restWords(m: HomeMachine | undefined, was: WorkStatus): string {
+  const mood = m ? moodOf(m.state, m.rest) : "silent";
+  return was === "running" && (mood === "silent" || mood === "unreachable") ? STOPPED : mood === "gaming" ? "" : MOOD[mood].word;
+}
 
 /** 行を作る。始まりの時刻が無い枝は、幹の始まりのすぐ後（並び順）に置く。知らない機械の行は、幹の機械（無ければ先頭）へ寄せる。 */
-function toTracks(work: HomeWork[], known: Set<string>, first: string, now: number): { tracks: Record<string, Track>; works: Board["works"] } {
+function toTracks(work: HomeWork[], known: Map<string, HomeMachine>, first: string, now: number): { tracks: Record<string, Track>; works: Board["works"] } {
   const tracks: Record<string, Track> = {};
   const works: Board["works"] = [];
   work.forEach((w, wi) => {
@@ -73,7 +84,7 @@ function toTracks(work: HomeWork[], known: Set<string>, first: string, now: numb
     const wStart = w.started_at ?? now - (work.length - wi);
     const wEnd = ended(w.status) ? w.finished_at ?? now : null;
     const parts = (w.parts ?? []).filter((p) => !tracks[p.id] && p.id !== w.id);
-    tracks[w.id] = { id: w.id, work: w.id, kind: w.kind, title: w.title, status: w.status, machine: wm, model: w.model ?? null, branch: w.branch ?? null, progress: w.progress ?? null,
+    tracks[w.id] = { id: w.id, work: w.id, kind: w.kind, title: w.title, status: w.seen_at ? "seen" : w.status, was: w.status, seenAt: w.seen_at ?? null, rest: w.seen_at ? restWords(known.get(w.machine), w.status) : "", machine: wm, model: w.model ?? null, branch: w.branch ?? null, progress: w.progress ?? null,
       to: w.to || "/", ask: w.ask ?? null, via: w.via ?? null, placed: known.has(w.machine), more: Math.max(0, (w.parts_total ?? 0) - (w.parts?.length ?? 0)), trunk: parts.length > 0, part: false, solo: parts.length === 0, start: wStart, end: wEnd, col: 0, endCol: null };
     const ids: string[] = [];
     parts.forEach((p, pi) => {
@@ -81,7 +92,7 @@ function toTracks(work: HomeWork[], known: Set<string>, first: string, now: numb
       const start = Math.max(wStart + 1e-3 * (pi + 1), p.started_at ?? 0);
       let end = ended(p.status) ? p.finished_at ?? wEnd ?? now : null;
       if (end != null) end = Math.max(start + 1e-3, wEnd != null ? Math.min(end, wEnd - 1e-3 * (parts.length - pi)) : end);
-      tracks[p.id] = { id: p.id, work: w.id, kind: "part", title: p.title, status: p.status, machine: known.has(p.machine) ? p.machine : wm, model: p.model ?? null, branch: p.branch ?? null,
+      tracks[p.id] = { id: p.id, work: w.id, kind: "part", title: p.title, status: p.status, was: p.status, seenAt: null, rest: "", machine: known.has(p.machine) ? p.machine : wm, model: p.model ?? null, branch: p.branch ?? null,
         progress: p.progress ?? null, to: p.to || w.to || "/", ask: p.ask ?? null, via: p.via ?? null, placed: known.has(p.machine) || (!p.machine && known.has(w.machine)), more: 0, trunk: false, part: true, solo: false, start, end, col: 0, endCol: null };
       ids.push(p.id);
     });
@@ -127,12 +138,12 @@ function indexColumns(list: Track[]): number[] {
 }
 
 /** 作業が多い時に、機械ごとに出す行を cap までに絞った盤（元の盤は変えない）。hidden は機械ごとの隠した数。
- *  隠す順は、終わった物 → 返事待ちの CLI → 順番待ち → 進行中 → 失敗。幹と質問待ちは隠さない（線の元と、答えを待っている物）。open の機械は絞らない。
+ *  隠す順は、終わった物 → 返事待ちの CLI・最後に見た様子 → 順番待ち → 進行中 → 失敗。幹と質問待ちは隠さない（線の元と、答えを待っている物）。open の機械は絞らない。
  *  失敗は最後まで残す。それでも隠れた時は failed に数を入れる（「ほか 16（失敗 2）」）。 */
 export function capBoard(board: Board, cap: number, open: ReadonlySet<string> = new Set()): { board: Board; hidden: Record<string, number>; failed: Record<string, number> } {
   const hidden: Record<string, number> = {}, failed: Record<string, number> = {};
   const drop = new Set<string>();
-  const rank = (t: Track) => (t.status === "done" ? 0 : t.status === "idle" ? 1 : t.status === "queued" ? 2 : t.status === "failed" ? 4 : 3);
+  const rank = (t: Track) => (t.status === "done" || t.status === "gone" ? 0 : t.status === "idle" || t.status === "seen" ? 1 : t.status === "queued" ? 2 : t.status === "failed" ? 4 : 3);
   for (const lane of board.lanes) {
     const over = lane.tracks.length - cap;
     if (over <= 0 || open.has(lane.machine.id)) continue;
@@ -150,11 +161,11 @@ export function capBoard(board: Board, cap: number, open: ReadonlySet<string> = 
 }
 
 /** スマホの 1 画面（Dense.tsx）に出す行を n 本に絞る。並びは盤と同じ（幹 → その枝）で、残す物だけを選ぶ。
- *  残す順は、質問待ち → 失敗 → 進行中の幹・ひとりの作業 → 進行中の枝 → 順番待ち → 返事待ちの CLI → 終わった物。hidden は隠した数、failed はそのうちの失敗。 */
+ *  残す順は、質問待ち → 失敗 → 進行中の幹・ひとりの作業 → 進行中の枝 → 順番待ち → 返事待ちの CLI・最後に見た様子 → 終わった物。hidden は隠した数、failed はそのうちの失敗。 */
 export function pickRows(board: Board, n: number): { ids: string[]; hidden: number; failed: number } {
   const all = board.works.flatMap((w) => [w.id, ...w.parts]);
   if (all.length <= n) return { ids: all, hidden: 0, failed: 0 };
-  const rank = (t: Track) => (t.status === "waiting" ? 0 : t.status === "failed" ? 1 : t.status === "running" ? (t.part ? 3 : 2) : t.status === "queued" ? 4 : t.status === "idle" ? 5 : 6);
+  const rank = (t: Track) => (t.status === "waiting" ? 0 : t.status === "failed" ? 1 : t.status === "running" ? (t.part ? 3 : 2) : t.status === "queued" ? 4 : t.status === "idle" || t.status === "seen" ? 5 : 6);
   const keep = new Set(all.map((id, i) => ({ id, i, r: rank(board.tracks[id]) })).sort((a, b) => a.r - b.r || a.i - b.i).slice(0, Math.max(0, n)).map((x) => x.id));
   const gone = all.filter((id) => !keep.has(id));
   return { ids: all.filter((id) => keep.has(id)), hidden: gone.length, failed: gone.filter((id) => board.tracks[id].status === "failed").length };
@@ -162,7 +173,7 @@ export function pickRows(board: Board, n: number): { ids: string[]; hidden: numb
 
 /** 機械と作業から盤を作る。横は時刻に比べず、出来事の順番（始まり・終わり）で並べる。 */
 export function buildBoard(machines: HomeMachine[], work: HomeWork[], slots: Record<string, number>, now: number): Board {
-  const known = new Set(machines.map((m) => m.id));
+  const known = new Map(machines.map((m) => [m.id, m]));
   const first = machines.find((m) => m.here)?.id ?? machines[0]?.id ?? "";
   const { tracks, works } = toTracks(work, known, first, now);
   const list = Object.values(tracks);
@@ -219,7 +230,8 @@ export function trackMeta(t: Track, now: number, machine = ""): { machine: strin
   if (t.via) machine = t.via;      // 機械の外で動く物は、機械の名前の代わりにその名前
   const ago = agoText(Math.min(t.end ?? now, now), now), end = (word: string) => (ago === "たった今" ? `たった今、${word}` : `${ago}に${word}`);
   const opened = agoText(t.start, now);
-  const tail = t.status === "done" ? end(t.part ? "合流" : "完了")
+  const tail = t.seenAt != null ? [t.rest, `${agoWords(now - t.seenAt)}${t.rest === STOPPED ? "" : "の様子"}`].filter(Boolean).join("・") : t.status === "gone" ? [t.progress?.text, ago].filter(Boolean).join("・")
+    : t.status === "done" ? end(t.part ? "合流" : "完了")
     : t.status === "failed" ? end("失敗") : t.progress?.text ? t.progress.text : t.status === "queued" ? "順番待ち" : t.status === "idle" ? opened === "たった今" ? "たった今、開きました" : `${opened}に開きました` : spanText(now - t.start);
   return { machine, model: t.model ?? "", branch: t.branch?.name ?? "", tail: t.more ? `${tail}　ほか ${t.more}` : tail };
 }
@@ -238,8 +250,10 @@ export interface LeadView {
 }
 export interface LeadNotice { title: string; to: string; act: string; key?: string }
 
-/** 動いている作業を持つ機械の id（心配の判断に使う。機械が未定の行は手元に寄せてある）。 */
-export const busyMachines = (board: Board) => new Set(Object.values(board.tracks).filter((t) => isActive(t.status)).map((t) => t.machine));
+/** 最後に見た時は動いていた行。 */
+const wasRunning = (t: Track) => t.status === "seen" && t.was === "running";
+/** 動いている作業を持つ機械の id（心配の判断に使う。最後に見た時に動いていた物も入れる。機械が未定の行は手元に寄せてある）。 */
+export const busyMachines = (board: Board) => new Set(Object.values(board.tracks).filter((t) => isActive(t.status) || wasRunning(t)).map((t) => t.machine));
 /** 実行中で、機械の中で動いていて、どの機械か分かっている作業の機械（「m 台で」の数）。外の AI・未定・知らない機械は数えない。 */
 export const runningMachines = (board: Board) => new Set(Object.values(board.tracks).filter((t) => t.status === "running" && !t.via && t.placed).map((t) => t.machine));
 /** 役。要約が役を付けていなくても、控えの相手（写しの元）は司令塔と読む。 */
@@ -324,7 +338,7 @@ export function leadOf(o: LeadInput): LeadView {
   if (down.length) {
     // 休ませた記録のある機械だけなら「休んでいます」と言う（作業が残っている事を言う）。ほかは「応答がありません」
     const names = down.map((m) => m.name).join("・"), mood = down.every((m) => moodOf(m.state, m.rest) === "resting") ? "resting" : down.every((m) => moodOf(m.state, m.rest) === "unreachable") ? "unreachable" : "silent";
-    const on = (m: HomeMachine, status: WorkStatus) => tracks.some((t) => t.machine === m.id && t.status === status);
+    const on = (m: HomeMachine, status: WorkStatus) => tracks.some((t) => t.machine === m.id && (t.status === status || status === "running" && wasRunning(t)));
     const left = down.some((m) => on(m, "running")) ? "動いている作業が残っています" : "";      // 順番待ちだけなら言わない（「n 件が順番待ち」が下に出る）
     return view({ tone: "warn", title: moodSentence(names, mood, { short: true }), sub: [left, lateM ? "写しも遅れています" : "", sub()].filter(Boolean).join("　") });
   }

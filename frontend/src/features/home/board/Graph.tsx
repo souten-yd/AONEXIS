@@ -32,9 +32,9 @@ function useGeo(host: RefObject<HTMLElement | null>, key: string): Geo | null {
   return geo;
 }
 
-/** 進んでいない行（順番待ち・返事待ち）。線は破線、先は輪 */
-const STILL = new Set<string>(["queued", "idle"]);
-const lineKind = (t: Track) => (t.status === "done" || t.status === "failed" ? "hb-g-done" : STILL.has(t.status) ? "hb-g-queued" : "");
+/** 進んでいない行（順番待ち・返事待ち・最後に見た様子）。線は破線、先は輪 */
+const STILL = new Set<string>(["queued", "idle", "seen"]);
+const lineKind = (t: Track) => (t.status === "done" || t.status === "gone" || t.status === "failed" ? "hb-g-done" : STILL.has(t.status) ? "hb-g-queued" : "");
 const spineKind = (state: string, used: boolean, worry = true) => (state === "unreachable" && worry ? "cut" : state === "unreachable" ? "off" : state === "asleep" || state === "off" ? "off" : used ? "on" : "");
 
 function Head({ t, x, y, color }: { t: Track; x: number; y: number; color: string }) {
@@ -45,6 +45,7 @@ function Head({ t, x, y, color }: { t: Track; x: number; y: number; color: strin
 }
 const End = ({ t, x, y }: { t: Track; x: number; y: number }) => (t.status === "failed"
   ? <g><circle className="hb-n-bad" cx={x} cy={y} r="7" /><path className="hb-n-badc" d={`M${x - 2.6} ${y - 2.6}l5.2 5.2M${x + 2.6} ${y - 2.6}l-5.2 5.2`} /></g>
+  : t.status === "gone" ? <circle className="hb-n-ring" cx={x} cy={y} r="4.5" />
   : <g><circle className="hb-n-ok" cx={x} cy={y} r="7" /><path className="hb-n-okc" d={`M${x - 3} ${y + 0.3}l2.1 2.2 3.9-4.6`} /></g>);
 
 /** PC: 時間は左から右。右の端が「いま」。 */
@@ -133,7 +134,7 @@ export function MobileGraph({ host, board, layoutKey, narrow }: { host: RefObjec
     const id = `hbm-${t.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     if (!over) defs.push(<linearGradient key={id} id={id} gradientUnits="userSpaceOnUse" x1="0" y1={r.y} x2="0" y2={Math.max(endY, r.y + 1)}><stop offset="0" style={{ stopColor: colorOf(t), stopOpacity: 1 }} /><stop offset="1" style={{ stopColor: colorOf(t), stopOpacity: 0.35 }} /></linearGradient>);
     lines.push(<path key={t.id} className={`hb-g-trunk ${lineKind(t)}`} stroke={over ? undefined : `url(#${id})`} d={`M${TX} ${r.y}V${endY}`} />);
-    nodes.push(over ? <End key={`n-${t.id}`} t={t} x={TX} y={r.y} /> : <Head key={`n-${t.id}`} t={{ ...t, status: t.status === "waiting" || t.status === "idle" ? t.status : "running" }} x={TX} y={r.y} color={colorOf(t)} />);
+    nodes.push(over ? <End key={`n-${t.id}`} t={t} x={TX} y={r.y} /> : <Head key={`n-${t.id}`} t={{ ...t, status: t.status === "waiting" || t.status === "idle" || t.status === "seen" ? t.status : "running" }} x={TX} y={r.y} color={colorOf(t)} />);
     for (const { p, r: pr } of parts) {
       const x = nodeX(p), y = pr.y, gray = lineKind(p);
       lines.push(<path key={p.id} className={gray} style={gray ? undefined : { color: colorOf(p) }} stroke={gray ? undefined : "currentColor"} d={`M${TX} ${y - 16}C${TX} ${y - 5} ${TX + 5} ${y} ${TX + 15} ${y}H${x}`} />);

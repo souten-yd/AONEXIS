@@ -194,6 +194,10 @@ def reports_use(node: dict) -> bool:
 async def power(node: dict, action: str, force: bool = False, by: str = "hand") -> dict:
     if action not in POWER_ACTIONS:
         raise OpsError(400, "action は suspend・poweroff・reboot のどれかです", "bad_action")
+    if action != "reboot":
+        from app.addons import desk_seen
+
+        await desk_seen.before_sleep(node)                  # 何が開いていたかを、止める前に覚える
     if await asyncio.to_thread(lent_power, node):
         body = await _ask_lender(node, action)
     else:
