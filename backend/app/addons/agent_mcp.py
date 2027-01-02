@@ -1422,6 +1422,8 @@ def issue_opencode_token(user_id: int, correlation_id: str, *, project_id: str |
     safe = re.sub(r"[^A-Za-z0-9_-]", "", correlation_id)[:64]
     if not safe:
         raise ValueError("OpenCode correlation IDが不正です")
+    from app.models_mgmt import node_router
+
     return tokens.issue(
         "control-deck",
         subject=f"opencode:{safe}",
@@ -1429,6 +1431,7 @@ def issue_opencode_token(user_id: int, correlation_id: str, *, project_id: str |
         actor_user_id=user_id,
         project_id=project_id,
         lent=lent,
+        unattended=node_router.is_background(),
         ttl_seconds=MCP_TOKEN_TTL_SECONDS,
     )
 
@@ -1610,6 +1613,7 @@ def _bearer_user(
     user = db.get(User, actor_user_id)
     if user is None or not user.is_active or "workflows.run" not in user_permissions(user):
         raise HTTPException(status_code=403, detail="Add-on agent toolを利用できません")
+    _attend(claims)
     return user, claims
 
 
@@ -1648,6 +1652,16 @@ def _permissions(user: User, claims: dict[str, Any]) -> set[str]:
     """この鍵の道具が持つ権限。一覧も呼び出しも、必ずここを通す。許しは毎回見るので、外すと動いている会話にもすぐ効く。"""
     allowed = user_permissions(user)
     return allowed - _NEEDS_SHELL if desk_marks.limited(_asked_by(claims)) else allowed
+
+
+def _attend(claims: dict[str, Any]) -> None:
+    """この呼び出しは、だれの頼みか。チームの担い手なら板の記録、ほかは鍵を作った時の印（鍵の更新でも引き継ぐ）。"""
+    from app.commander import teams
+    from app.models_mgmt import node_router
+
+    scope = worker_scope(claims)
+    team = next((t for t in teams.load_all() if t["id"] == scope["team"]), {}) if scope else {}
+    node_router.attend(claims.get("unattended") is not True and team.get("unattended") is not True)
 
 
 def _eligible_output_addons(permissions: set[str]) -> list[str]:

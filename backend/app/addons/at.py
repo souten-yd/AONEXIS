@@ -64,8 +64,7 @@ def _away(node: dict) -> RemoteError | None:
     """寝ている・応答が無いと分かっている機械なら、その理由。送って待たせない。"""
     row = nodes.view(node)
     if row["status"] in ("asleep", "waking"):
-        said = "起こしている途中です" if row["status"] == "waking" else "寝ています"
-        return RemoteError("machine_asleep", f"{node['name']} は{said}", 409, data={"can_wake": True})
+        return RemoteError("machine_asleep", f"{node['name']}: {'起こしている途中です' if row['status'] == 'waking' else row['rest_text']}", 409, data={"can_wake": True})
     if row["status"] == "down":
         return RemoteError("machine_unreachable", f"{node['name']} が応答しません", 503)
     return None
@@ -151,7 +150,8 @@ async def _look(node: dict) -> dict[str, Any] | None:
     # 端末だけを許されていないとき、画面は聞く前に理由を出す。寝ている機械は、前に聞いた許しで言う（分からなければ言わない）
     allows = (await asyncio.to_thread(remote.permission, node)).get("allows") or {}
     return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or ""),
-            "shell_refusal": f"{node['name']} の端末を使う許可がありません。{_where(node)}" if allows.get("desk") and allows.get("shell") is False else ""}
+            "shell_refusal": f"{node['name']} の端末を使う許可がありません。{_where(node)}" if allows.get("desk") and allows.get("shell") is False else "",
+            **nodes.mood(nodes.view(node))}
 
 
 # ---------------------------------------------------------------- HTTP

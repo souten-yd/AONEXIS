@@ -1486,6 +1486,7 @@ def test_screens_point_to_the_machine(world):
         device_sessions._resolve_relay("media-forge", "mic", set())
     guide = world.client.get("/api/v1/addon-borrow/addons/media-forge").json()
     assert "版" in guide.pop("message")
+    assert [guide.pop(key) for key in ("rest", "rest_text", "wake_s")] == ["", "", None] and guide.pop("seen_at")
     assert guide == {"machine": "pc", "name": "推論 PC", "status": "up", "can_wake": False, "screen_url": "", "screen": "old_version", "delivered": []}
     nodes.state("pc").info = {"kind": "controldeck"}
     root = world.lender.url.removesuffix("/v1")

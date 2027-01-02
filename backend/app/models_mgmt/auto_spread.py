@@ -5,7 +5,7 @@
 同じ会話や同じ作業の続きは、前と同じ機械へ送る（読み込んだ文脈を使い回すため）。並べて動く子エージェントは、枠の数だけ別々の機械へ分かれる。
 
 人が頼んだ重い仕事（HEAVY。調査・OpenCode・子エージェント・Nexarch・人が始めたワークフロー）で、この機械では足りない（枠が埋まっている・依頼が収まらない）ときは、
-起きている機械のまだ読み込んでいないモデルも使い、眠っている手元の機械（「寝ていたら自動で起こす」が入）を裏で起こす。起きるのは待たず、この機械で進める。
+起きている機械のまだ読み込んでいないモデルも使い、休んでいる手元の機械を裏で起こす（起こしてよいかは placement/wake.py の表）。起きるのは待たず、この機械で進める。
 起きた後の依頼から、その機械の空きを使う。会話と背景の仕事では起こさない。
 """
 from __future__ import annotations
@@ -126,26 +126,39 @@ def _heavy(usage: str) -> bool:
 
 def _short(payload: dict, local: Candidate) -> bool:
     """この機械では足りないか: 枠が埋まっている、または依頼がこの機械のモデルに収まらない。"""
+    return _free(local) <= 0 or local.node is None and _outgrown(payload)
+
+
+def _outgrown(payload: dict) -> bool:
+    """依頼が、この機械のモデルに収まらないか。"""
     from app.models_mgmt import compaction, gateway
 
-    if _free(local) <= 0:
-        return True
     try:
-        window = compaction.window_of(gateway.resolve_instance("auto")) if local.node is None else 0
+        window = compaction.window_of(gateway.resolve_instance("auto"))
     except Exception:  # noqa: BLE001 - 分からなければ、足りているとみなす（起こさない側）
         return False
     return 0 < window < _room(payload)
 
 
-def _asleep(payload: dict) -> dict | None:
-    """起こせば使える、眠っている手元の機械（「寝ていたら自動で起こす」が入・直前に失敗していない・依頼の収まるモデルを持つ）。ゲーム中の機械は入らない。"""
-    from app.models_mgmt import node_wake
+def _need(payload: dict) -> str:
+    """ゲームをする機械が要る訳。依頼の収まるモデルが、起きている機械に無いときだけ（枠が埋まっているだけでは、待つより早いと言えないので起こさない）。"""
+    if not _outgrown(payload) or any(_may_take(node) and nodes.is_available(node) and any(_fits(payload, node, model) for model in node.get("models") or []) for node in nodes.list_nodes()):
+        return ""
+    return "この長さの頼みが収まるモデルが、起きている機械にありません"
 
-    return next((node for node in nodes.list_nodes()
-                 if node.get("enabled", True) and not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
-                 and not nodes.is_available(node) and not nodes.state(node["id"]).busy and not nodes.games(node)
-                 and nodes.is_wakeable(node) and node_wake.wakes_on_use(node)
-                 and any(_fits(payload, node, model) for model in node.get("models") or [])), None)
+
+def _asleep(payload: dict) -> tuple[dict, Any] | None:
+    """起こせば使える、休んでいる手元の機械と、起こしてよいかの答え（起こしてよいかの表が許すか、聞けばよい機械で、依頼の収まるモデルを持つ）。起こしてよい機械が先で、
+    ゲームをする機械は、ほかに起こす・聞く機械が無いときだけ。"""
+    from app.placement import wake
+
+    asleep = [node for node in nodes.list_nodes()
+              if node.get("enabled", True) and not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
+              and not nodes.is_available(node) and not nodes.state(node["id"]).busy and nodes.is_wakeable(node)
+              and any(_fits(payload, node, model) for model in node.get("models") or [])]
+    need = _need(payload) if any(nodes.games(node) is not False for node in asleep) else ""
+    answers = [(node, answer) for node in asleep if (answer := wake.ask(node, wake.PERSON, wake.HEAVY, need=need)).ok or answer.code == "ask"]
+    return min(answers, key=lambda row: (nodes.games(row[0]) is not False, not row[1].ok), default=None)
 
 
 def _open(asked: str, usage: str) -> bool:
@@ -224,8 +237,8 @@ def _queue(plan: list[Candidate] | None, found: tuple[Candidate, list[Candidate]
     return [chosen, *(c for c in others if c is not chosen), *back]
 
 
-def _help(payload: dict, found: tuple | None, usage: str) -> dict | None:
-    """人が頼んだ重い仕事で、この機械では足りず、起きている機械にも空きが無いとき、起こす機械。found は _choose の答え。"""
+def _help(payload: dict, found: tuple | None, usage: str) -> tuple[dict, Any] | None:
+    """人が頼んだ重い仕事で、この機械では足りず、起きている機械にも空きが無いとき、起こす機械と、起こしてよいかの答え。found は _choose の答え。"""
     if found is None or found[2] is not None or not _heavy(usage) or not _short(payload, found[0]):
         return None
     return _asleep(payload)
@@ -237,13 +250,14 @@ async def reach(payload: dict, plan: list[Candidate] | None, *, asked: str, usag
 
     from app.models_mgmt import node_wake
 
-    from app.addons import wants
-
-    node = await asyncio.to_thread(lambda: _help(payload, _choose(payload, plan, asked=asked, usage=usage), usage))
-    # 1 日の回数の上限は、Add-on の印で起こすときと同じ仕組み（数えるのは、起こし始める回だけ）
-    if node is not None and not node_wake.is_waking(node["id"]) and await asyncio.to_thread(wants.spend, "llm", node):
-        node_wake.start(node)
-        node_router._record(model=asked or "auto", usage=usage, chosen=None, skipped=f"この機械では足りないので、{node['id']} を裏で起こします")  # noqa: SLF001
+    node, answer = await asyncio.to_thread(lambda: _help(payload, _choose(payload, plan, asked=asked, usage=usage), usage)) or (None, None)
+    if node is None or node_wake.is_waking(node["id"]):
+        pass
+    elif answer.ask:
+        node_router._note_ask(node, answer)  # noqa: SLF001 - 聞くだけで、この依頼はこの機械で進める
+    else:
+        node_wake.start(node, **({"why": answer.need} if answer.need else {}))
+        node_router._record(model=asked or "auto", usage=usage, chosen=None, skipped=f"{answer.need or 'この機械では足りない'}ので、{node['id']} を裏で起こします")  # noqa: SLF001
     return await asyncio.to_thread(widen, payload, plan, asked=asked, usage=usage)
 
 

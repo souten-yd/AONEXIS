@@ -442,11 +442,12 @@ def _note_answer(request: RuntimeChatRequest, response: httpx.Response) -> None:
 def _http_error(request: RuntimeChatRequest, status_code: int, body: bytes | str = b"") -> RuntimeProviderError:
     """ゲートウェイが返した理由（外部送信が未許可・上限額など）は利用者へそのまま伝える。"""
     from app.models_mgmt import gateway
+    from app.placement import asks
 
     detail = ""
     if gateway.is_gateway_url(request.base_url):
         try:
-            detail = str(json.loads(body).get("detail") or "")[:300]
+            detail = asks.said(body) or str(json.loads(body).get("detail") or "")[:300]
         except (ValueError, AttributeError, TypeError):
             detail = ""
     upstream: dict[str, Any] = {}

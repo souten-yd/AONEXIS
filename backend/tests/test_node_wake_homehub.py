@@ -205,7 +205,7 @@ def test_failure_does_not_press_again(mocks, hub, monkeypatch):  # noqa: F811
     assert node_wake.backing_off("pc")
     # 失敗の直後の自動の起こしは控える（押し直さない）
     from app.models_mgmt import node_router
-    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node], "assistant")) is False
     assert len(h.posts()) == 1
     # 失敗後にハブの設定を保存した行は、操作が power だけ
     assert all(r[1].endswith("/power") for r in h.posts()) and not any("forceOff" in r[1] for r in h.requests)

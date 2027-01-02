@@ -18,7 +18,7 @@ OpenAI互換クライアントはCookieを持てないため。
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 import json
 import logging
 import re
@@ -501,10 +501,11 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     if not is_gateway_url(base):
         return {}
     from app.models_mgmt import node_router, usage_placement
+    from app.placement import prefs
 
     # 人が待っていない仕事（予約で始まったワークフローなど）は、そう名乗る（眠っている機械を起こさない）
     return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {}),
-            **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
+            **prefs.skip_header(), **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -988,6 +989,26 @@ def _redaction_headers(request: Request) -> dict:
     return {"X-Control-Deck-Redacted": f"spans={got[0]};chars={got[1]}"} if got else {}
 
 
+async def _keep_in_hand(request: Request, payload: dict) -> bool:
+    """クラウドへ送る前に聞く決まりなら、聞く（409 needs_ask）。人の待っていない仕事は聞けないので、手元の「自動」に替えて True。"""
+    from app.models_mgmt import cloud, node_router, usage_placement
+
+    model, header = str(payload["model"]), request.headers.get(CLIENT_HEADER, "")
+    caller = header if header in cloud.CALLERS else "api"
+    if not await asyncio.to_thread(cloud.usable, model, caller=caller):          # もともと送れない頼みは、聞かずに元の理由を返す
+        return False
+    node_router.mark_background(request, usage_placement.usage_of_headers(request.headers))
+    node_router.mark_turn(node_router.read_turn(request))
+    held = await asyncio.to_thread(node_router.outside_held, model, caller)
+    if held is None:
+        return False
+    if held.status_code != 503:
+        raise held
+    node_router._record(model=model, chosen=None, skipped="家の外の AI は、聞いてから使う設定です。人の待っていない仕事なので、手元のモデルで続けます")  # noqa: SLF001
+    payload["model"] = "auto"
+    return True
+
+
 async def _cloud_chat(request: Request, payload: dict):
     """外部のフロンティアモデルへ転送する（docs/PLAN-frontier-models.md）。GPU の受け入れ制御は通らない。"""
     from app.models_mgmt import cloud, content_guard
@@ -1083,6 +1104,30 @@ async def _cloud_chat(request: Request, payload: dict):
 # 要求ヘッダー X-LLM-Priority: background の要求は背景、無ければ前景。時刻は前景の開始と終了の両方で更新する。
 PRIORITY_HEADER = "x-llm-priority"
 _usage: dict[str, Any] = {"foreground": 0, "background": 0, "last_foreground_at": None}
+_lent: set[object] = set()               # ほかの機械から回ってきて、いま動かしている推論（自動の更新が、途中で再起動しないため）
+
+
+def lending() -> int:
+    return len(_lent)
+
+
+def _lend_mark(request: Request) -> object:
+    """ほかの機械から回ってきた依頼なら、動いている間の印を付ける。終わったら _lent.discard へ。"""
+    from app.models_mgmt import node_router
+
+    mark = object()
+    if node_router.is_relayed(request):
+        _lent.add(mark)
+    return mark
+
+
+@contextmanager
+def _lend(request: Request):
+    mark = _lend_mark(request)
+    try:
+        yield
+    finally:
+        _lent.discard(mark)
 
 
 def _clean_caller(request: Request) -> str:
@@ -1094,18 +1139,19 @@ def _is_background(request: Request) -> bool:
     return (request.headers.get(PRIORITY_HEADER) or "").strip().lower() == "background"
 
 
-def _usage_begin(background: bool) -> list[bool]:
-    """処理中の数を 1 つ増やす。返す札は _usage_end に渡す（二重に呼んでも 1 回しか戻らない）。"""
+def _usage_begin(background: bool, mark: object = None) -> list[Any]:
+    """処理中の数を 1 つ増やす（mark は _lend_mark の印）。返す札は _usage_end に渡す（二重に呼んでも 1 回しか戻らない）。"""
     _usage["background" if background else "foreground"] += 1
     if not background:
         _usage["last_foreground_at"] = time.time()
-    return [background, False]
+    return [background, False, mark]
 
 
-def _usage_end(token: list[bool]) -> None:
+def _usage_end(token: list[Any]) -> None:
     if token[1]:
         return
     token[1] = True
+    _lent.discard(token[2])
     background = token[0]
     key = "background" if background else "foreground"
     _usage[key] = max(0, _usage[key] - 1)
@@ -1135,7 +1181,8 @@ async def gateway_embeddings(request: Request):
     await _gate(request, task=False)
     from app.models_mgmt import gateway_infer
 
-    return await gateway_infer.http_embeddings(request)
+    with _lend(request):
+        return await gateway_infer.http_embeddings(request)
 
 
 @router.post("/v1/rerank")
@@ -1145,7 +1192,8 @@ async def gateway_rerank(request: Request):
     await _gate(request, task=False)
     from app.models_mgmt import gateway_infer
 
-    return await gateway_infer.http_rerank(request)
+    with _lend(request):
+        return await gateway_infer.http_rerank(request)
 
 
 @router.post("/v1/audio/transcriptions")
@@ -1154,7 +1202,8 @@ async def gateway_transcriptions(request: Request):
     _authorize(request)
     from app.models_mgmt import gateway_infer
 
-    return await gateway_infer.http_transcriptions(request)
+    with _lend(request):
+        return await gateway_infer.http_transcriptions(request)
 
 
 @router.post("/v1/audio/speech")
@@ -1163,7 +1212,8 @@ async def gateway_speech(request: Request):
     _authorize(request)
     from app.models_mgmt import gateway_infer
 
-    return await gateway_infer.http_speech(request)
+    with _lend(request):
+        return await gateway_infer.http_speech(request)
 
 
 @router.get("/v1/node")
@@ -1183,7 +1233,7 @@ async def gateway_chat(request: Request):
     with llm_trace.stage("auth"):
         _authorize(request)
         await _gate(request)
-    token = _usage_begin(_is_background(request))
+    token = _usage_begin(_is_background(request), _lend_mark(request))
     try:
         response = await _answer_or_hold(request)
     except BaseException:
@@ -1381,7 +1431,10 @@ async def _gateway_chat(request: Request):
             chain.done = True        # 外部への転送は鎖の記録の対象外（クラウドの使用は cloud-usage.jsonl）
         refuse_confidential_cloud(request, str(payload.get("model") or ""))
         payload.pop("ablate", None)          # 拒否の除去は手元の Maya だけ（クラウドへは送らない）
-        return await _cloud_chat(request, payload)
+        if not await _keep_in_hand(request, payload):
+            return await _cloud_chat(request, payload)
+        if chain is not None:
+            chain.done = False
     asked = str(payload.get("model") or "")
     settled = await asyncio.to_thread(settle_auto, asked)
     if settled != asked:
@@ -1394,10 +1447,6 @@ async def _gateway_chat(request: Request):
     data_class = runpod_auto.class_of(request.headers)        # 要求が名乗る資料の区分（付けない経路は「分からない」）
     if runpod_auto.is_protected(data_class):
         confidential = True                                    # 守る区分を名乗る要求は手元のノードだけ（クラウド・RunPod へは出さない）
-    if not confidential:
-        # RunPod を要る要求（目録の印・手元に載らない大きさ）は、区分が public・open・dev のときだけ自動で準備する。
-        # 区分が分からない要求は準備せず 403（費用の守りは prepare の中）。
-        await runpod_auto.ensure_for_request(str(payload.get("model") or ""), data_class)
     intent = node_router.intent_of(request)
     from app.models_mgmt import usage_placement
 
@@ -1405,6 +1454,10 @@ async def _gateway_chat(request: Request):
     node_router.mark_background(request, usage)                      # 背景の仕事は、眠っている機械を起こさない
     stands = await asyncio.to_thread(node_router.will_stand, request, asked, usage)      # 選んだ機械が使えなければ、この機械で答える依頼か
     node_router.expect_stand(stands, node_router.read_turn(request))
+    if not confidential:
+        # RunPod を要る要求（目録の印・手元に載らない大きさ）は、区分が public・open・dev のときだけ自動で準備する。
+        # 区分が分からない要求は準備せず 403（費用の守りは prepare の中）。
+        await runpod_auto.ensure_for_request(str(payload.get("model") or ""), data_class)
     try:
         plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
                                                 here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす

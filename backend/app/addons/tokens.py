@@ -84,6 +84,7 @@ def issue(
     delegated_by: str | None = None,
     local_only: bool = False,
     lent: list[str] | tuple[str, ...] = (),
+    unattended: bool = False,
     ttl_seconds: int = TOKEN_TTL_SECONDS,
     now: int | None = None,
 ) -> str:
@@ -146,6 +147,8 @@ def issue(
         claims["local_only"] = True
     if lent:                         # この会話に触った、ほかの機械（addons/desk_marks.py）。更新でも引き継ぐ
         claims["lent"] = list(lent)
+    if unattended:                     # 予約・出来事で始まった仕事の中で作った。この鍵で頼む事も、人は待っていない
+        claims["unattended"] = True
     payload = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
     encoded = _b64encode(payload)
     signature = _b64encode(

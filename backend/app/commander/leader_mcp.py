@@ -97,6 +97,7 @@ def check_token(authorization: str | None) -> tuple[str, int]:
         run = team.get("leader_run") if isinstance(team.get("leader_run"), dict) else {}
         if run.get("status") != "running" or int(run.get("n") or 0) != n:
             raise ToolError("このチームリーダーの実行は終わっています（token は今の実行のものではありません）", 403)
+    teams.attend(team)
     return team_id, n
 
 

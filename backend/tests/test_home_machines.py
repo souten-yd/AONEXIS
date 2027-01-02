@@ -63,7 +63,7 @@ def test_roles_and_states(world):
     assert (rows["infer"]["state"], rows["game"]["state"]) == ("ready", "gaming") and rows["game"]["reason"] == "ゲーム中です"
     nodes.state("infer").healthy, nodes.state("game").busy, nodes.state("game").healthy = False, False, False
     rows = _rows()
-    assert (rows["infer"]["state"], rows["infer"]["can_wake"]) == ("asleep", True) and "眠っています" in rows["infer"]["reason"]
+    assert (rows["infer"]["state"], rows["infer"]["can_wake"]) == ("asleep", True) and rows["infer"]["rest"] == "silent" and "使うと起こします" in rows["infer"]["reason"]
     assert (rows["game"]["state"], rows["game"]["can_wake"]) == ("unreachable", False)
     world[1]["enabled"] = False
     assert _rows()["game"]["state"] == "off"

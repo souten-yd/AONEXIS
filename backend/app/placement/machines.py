@@ -14,8 +14,8 @@ from typing import Any
 from app.addons import registry, remote
 from app.addons.remote import ALIVE_S, Link, RemoteError
 from app.config import data_dir
-from app.models_mgmt import node_wake, nodes
-from app.placement import store
+from app.models_mgmt import node_wake, node_words, nodes
+from app.placement import store, wake
 from app.platforms import host
 from app.security import keystore
 from app.work import container, slots
@@ -188,9 +188,11 @@ async def _node(node: dict, fresh: bool) -> dict[str, Any]:
     if not reason and not kept.get("allows"):
         reason = "まだ様子を見たことがありません（起きている間に、この画面を 1 度開いてください）"
     power = nodes.normalize_power(None, node.get("power"))
+    rest = "" if held["awake"] else node_words.rest(node, nodes.state(node["id"]).answered_at)
     return {"id": node["id"], "name": node["name"], "here": False, "os": kept.get("os") or node.get("kind") or "", "arch": kept.get("arch") or "",
-            "awake": held["awake"], "wakeable": nodes.can_wake(power), "wake_s": kept.get("wake_s"),
-            "by_hand": nodes.games(node) is True and not power["auto_wake"],            # 寝ていたら、人がこの機械を選んだときだけ起こす
+            "awake": held["awake"], "wakeable": nodes.can_wake(power), "wake_s": kept.get("wake_s") or node.get("wake_seconds"),
+            "facts": (await asyncio.to_thread(wake.facts, node))._asdict(), "wake_note": "" if held["awake"] else await asyncio.to_thread(wake.then, node),
+            "rest": rest, "rest_text": node_words.REST.get(rest, ""), "seen_at": max(nodes.state(node["id"]).answered_at, float(node.get("seen_at") or 0)) or None,
             "cores": kept.get("cores"), "memory_total_gb": kept.get("memory_total_gb"), **held["live"], "tools": kept.get("tools") or {},
             "allows": kept.get("allows") or {"work": False, "teams": False, "addons": []}, "hand": nodes.is_hand(node),
             "permission": "llm_only" if bare else remote.standing(permission), "reason": reason, "reasons": kept.get("reasons") or {}}

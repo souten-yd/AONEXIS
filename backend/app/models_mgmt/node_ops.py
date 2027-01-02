@@ -32,6 +32,7 @@ _audit_log = logging.getLogger("control_deck.audit")
 
 POWER_ACTIONS = ("suspend", "poweroff", "reboot")
 DOWN_WAIT_S = 180.0            # 止めるよう頼んでから、応答が切れるのを待つ長さ（健康確認は 30 秒ごと・外すのは 2 回続けて失敗したとき）
+SEEN_KEEP_S = 3600.0           # 起きている機械の「最後に見た時刻」を書き直す間隔（応答が切れたときは、すぐ書く）
 IDLE_ASK_TIMEOUT_S = 5.0       # 使用中かを聞く上限。健康確認の中で聞くので、返事の遅い機械を長く待たない
 LOG_SOURCES = ("agent", "server", "audit", "events", "starts")
 NODE_REPO_DEFAULT = "/data1tb/ControlDeck/ControlDeckNode"
@@ -430,6 +431,13 @@ def rest_view(node_id: str) -> dict | None:
     return rest and {"count": rest.count, "limit": policy.DAILY_LIMIT, "wait_min": rest.wait_min, "left_min": -(-int(rest.left_s) // 60), "reason": rest.reason}
 
 
+def _seen(node: dict, every: float) -> None:
+    """最後に答えた時刻を機械の覚えに残す（再起動の後も「最後に見た時刻」を言うため）。起きている間は every 秒に 1 回だけ書く。"""
+    at = nodes.state(node["id"]).answered_at
+    if at - float(node.get("seen_at") or 0) >= every:
+        nodes.remember(node["id"], "seen_at", round(at, 1))
+
+
 def _note_up() -> None:
     """健康確認の結果から、頼んだとおりに止まったかを確かめ、起きている機械を見つけた時刻を持つ。この機械が起こしたのでなければ「起きていた」と記録する（人が電源を入れた回）。"""
     from app.models_mgmt import node_wake
@@ -441,14 +449,16 @@ def _note_up() -> None:
             _up_since.pop(node_id, None)
             if st.healthy is False:                         # None は、まだ確かめ終わっていない
                 went_down(node_id)
+                _seen(node, 1.0)
             continue
         _still_up(node_id)
+        _seen(node, SEEN_KEEP_S)
         if node.get("wake_fails"):                          # 起きているのを見た。前に起こせなかったことは、次に眠ったときに起こさない理由にしない
             node_wake.forget_failures(node_id)
         if node_id not in _up_since:
             _up_since[node_id] = now
             log = node.get("power_log") or []
-            if (node.get("power") or {}).get("idle_action") in ("suspend", "poweroff") and (not log or log[-1].get("what") == "sleep"):
+            if log and log[-1].get("what") == "sleep" or not log and (node.get("power") or {}).get("idle_action") in ("suspend", "poweroff"):
                 log_power(node_id, "up", "other")
 
 

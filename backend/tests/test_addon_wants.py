@@ -15,7 +15,8 @@ import pytest
 
 from app.addons import wants
 from app.models_mgmt import node_ops, node_status, node_wake, nodes
-from app.placement import machines, store
+from app.placement import machines, store, wake
+from app.power import policy
 from tests.test_addon_contract import addon_manifest
 from tests.test_addon_health import _silence_background_health_loop
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
@@ -62,6 +63,7 @@ def world(agent, notified, board, monkeypatch, tmp_path):  # noqa: F811
         monkeypatch.setattr(wants, name, lambda: w.t)
     monkeypatch.setattr(node_ops, "_clock", lambda: w.t)
     only_in(monkeypatch, node_wake, "time", time=lambda: w.t, monotonic=lambda: w.t)
+    only_in(monkeypatch, wake, "time", time=lambda: w.t)
 
     async def one(node):
         w.looked += 1
@@ -70,7 +72,8 @@ def world(agent, notified, board, monkeypatch, tmp_path):  # noqa: F811
     async def probe(node):
         return w.reply
 
-    def start(node):
+    def start(node, *, by=""):
+        node_wake._tried(node["id"], by)
         w.woke.append(node["id"])
         w.at.append(round((w.t - w.t0) / 60))
         if w.outcome is not None:
@@ -146,15 +149,18 @@ def test_one_mark_wakes_the_machine_once_in_six_hours(world):
 
 
 def test_changing_the_word_does_not_get_around_the_limits(world):
-    """目的: 語を替え続ける Add-on でも、1 日に起こすのは 4 回まで。機械を 12 回眠らせた日は起こさない。
-    評価: 1 時間ごとに語を替えて 20 回頼む。次の Add-on には、12 回眠った記録のある機械だけを見せる。対象: wants._answer。根拠: 設計 9.6 の表。"""
+    """目的: 語を替え続ける Add-on でも、起こすのは 1 日 ADDON_LIMIT 回まで（人の頼みの分を使い切らない）。別の Add-on は頼めるが、機械の 1 日の回数は越えない。
+    評価: 1 時間ごとに語を替えて 20 回頼み、続けて別の Add-on が頼む。最後に、機械の回数を使い切らせる。対象: wants._answer・wake.judge。根拠: 1 台の利用の設計の 3.1。"""
     for hour in range(20):
         world.watch(HOUR, word=f"w{hour}", step=600)
-    assert len(world.woke) == wants.PER_DAY and world.tags() == ["addon-fake-addon-wants-day"]
-    nodes.remember("pc", "power_log", [{"at": world.t - n * 600, "what": "sleep", "by": "auto"} for n in range(12, 0, -1)])
+    assert len(world.woke) == wake.ADDON_LIMIT and world.tags() == ["addon-fake-addon-wants-addon"] and "4 回" in world.told[0]["body"]
     world.on(id="other-addon")
     run(wants.tick())
-    assert len(world.woke) == wants.PER_DAY and world.tags()[-1] == "addon-other-addon-wants-sleeps"
+    assert len(world.woke) == wake.ADDON_LIMIT + 1 and len(world.told) == 1
+    nodes.remember("pc", "wake_tries", [{"at": world.t, "by": ""}] * policy.DAILY_LIMIT)
+    world.on(id="third-addon")
+    run(wants.tick())
+    assert len(world.woke) == wake.ADDON_LIMIT + 1 and world.tags()[-1] == "addon-third-addon-wants-limit"
 
 
 def test_an_awake_machine_is_left_alone_and_not_counted(world):
@@ -178,13 +184,13 @@ def test_a_machine_that_answers_just_before_is_not_woken(world, reply):
 
 
 def test_a_failed_wake_does_not_use_up_the_six_hours(world):
-    """目的: 起こせなかった回は 6 時間に数えず、機械の控え（5 分・15 分・1 時間）の後に試し直す。1 日 4 回には数え、知らせの文は事実と合う。
-    評価: 起こせない機械で 6 時間回し、起こした間隔と知らせを見る。次に、2 回目で起きる機械で同じ事をする。対象: wants._woke・_answer。根拠: 2027-01-01 の別の組の評価。"""
+    """目的: 起こせなかった回は 6 時間に数えず、機械の控え（5 分・15 分・1 時間）の後に試し直す。1 日の回数には数える。
+    評価: 起こせない機械で 14 時間回し、起こした間隔と知らせを見る。次に、2 回目で起きる機械で同じ事をする。対象: wants._woke・_answer。根拠: 2027-01-01 の別の組の評価。"""
     world.outcome = False
-    world.watch(6 * HOUR)
+    world.watch(14 * HOUR)
     gaps = [b - a for a, b in zip(world.at, world.at[1:])]
-    assert len(world.at) == wants.PER_DAY and all(least <= gap <= least + 6 for gap, least in zip(gaps, (5, 15, 60)))
-    assert world.tags()[-1] == "addon-fake-addon-wants-day" and "起こせなかった回も数えます" in world.told[-1]["body"]
+    assert len(world.at) == wake.ADDON_LIMIT and all(least <= gap <= least + 6 for gap, least in zip(gaps, (5, 15, 60)))
+    assert world.tags()[-1] == "addon-fake-addon-wants-addon"
     assert [one["kind"] for one in world.told].count("addon_alert") == 1                   # 失敗そのものは、機械の側が 1 回だけ知らせる
 
 
@@ -295,7 +301,7 @@ FIXED = store.Setting(mode="fixed", machines=["local", "second", "pc"])
     (store.Setting(), {"pc": False, "second": False}, {**ASLEEP, "wake_s": 30}, {**ASLEEP, "wake_s": 90}, ["pc"], ""),
     (FIXED, {"pc": False, "second": False}, ASLEEP, ASLEEP, ["second"], ""),                         # 選んだ順
     (FIXED, {"pc": None, "second": True}, ASLEEP, ASLEEP, ["pc"], ""),                               # 申告しない版は、選んであれば使う
-    (store.Setting(), {"pc": None, "second": True}, ASLEEP, ASLEEP, [], "まだ確かめていません"),
+    (store.Setting(), {"pc": None, "second": True}, ASLEEP, ASLEEP, [], "まだ確かめていない"),
     (store.Setting(), {"pc": False, "second": True}, {"reason": "pc は使用中です（ゲーム中）"}, ASLEEP, [], "ゲーム中"),
     (store.Setting(), {"pc": False, "second": True}, {**ASLEEP, "allows": {"work": False}}, ASLEEP, [], "許可がありません"),
     (store.Setting(wake=False), {"pc": False, "second": True}, ASLEEP, ASLEEP, [], "起こさない設定"),

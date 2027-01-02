@@ -1153,6 +1153,14 @@ def _llm_request(base_url: str, model: str, api_key: str, ctx: dict, *, timeout:
     )
 
 
+def _refused_why(response: httpx.Response) -> str:
+    """ゲートウェイが文を添えて断った理由（起こす前・外へ送る前に聞く設定など）。無ければ空。配布アプリにも同梱するので、本体の部品を使わない。"""
+    try:
+        return str(response.json()["detail"]["message"])
+    except (ValueError, TypeError, KeyError):
+        return ""
+
+
 async def _llm_post(request: Any, path: str, payload: dict, *, timeout: float, base: str | None = None) -> httpx.Response:
     """LLM の出口（runtime_provider.post_json）へ送る。出口が断ったときは NodeError（再試行しない）にする。
     通信の失敗（httpx.HTTPError）はそのまま上げる（呼び出し側がノードごとの文言にする）。"""
@@ -1289,7 +1297,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
     if r is None:
         raise NodeError("LLM 応答がありません")
     if r.status_code >= 400:
-        raise NodeError(f"LLM エラー {r.status_code}: {r.text[:200]}")
+        raise NodeError(_refused_why(r) or f"LLM エラー {r.status_code}: {r.text[:200]}")
     data = r.json()
     try:
         content = data["choices"][0]["message"]["content"]
@@ -1542,7 +1550,7 @@ async def _agent_llm(
         except httpx.HTTPError as e:
             raise NodeError(f"LLM 接続失敗: {e}")
         if r.status_code >= 400:
-            raise NodeError(f"LLM エラー {r.status_code}（モデルが tool calling 非対応の可能性）: {r.text[:150]}")
+            raise NodeError(_refused_why(r) or f"LLM エラー {r.status_code}（モデルが tool calling 非対応の可能性）: {r.text[:150]}")
         msg = r.json()["choices"][0]["message"]
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:

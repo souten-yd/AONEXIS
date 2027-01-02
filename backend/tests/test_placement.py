@@ -48,10 +48,10 @@ AUTO, MANY, ONE = Setting(), Setting(spread="many"), Setting(spread="one")
     ({}, {"unsendable": "鍵らしいファイルがあります"}, "鍵らしいファイルがあります"),
     ({"awake": False}, {}, "応答しません（この機械から起こす設定はありません）"),
     (ASLEEP, {}, ""),
-    (ASLEEP, {"setting": Setting(wake=False)}, "寝ています（起こさない設定です）"),
-    ({**ASLEEP, "by_hand": True}, {}, "寝ています（ゲームをする機械なので、自動では起こしません）"),
-    ({**ASLEEP, "by_hand": True}, {"setting": Setting(mode="fixed", machines=["pc"])}, ""),                 # 人がこの機械を選んだときは起こす
-    ({"by_hand": True}, {}, ""),                                                                            # 起きていれば使う
+    (ASLEEP, {"setting": Setting(wake=False)}, "応答がありません（休んでいるか、電源が切れています）。起こさない設定です"),
+    ({**ASLEEP, "rest": "resting", "facts": {"games": True}}, {}, "休んでいます。ゲームをする機械なので、起こすのは、人の待つ仕事がほかの機械では足りないときだけです"),
+    ({**ASLEEP, "facts": {"games": True}}, {"setting": Setting(mode="fixed", machines=["pc"])}, ""),                 # 人がこの機械を選んだときは起こす
+    ({"facts": {"games": True}}, {}, ""),                                                                            # 起きていれば使う
     ({"tools": {"python": "3.12.3"}}, {"needs": Needs(tools=["node", "python"])}, "node がありません"),
     ({}, {"needs": Needs(os="mac")}, "Mac が要ります"),
     ({}, {"needs": Needs(cores=9)}, "CPU が足りません（9 個要ります）"),
@@ -230,6 +230,11 @@ def test_changing_the_setting_needs_the_right_and_is_recorded(admin_client, rows
     from app.database import SessionLocal
     from app.models import AuditLog
 
+    def written() -> list[str]:
+        with SessionLocal() as db:
+            return [row.resource_id for row in db.query(AuditLog).filter(AuditLog.action == "placement.change")]
+
+    before = len(written())                              # 同じ DB で、ほかの試験も配り方を変える
     changed = put(admin_client, "check", mode="fixed", machines=["pc"], spread="one", wake=False)
     assert changed.status_code == 200, changed.text
     assert store.get("check") == Setting(mode="fixed", machines=["pc"], spread="one", wake=False)
@@ -237,8 +242,7 @@ def test_changing_the_setting_needs_the_right_and_is_recorded(admin_client, rows
     assert put(admin_client, "check", mode="fixed", machines=["gone"]).status_code == 422
     assert put(admin_client, "check", mode="fixed").status_code == 422
     assert put(admin_client, "moon").status_code == 404
-    with SessionLocal() as db:
-        assert [row.resource_id for row in db.query(AuditLog).filter(AuditLog.action == "placement.change")] == ["check"]
+    assert written()[before:] == ["check"]
     admin_client.cookies.clear()
     assert put(admin_client, "check", mode="auto").status_code == 401 and admin_client.get("/api/v1/placement").status_code == 401
 

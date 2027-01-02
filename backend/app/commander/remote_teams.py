@@ -3,6 +3,7 @@
 板（teams.json）のチームは 1 つのまま、`machine`（ノードの id）と `remote`（相手のチームの番号・受け取った版）を持つ。ここだけがそれを動かす。
 - 始める: 今の姿を束にする → 起こす → 足りない分を送る → 頼む。頼む前に失敗したら下書きへ戻し、頼んだ返事を受け取れなければ同じ key で聞き直す。
 - 見る: 動いている間だけ相手の記録を待ち、写しを板へ重ね、変わった変更（束）と成果物を受け取る。通信が切れても、AONEXIS を起動し直しても、記録から続ける。
+  途中で機械が眠ったら、頼み 1 回につき 1 度だけ、起こしてよいかの表を通して起こす。
 - 操作: 会話・画面の操作は、同じ道具の名前で相手へ渡す。取り込みはこの機械の git で行う。
 通信は Add-on を借りる部品（addons/remote.py・remote_run.py）をそのまま使う。
 """
@@ -100,6 +101,7 @@ def start(team_id: str, machine: str, text: object = None) -> dict[str, Any]:
         t["remote"] = {"name": offered["name"], "step": "preparing", "text": body, "draft": t.pop("draft")}
         t.update(machine=machine, local_only=closed,
                  leader_run={"status": "running", "n": 1, "goal": body, "started_at": now, "resumes": 0, "finish": None})
+        teams.asked_now(t)
         t.setdefault("requests", []).append({"at": now, "text": body[:600]})
         leader_mcp.add_timeline(t, "request", f"「{offered['name']}」へ任せます: {body[:120]}")
 
@@ -196,7 +198,7 @@ async def _begin(team_id: str, node: dict) -> None:
     _say(team_id, "作業場所の今の姿をまとめています")
     team = await asyncio.to_thread(_prepare, team_id)
     async with Link(node) as link:
-        await remote.ready(link, _speaker(team_id))
+        await remote.ready(link, _speaker(team_id), owner=team.get("owner_user_id"), need=f"行き先に {node['name']} が選ばれています")
         if team["remote"]["step"] != "asking":                # もう頼んだかもしれないなら、受けられるかは聞き直さない
             offered = await link.patiently("GET", "/teams/choices", say=_speaker(team_id))
             reason = str(offered.get("closed_reason" if team.get("local_only") else "reason") or "")
@@ -270,11 +272,14 @@ async def _carry(team_id: str) -> None:
     """1 つのチームの、始めるところから止まるまで。失敗は、待てば直る物だけ待ち直す。"""
     await asyncio.to_thread(lambda: _read(team_id) and _set(team_id, refused=""))         # 受け取れなかった変更を、もう一度だけ試す
     while (team := await asyncio.to_thread(_read, team_id)) is not None:
+        teams.attend(team)
         try:
             node = await remote.lender(team["machine"])
             if not team["remote"].get("team"):
                 await _begin(team_id, node)
             async with Link(node) as link:
+                if _live.get(team_id, {}).get("lost"):
+                    await _rouse(link, team)
                 await _follow(team_id, link)
             return
         except _Halted:
@@ -289,6 +294,27 @@ async def _carry(team_id: str) -> None:
             if await asyncio.to_thread(_failed, team_id, RemoteError("local_failure", str(exc) or exc.__class__.__name__, 409)):
                 return
         await _pause(team_id)
+
+
+async def _rouse(link: Link, team: dict[str, Any]) -> None:
+    """途中で切れた機械が眠っていたら、起こしてよいかの表を通して、頼み 1 回につき 1 度だけ起こす（コマンドの仕事と同じ）。起こさない訳は、つながるまで札に残す。"""
+    live, turn = _live.setdefault(team["id"], {}), int((team.get("leader_run") or {}).get("n") or 0)
+    if team["remote"].get("roused") == turn:
+        return
+    await asyncio.to_thread(_set, team["id"], roused=turn)
+
+    def say(said: str, _done: int | None = None, _total: int | None = None) -> None:
+        live["lost"] = f"{link.name} とつながりません。{said}"
+
+    try:
+        await remote.ready(link, say, owner=team.get("owner_user_id"), need=_only_there(link))
+    except RemoteError as exc:
+        live["why"] = str(exc)
+        raise
+
+
+def _only_there(link: Link) -> str:
+    return f"このチームの作業が、{link.name} にしかありません"
 
 
 async def _pause(team_id: str) -> None:
@@ -315,7 +341,8 @@ def _failed(team_id: str, exc: RemoteError) -> bool:
     if row.get("team") and exc.code in STOPPED_CODES:
         _gone(team_id, str(exc))
         return True
-    _live.setdefault(team_id, {})["lost"] = str(exc)[:300]
+    live = _live.setdefault(team_id, {})
+    live["lost"] = str(live.get("why") or exc)[:300]
     return False
 
 
@@ -338,7 +365,7 @@ async def _follow(team_id: str, link: Link) -> None:
         wait = 0 if _live.get(team_id, {}).get("lost") else WAIT_S          # 切れた後は、変わるのを待たずに聞く（戻ったのに「つながりません」を出し続けない）
         pressed = _pressed.get(team_id, 0)
         state = await link.call("GET", f"/teams/{row['team']}", params={"after": str(row.get("revision") or ""), "wait": wait}, timeout=remote.WATCH_TIMEOUT)
-        for key in ("lost", "tries"):
+        for key in ("lost", "tries", "why"):
             _live.get(team_id, {}).pop(key, None)
         await _take(team_id, link, state, pressed)
         team = await asyncio.to_thread(_read, team_id)
@@ -612,7 +639,7 @@ async def _tell(team: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
             await nodes.probe(link.node)
             try:
                 async with asyncio.timeout(PRESS_S if nodes.state(link.node["id"]).healthy else None):
-                    await remote.ready(link, _speaker(team["id"]))
+                    await remote.ready(link, _speaker(team["id"]), owner=team.get("owner_user_id"), need=_only_there(link))
                     answer = await link.patiently("POST", f"{path}/tool", json=body)
             except TimeoutError:
                 raise RemoteError("lender_unreachable", f"{link.name} が応答しません。つながってから、もう一度押してください", 503) from None

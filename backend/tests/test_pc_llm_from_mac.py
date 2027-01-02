@@ -153,7 +153,7 @@ def _waker(monkeypatch, revive):
     """起こす手段の作り物。呼ばれた回数を数え、revive で立て直す。"""
     calls: list[str] = []
 
-    async def wake(node):
+    async def wake(node, **_):
         calls.append(node["id"])
         if revive is None:
             return {"ok": False, "error": "起きません", "waited_s": 1.0}
@@ -174,7 +174,7 @@ def test_sleeping_pc_stays_in_the_lists_but_auto_does_not_pick_it(peers, admin_c
     _join(peer, power=AUTO_WAKE)
     _sleep(peer)
     listed = _choices()
-    assert "pc-main" in listed and "眠っています" in listed["pc-main"]["hint"] and "推論 PC" in listed["pc-main"]["hint"]
+    assert "pc-main" in listed and "使うと起こします" in listed["pc-main"]["hint"] and "推論 PC" in listed["pc-main"]["hint"]
     assert "起こします" in listed["pc-main"]["hint"]
     assert nodes.hand_models() == [] and gateway.settle_auto("auto") == "auto"
     key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]

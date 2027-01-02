@@ -39,6 +39,7 @@ from app.schemas.assistant import AssistantPlan, ResearchStep
 from app.security.deps import ACTING, authenticate_websocket, require_permission
 from app.standby import role as standby_role
 from app.models_mgmt.gateway import default_llm_url
+from app.placement import asks
 from app.workflows.chat_router import resolve_think
 from app.workflows import research_levels, research_tools
 
@@ -1472,6 +1473,7 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.models_mgmt import node_router as _node_router
 
     _node_router.mark_turn(assistant_id)         # この回の LLM の依頼に印を付ける（「この機械で今すぐ答える」と、代わりに答えた来歴を、この回にだけ当てる）
+    asks.own(assistant_id, job.owner_user_id)    # 起こす前・外へ送る前の問いに、だれが答えてよいか
     from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
     def finish_if_pending(status: str, error: str) -> None:

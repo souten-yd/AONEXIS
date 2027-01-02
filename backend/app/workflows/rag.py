@@ -26,6 +26,7 @@ import httpx
 import numpy as np
 
 from app.knowledge import intake, migrate, stages, store
+from app.placement import asks
 from app.workflows import chunkers
 
 logger = logging.getLogger("control_deck.rag")
@@ -636,7 +637,7 @@ async def _llm_complete(prompt: str, base_url: str, model: str, api_key: str, te
          "temperature": temperature, "stream": False, "max_tokens": 2048},
         api_key=api_key, client=gateway.ASSISTANT_CLIENT)
     if r.status_code >= 400:
-        raise RagError(f"LLM エラー {r.status_code}: {r.text[:150]}")
+        raise RagError(asks.said(r.text) or f"LLM エラー {r.status_code}: {r.text[:150]}")
     return r.json()["choices"][0]["message"]["content"]
 
 

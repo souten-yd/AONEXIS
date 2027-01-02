@@ -437,9 +437,9 @@ ROUTES: tuple[Route, ...] = (
           "借りている Add-on の画面（/addon-frame/<Add-on>/…。addons/screen.py）も同じ道で出す: 入口と確かめ（cookie・bridge の印）は手元のままで、上流だけを相手の同じ口に替える。答えには必ず sandbox を足し、転送は同じ Add-on の画面の下だけ。"
           "8 MiB を超える本文（16 MiB まで）と、画面で選んだ手元のファイルは、今ある預かり（/lend/uploads）で送る（ファイルは、手元の機械とみなした相手だけ）。書き出しは、相手の箱（/lend/desk/grants）から取り、大きさと SHA-256 を確かめて、選んだフォルダへ上書きせずに置く"),
     Route("ui-placement", "frontend", "backend", "api",
-          "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
-          _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py"), "ui",
-          "見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。様子を見るだけでは、寝ている機械を起こさない"),
+          "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）。まかせ方の設定 2 つ（/prefs。休んでいる機械・家の外の AI）、自分で決めた物の一覧（/pins）、聞いてからの問いと答え（/asks）", ("auth", "audit", "no_secrets"),
+          _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py", "placement/prefs.py", "placement/pins.py", "placement/asks.py", "placement/wake.py"), "ui",
+          "見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。家の外の AI も、RunPod の「お任せ」と上限・クラウドの「外部への送信」と上限が正本で、前に許した所より広げず、上限が無ければ「上限まで自動」を断る。問いに答えられるのは、設定が「聞いてから」なら頼んだ人だけ、機械ごとの決まりを越える物とだれの頼みか分からない物は settings.manage だけ。答えた時にも今の決まりと上限で見直し、「はい」は 1 回だけ通す。頼みの見出し X-Placement-Wake: no は、起こさない側にだけ効く。様子を見るだけでは、寝ている機械を起こさない"),
     Route("addon-delegation", "addons", "addons", "api",
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",
@@ -605,7 +605,7 @@ ROUTES: tuple[Route, ...] = (
           "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ。"
           "用途の割り当て: 「機械だけ」は使えなければ待つか 503 + Retry-After（この PC へ落とさない）、「優先」は次の候補へ。外部の機械は鍵の会話・守る資料では「優先」なら飛ばし「だけ」なら 403。"
           "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す。"
-          "眠っている機械は、用途の割り当てが指す時か名指しの時だけ起こす（「自動」では起こさない）。手元のノードへの中継には機密の印・用途・優先度・資料の区分と x-control-deck-relay を付け、"
+          "休んでいる機械は、用途の割り当てが指す時か名指しの時だけ起こす（「自動」では起こさない）。手元のノードへの中継には機密の印・用途・優先度・資料の区分と x-control-deck-relay を付け、"
           "受けた側はその機械の中だけで動かす（外部モデル・別の機械へは回さず、無いモデルは 404）。外の機械へは鍵のほかは送らない"),
     Route("llm-gw-infer", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。"
@@ -645,11 +645,11 @@ ROUTES: tuple[Route, ...] = (
           "根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・AONEXIS の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す"),
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こしと、許した Add-on の「重い計算をする機械を起こしてほしい」）",
-          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py", "addons/wants.py"), "llm",
+          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py", "addons/wants.py", "placement/wake.py"), "llm",
           "送り先は家の LAN（プライベートの IPv4 の broadcast・既定は同じ LAN につながる自分の口の値。Tailscale の住所のノードは 255.255.255.255）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
-          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
+          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。起こしてよいかは、だれの頼みか・「休んでいる機械」の設定・ゲームをする機械か（人が待っている仕事で、ほかの機械では足りない訳があるときだけ）・直近 24 時間の回数（機械ごとに 12 回の 1 本。起きなかった回は別に 12 回。人の「はい」でも越えない）の表 1 つ（placement/wake.py）が決める。設定を選ぶまでは、自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す。"
-          "Add-on の頼みは、compute.wake を許した有効な Add-on の /health の見出しだけを読む。起こす機械は Add-on に選ばせず（配り方の「頼まれたコマンド」）、ゲームをする機械と power.auto_wake が切の機械は除き、1 つの頼みで 6 時間に 1 回・Add-on 1 つで 1 日 4 回まで"),
+          "Add-on の頼みは、compute.wake を許した有効な Add-on の /health の見出しだけを読む。起こす機械は Add-on に選ばせず（配り方の「頼まれたコマンド」）、ゲームをする機械と power.auto_wake が切の機械は除き、1 つの頼みで 6 時間に 1 回"),
     Route("llm-node-homehub", "backend", "home_hub", "egress",
           "別の機械を家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19）。ハブの設定は Settings の「別の機械」で 1 回: 保存の前に GET /api/devices で鍵と機器の一覧を確かめる。起こすときは POST /api/devices/{id}/power を 1 本だけ（電源ボタンの短押し）",
           ("approval", "audit", "auth", "no_secrets", "ssrf_guard"), _o("models_mgmt/homehub.py", "models_mgmt/node_wake.py", "models_mgmt/nodes_api.py"), "llm",

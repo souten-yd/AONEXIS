@@ -119,7 +119,7 @@ def test_sleeping_machine_says_whether_it_wakes_or_is_replaced(world):
     world.place("assistant", "infer", "m-far")
     world.down("infer")
     talk = _rows()["assistant"]
-    assert talk["now"] == {"model": "m-far", "place": "infer", "reason": "推論機 は眠っています。頼むと起こして使います", "ok": True} and talk["warn"] is None
+    assert talk["now"] == {"model": "m-far", "place": "infer", "reason": "推論機: 応答がありません（休んでいるか、電源が切れています）。使うと起こします（最大 120 秒）", "ok": True} and talk["warn"] is None
     assert talk["fallback"] == [{"model": "m-here", "place": "local", "usable": True}] and talk["chosen"] == {"model": "m-far", "place": "infer"}
     world.nodes_[0]["power"] = {**WAKE, "auto_wake": False}
     out = ai_map.collect()
@@ -231,7 +231,7 @@ def test_a_machine_in_a_game_is_not_a_warning(world, monkeypatch, last, where):
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "model": "auto", "child_mode": "model", "child_model": "m-game"})
     out = ai_map.collect()
     rows, place = _all(out), next(one for one in out["places"] if one["id"] == "game")
-    assert (place["state"], place["note"]) == ("unreachable", "ゲーム中です") and set(place) == {"id", "name", "type", "role", "state", "note", "can_wake"}
+    assert (place["state"], place["note"]) == ("unreachable", "ゲーム中です") and set(place) == {"id", "name", "type", "role", "state", "note", "can_wake", *ai_map.NO_MOOD}
     assert rows["assistant"]["warn"] is None and rows["assistant"]["now"]["place"] == where and "ゲーム中" in rows["assistant"]["now"]["reason"]
     for ident in ("nexarch:team", "nexarch:check", "addon:paint"):
         assert rows[ident]["warn"] is None and "ゲーム中" in rows[ident]["now"]["reason"], ident
@@ -427,7 +427,7 @@ def test_work_without_a_person_does_not_wake_or_stand_in(world, monkeypatch):
     for ident in ("news", "noesis", "workflow:unattended"):
         assert rows[ident]["now"]["place"] == "local" and "起こさない" in rows[ident]["now"]["reason"] and rows[ident]["warn"]["kind"] == "asleep"
     assert _sent("auto", "news") == _sent("auto", "workflow", background=True) == "local"
-    assert rows["workflow"]["now"]["place"] == "infer" and "起こして使います" in rows["workflow"]["now"]["reason"]
+    assert rows["workflow"]["now"]["place"] == "infer" and "使うと起こします" in rows["workflow"]["now"]["reason"]
     world.placement.clear()
     world.nodes_[0]["power"] = {"wake": "none"}
     _news_models(monkeypatch, digest_model="m-far")

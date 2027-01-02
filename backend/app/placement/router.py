@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,12 +16,12 @@ from app.audit import service as audit
 from app.commander.teams import TeamError
 from app.database import SessionLocal
 from app.models import User
-from app.models_mgmt import gateway, local_llm, nodes, usage_placement
+from app.models_mgmt import gateway, local_llm, node_wake, node_words, nodes, usage_placement
 from app.models_mgmt.nodes import LOCAL_ID
-from app.placement import choose, machines, pick, store, teams
+from app.placement import asks, choose, machines, pick, pins, prefs, store, teams, wake
 from app.placement.choose import Task
 from app.placement.store import KINDS, Setting
-from app.security.deps import require_permission
+from app.security.deps import require_permission, user_permissions
 from app.work.units import UNITS_MAX, Needs
 
 router = APIRouter(prefix="/placement", tags=["placement"])
@@ -37,13 +37,28 @@ class PreviewBody(BaseModel):
     needs: Needs = Needs()
 
 
+class PrefsBody(BaseModel):
+    """渡した設定だけを選ぶ。"""
+    model_config = ConfigDict(extra="forbid")
+
+    wake: Literal["auto", "ask", "never"] | None = None
+    outside: Literal["never", "ask", "auto"] | None = None
+
+
+class AnswerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    yes: bool
+
+
 def _refuse(message: str, status: int = 422) -> HTTPException:
     return HTTPException(status_code=status, detail=message)
 
 
 def _choices(rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     """機械ごとに、この種類で使えるか（いまの設定に関わらず）。"""
-    refused = choose.choose(rows, [Task()], Setting(), kind=kind).refused
+    by = pick.asker()
+    refused = choose.choose(rows, [Task()], Setting(), kind=kind, by=by._replace(want="auto" if by.want == "ask" else by.want)).refused          # 聞けば使える機械は、使える
     return [{"machine": row["id"], "ok": row["id"] not in refused, "reason": refused.get(row["id"], "")} for row in rows]
 
 
@@ -51,13 +66,14 @@ def _choices(rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
 
 def _stored(kind: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     setting, names = pick.setting_of(kind), {row["id"]: row["name"] for row in rows}
-    one = now = choose.choose(rows, [Task()], setting, kind=kind)
+    by = pick.asker()
+    one = now = choose.choose(rows, [Task()], setting, kind=kind, by=by)
     if kind != "team":                     # チームは 1 台で動く。コマンドは、数で変わる
-        now = choose.choose(rows, [Task()] * PLENTY, setting, kind=kind)
-    why = (one.why if now.machines == one.machines
+        now = choose.choose(rows, [Task()] * PLENTY, setting, kind=kind, by=by)
+    why = (one.why if now.machines == one.machines or not one.machines
            else f"仕事が 1 つなら{names[one.machines[0]]}、たくさんあれば{'・'.join(names[machine] for machine in now.machines)}で動かします")
     shown = setting.model_dump(exclude={"unavailable", *(("spread",) if kind == "team" else ())})          # unavailable は AI（llm）だけの欄
-    return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why},
+    return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why, "ask": list(now.ask)},
             "choices": _choices(rows, kind)}
 
 
@@ -81,12 +97,16 @@ def _llm_setting(row: dict[str, Any]) -> dict[str, Any]:
     return {"mode": "fixed", "machines": [*dict.fromkeys(chain), *([LOCAL_ID] if row["last"] in ("auto", "local") else [])]}
 
 
-def _llm_reason(view: dict[str, Any] | None) -> str:
+def _llm_reason(view: dict[str, Any] | None, chosen: bool) -> str:
     if view is None:
         return "登録が消えています"
-    if view["status"] in ("up", "unknown", "cooldown") or view["status"] == "asleep" and view["power"]["auto_wake"]:
-        return "" if view["models"] else "モデルがありません"
-    return {"busy": "使用中です", "asleep": "寝ています。自動で起こす設定が切です（別の機械の設定で入れられます）", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
+    if view["status"] in ("asleep", "waking") and (node := nodes.get(view["id"])) is not None:
+        answer = wake.ask(node, wake.PERSON, wake.LLM, need=wake.CHOSEN if chosen else "")
+        if not answer.ok and answer.code != "ask":
+            return node_words.say(view["rest"] or "silent", answer.text)
+    elif view["status"] not in ("up", "unknown", "cooldown"):
+        return {"busy": "使用中です", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
+    return "" if view["models"] else "モデルがありません"
 
 
 def _llm_here() -> str:
@@ -110,7 +130,7 @@ def _llm(rows: list[dict[str, Any]]) -> dict[str, Any]:
     if setting["mode"] == "auto":          # 決めた機械では、並び順がそのまま使い方になる
         setting["spread"] = "one" if kept.spread == "one" else "auto"
     views = {node["id"]: nodes.view(node) for node in nodes.list_nodes() if not node.get("provider")}
-    reasons = {one: _llm_here() if one == LOCAL_ID else _llm_reason(views.get(one)) for one in [*(row["id"] for row in rows), *setting["machines"]]}
+    reasons = {one: _llm_here() if one == LOCAL_ID else _llm_reason(views.get(one), one in setting["machines"]) for one in [*(row["id"] for row in rows), *setting["machines"]]}
     named = [usage["label"] for usage in usage_placement.USAGES if usage["id"] != LLM_USAGE and usage_placement.resolve(usage["id"])["from"] == usage["id"]]
     if setting["mode"] == "auto":
         able = _llm_auto(views, reasons)
@@ -144,12 +164,12 @@ async def preview(body: PreviewBody, _user: User = Depends(require_permission("w
         shown = await asyncio.to_thread(lambda: _llm(rows) if body.kind == "llm" else next((row for row in _addons(rows) if row["kind"] == body.kind), None))
         if shown is None:
             raise _refuse("その拡張機能は登録されていません", 404)
-        return {"machines": shown["now"]["machines"][:1], "spread": "one", "why": shown["now"]["why"], "seconds": None,
+        return {"machines": shown["now"]["machines"][:1], "spread": "one", "why": shown["now"]["why"], "seconds": None, "ask": [],
                 "refused": [{"machine": row["machine"], "reason": row["reason"]} for row in shown["choices"] if not row["ok"]]}
     if body.kind not in KINDS:
         raise _refuse("その種類の仕事はありません", 404)
     choice, _rows = await pick.pick(body.kind, [Task(needs=body.needs)] * (1 if body.kind == "team" else body.count))
-    return {"machines": choice.machines, "spread": choice.spread, "why": choice.why, "seconds": round(choice.seconds) if choice.machines else None,
+    return {"machines": choice.machines, "spread": choice.spread, "why": choice.why, "seconds": round(choice.seconds) if choice.machines else None, "ask": list(choice.ask),
             "refused": [{"machine": machine, "reason": reason} for machine, reason in choice.refused.items()]}
 
 
@@ -196,6 +216,66 @@ def _known(setting: Setting) -> None:
         raise _refuse(f"登録されていない機械です: {missing[0][:64]}")
 
 
+# ---- まかせ方（prefs.py）・自分で決めた物（pins.py）・聞いてから（asks.py） ----
+
+@router.get("/prefs")
+def get_prefs(_user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    return prefs.view()
+
+
+@router.put("/prefs")
+def put_prefs(body: PrefsBody, request: Request, user: User = Depends(require_permission("settings.manage"))) -> dict[str, Any]:
+    try:
+        shown = prefs.choose(wake=body.wake, outside=body.outside)
+    except prefs.PrefError as exc:
+        raise HTTPException(status_code=422, detail={"code": "prefs_refused", "message": str(exc), "where": exc.where}) from exc
+    _record("placement.prefs", "prefs", body.model_dump(exclude_none=True), user, request)
+    return shown
+
+
+@router.get("/pins")
+def get_pins(_user: User = Depends(require_permission("settings.manage"))) -> dict[str, Any]:
+    return {"pins": pins.listing()}
+
+
+def _manages(user: User) -> bool:
+    return "settings.manage" in user_permissions(user)
+
+
+@router.get("/asks")
+def get_asks(user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    """この人の頼みの問いと、この人が答えてよい問い（答えられない物は answerable = false。だれの頼みか分からない物と、設定を越えて起こす物に答えられるのは、管理者だけ）。"""
+    return {"asks": asks.listing(user.id, manager=_manages(user))}
+
+
+@router.post("/asks/{ask_id}")
+async def answer_ask(ask_id: str, body: AnswerBody, request: Request, user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    """はい = 起こし始める（待たない）か、その 1 回の送信を通す。頼み直すのは画面の側。いいえ = 消して、しばらく起こさない。"""
+    gone = _refuse("その問いは、もうありません（期限が切れたか、答え終わっています）", 404)
+    found, may = asks.find(ask_id, user.id, manager=_manages(user))
+    if found is None:
+        raise gone
+    if not may:
+        raise _refuse(f"{found.name}: 答えられるのは、{asks.WHO}です", 403)
+    node = await asyncio.to_thread(nodes.get, found.target) if body.yes and found.what == "wake" else None
+    if body.yes and found.what == "wake":
+        if node is None:
+            raise _refuse("その機械の登録が消えています", 404)
+        now = await asyncio.to_thread(lambda: wake.ask(node, wake.PERSON, need=found.need))          # 聞いた後に、設定・回数・ゲームの決まりが変わったかもしれない
+        if not now.ok and not now.ask:
+            raise _refuse(f"{node['name']}: {now.text}", 409)
+        if now.code not in ("", "ask") and not _manages(user):
+            raise _refuse(f"{node['name']}: {now.text}。起こせるのは、{asks.WHO}です", 403)
+    if not asks.close(found, body.yes):
+        raise gone
+    if node is not None:
+        node_wake.start(node, why=found.need)
+    elif body.yes:
+        asks.let(found)
+    await asyncio.to_thread(_record, f"placement.ask.{found.what}", found.target, {"yes": body.yes, "by": found.by}, user, request)
+    return {"ok": body.yes, "what": found.what, "target": found.target}
+
+
 @router.put("/{kind}")
 async def change(kind: str, body: Setting, request: Request, user: User = Depends(require_permission("settings.manage"))) -> dict[str, Any]:
     """配り方を変える。`addon:<id>` と `llm` は、元の設定へ渡す。答えは、変えた後の GET と同じ。"""
@@ -215,10 +295,10 @@ async def change(kind: str, body: Setting, request: Request, user: User = Depend
         await asyncio.to_thread(store.put, kind, body)
     else:
         raise _refuse("その種類の仕事はありません", 404)
-    await asyncio.to_thread(_audited, kind, body, user, request)
+    await asyncio.to_thread(_record, "placement.change", kind, body.model_dump(), user, request)
     return await overview(user)
 
 
-def _audited(kind: str, setting: Setting, user: User, request: Request) -> None:
+def _record(action: str, target: str, values: dict[str, Any], user: User, request: Request) -> None:
     with SessionLocal() as db:
-        audit.record(db, "placement.change", user=user, resource_type="placement", resource_id=kind, request=request, metadata=setting.model_dump())
+        audit.record(db, action, user=user, resource_type="placement", resource_id=target, request=request, metadata=values)
