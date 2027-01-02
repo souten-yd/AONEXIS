@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7942 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7945 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -125,6 +125,7 @@
 - `test_run_shows_the_lenders_steps` — 目的: 借りている Add-on の答えが今までの形で返り、Job に貸す側の段と進み具合が出続けること。
 - `test_workflow_and_delegation_use_the_same_road` — 目的: Workflow・委任・コマンドも、呼ぶ側を変えずに同じ道で借り物を使えること。約束に無い種類と、この機械の物を指す文脈は断ること。
 - `test_sleeping_machine_is_woken_and_used` — 目的: 寝ている機械は、使ったときだけ起こして、起きたら続けること。
+- `test_a_machine_that_fell_asleep_just_now_is_woken` — 目的: 眠った直後（健康確認がまだ「起きている」と覚えている間）に頼んでも、起こして続けること。機械が動いていて返事だけが悪いなら、起こす合図を送らないこと。
 - `test_machine_that_cannot_wake_gives_the_reason` — 目的: 起こす設定が無い・起こしても起きないとき、待ち続けずに理由を出すこと。続けて頼まれても、毎回待たせないこと。
 - `test_busy_machine_answers_at_once` — 目的: ゲーム中などの使用中の機械では、待たずに理由を返すこと。
 - `test_a_game_on_the_lender_stops_the_lent_run_and_it_is_done_again_after_the_game` — 目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消して GPU を空け、ゲームが終わったら最初からやり直すこと。
@@ -7429,6 +7430,7 @@
 - `test_long_jobs_go_first_and_unknown_ones_stay_in_order` — 長い仕事を先に出す（終わりが揃う）。長さを知らない仕事は、頼まれた順のまま、知っている物の平均の所へ。
 - `test_faster_machines_take_more` — 空いた枠が次を取るので、3 倍速い機械が 3 倍近く取る。送る秒の記録も見込みに入る。
 - `test_jobs_only_one_machine_can_run_do_not_stop_the_rest` — Mac でしか動かない仕事が混ざっていても、並べて全部を動かせる。1 台でと言われたら、できないと答える。
+- `test_awake_machines_keep_working_while_another_wakes` — 目的: 寝ている機械でしか動かない仕事が混ざっていても、起きるのを待つ間、ほかの仕事は起きている機械で進むこと。1 台でと言われたら、その 1 台だけ。
 - `test_settings_and_seconds_are_small_private_files` — 設定と前の秒は data の下の 0600 の JSON。秒は同じ組を置き換え、2000 件まで。知らない形の設定は自動として読む。
 - `test_overview_and_preview` — 種類ごとの設定・いまの行き先・使えない理由が 1 回で分かり、preview は頼まずに行き先だけを返す。
 - `test_changing_the_setting_needs_the_right_and_is_recorded` — 手で決めた設定が残って答えに出る。登録に無い機械・空の選びは断る。監査に残り、権限の無い人は変えられない。
@@ -10837,6 +10839,7 @@
 - `test_a_late_yes_from_a_machine_already_dropped_moves_the_work` — 目的: 頼んだ仕事の「受け付けました」が届く前にその機械を外したとき、仕事を失敗にせず、別の機械でやり直すこと。
 - `test_work_that_talks_to_the_outside_is_not_done_twice` — 目的: 外へ通信する仕事（network が none でない）が動き出した後で機械が止まったら、自動ではやり直さず、理由を返して人に任せること。
 - `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
+- `test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do` — 目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こさない設定なら起こさず、理由を返すこと。
 - `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
 - `test_protected_work_never_goes_out_for_parts` — 目的: 守る資料の仕事では、この機械で動かす分も部品の配布元へ通信しないこと。支度を前に作ってある機械があれば、そこで動くこと。
 - `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
@@ -13284,7 +13287,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8782・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 898・試験 8785・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

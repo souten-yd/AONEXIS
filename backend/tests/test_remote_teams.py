@@ -311,6 +311,7 @@ def test_a_cut_line_is_shown_and_continues_after_a_restart(board, monkeypatch):
     monkeypatch.setattr(remote_teams, "PRESS_S", 0.2)
     async def still_up(_node):               # 切れた直後の健康確認は、まだ起きている扱い（何度か続けて外れるまで変えない）
         nodes.state("pc").healthy = True
+        return {"ok": False}
 
     monkeypatch.setattr(nodes, "probe", still_up)
     pressed = time.monotonic()

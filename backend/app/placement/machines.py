@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 from app.addons import registry, remote
-from app.addons.remote import Link, RemoteError
+from app.addons.remote import ALIVE_S, Link, RemoteError
 from app.config import data_dir
 from app.models_mgmt import node_wake, nodes
 from app.placement import store
@@ -22,7 +22,6 @@ from app.work import container, slots
 
 FRESH_S = 30.0
 ASK_S = 8.0
-ALIVE_S = 1.5
 LENDS_S = 600.0                          # 許可を頼める機械か（_lends）を、確かめ直す間
 _KEPT = ("os", "arch", "cores", "memory_total_gb", "tools", "allows", "reasons", "wake_s", "llm_only")       # 寝ている間も使う値
 LLM_ONLY = "LLM だけ使えます（この機械には AONEXIS がありません）"

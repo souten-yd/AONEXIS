@@ -49,6 +49,7 @@ AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_protected", 
 NOT_STARTED = AGAIN - {"interrupted"}                          # コマンドを動かす前に断られた（やり直しても、同じ事は 2 度起きない）
 UNABLE = frozenset({"work_prepare", "work_protected"})          # その機械では、同じ支度の仕事を動かせない
 ASK_PERSON = "外へ通信する仕事なので、自動ではやり直しません。確かめてから、もう一度頼んでください"
+CUT = frozenset({"lender_lost", "lender_unreachable"})
 # 相手ではなく、頼んだ中身への断り。ほかの機械でも同じ答えになる
 REFUSED = frozenset({"invalid_request", "body_too_large"})
 
@@ -149,7 +150,7 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
                         refused=[{"machine": one, "name": rows[one]["name"] if one in rows else one, "reason": why} for one, why in choice.refused.items()])
         if not choice.machines:
             raise WorkError(f"{choice.why}。設定の「仕事の配り方」で直せます" if choice.refused else choice.why)
-        await _Run(report, source, choice, rows, past, prepare, local_only=local_only, fail_fast=fail_fast, on_change=on_change, job=job).go()
+        await _Run(report, source, choice, rows, past, prepare, local_only=local_only, fail_fast=fail_fast, on_change=on_change, job=job, wake=pick.setting_of(kind).wake).go()
         return report
     except WorkError:
         await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
@@ -170,6 +171,7 @@ class _Place:
         self.most, self.full_until = 0, 0.0          # 枠が埋まっていると言われたときに動いていた数と、次に試す時刻
         self.full_since: float | None = None         # 続けて断られ始めた時刻
         self.borrowed: Borrowed | None = None
+        self.cut = False                             # 断られたのではなく、通信が切れて外した
 
     def ready(self) -> bool:
         return self.alive and (self.here or self.borrowed is not None)
@@ -200,7 +202,8 @@ class _Run:
     """1 回の頼みの配り手。"""
 
     def __init__(self, report: Report, source: Source, choice: choose.Choice, machines: dict[str, dict[str, Any]], past: store.Past, prepare: Prepares, *,
-                 local_only: bool, fail_fast: bool, on_change: OnChange | None, job: Any) -> None:
+                 local_only: bool, fail_fast: bool, on_change: OnChange | None, job: Any, wake: bool) -> None:
+        self.wake = wake
         self.report, self.source, self.choice, self.machines, self.prepare = report, source, choice, machines, prepare
         self.local_only, self.fail_fast, self.on_change, self.job = local_only, fail_fast, on_change, job
         rows = {row.unit.id: row for row in report.rows}
@@ -209,6 +212,7 @@ class _Run:
         self.past, self.lengths = past, {}
         self.places: dict[str, _Place] = {}
         self.standby = list(choice.standby)
+        self.again: set[str] = set()                 # 切れた後に、もう 1 回つなぎ直した機械
         self.tasks: set[asyncio.Task] = set()
         self.changed = asyncio.Event()
         self.sent: list[tuple[str, str, float]] = []
@@ -291,7 +295,7 @@ class _Run:
                     nodes.state(place.id).last_used = time.monotonic()        # 使っている間は、自動で眠らせない
                     await self._turn()
         except RemoteError as exc:
-            self._lose(place, str(exc))
+            self._lose(place, str(exc), cut=exc.code in CUT)
         except GitError as exc:
             self._lose(place, f"作業場所を送れません: {exc}")
         except Exception as exc:  # noqa: BLE001 - 1 台の思わぬ失敗で、ほかの機械の仕事まで止めない
@@ -304,10 +308,10 @@ class _Run:
         await self._changes(5.0)
         await asyncio.sleep(0.02)
 
-    def _lose(self, place: _Place, reason: str) -> None:
+    def _lose(self, place: _Place, reason: str, *, cut: bool = False) -> None:
         """この機械はもう使わない。動かしていた仕事は、それぞれの待ちが失敗して列へ戻る。"""
         if place.alive:
-            place.alive = False
+            place.alive, place.cut = False, cut
             place.shown.update(state="lost", said=reason)
             logger.warning("仕事を配る機械を外しました machine=%s", place.id)
         self.changed.set()
@@ -335,6 +339,13 @@ class _Run:
                 one not in row.lost and not choose.lacks(self.machines[one], row.unit.needs) for row in rows)), "")):
             self.standby.remove(spare)
             self._open(spare)
+        # そこでしか動かせない仕事が残ったら、切れた機械を 1 回だけ起こして（眠った・電源が切れた）続ける。断られた機械は開け直さない
+        cut = [one for one in self.places.values() if one.cut and not one.alive and one.id not in self.again]
+        for place in [one for one in cut if self.wake and one.machine["wakeable"] and not one.machine.get("by_hand")]:
+            if any(self._able(place, row) for row in stuck()):
+                self.again.add(place.id)
+                self.machines[place.id] = {**place.machine, "awake": False}
+                self._open(place.id)
         for row in list(self.queue):
             if not any(self._may(place, row) for place in self._alive()):
                 self.queue.remove(row)
@@ -414,7 +425,7 @@ class _Run:
             if exc.code in REFUSED:
                 self._ended(place, row, result)
             else:
-                self._lose(place, str(exc))
+                self._lose(place, str(exc), cut=exc.code in CUT)
                 self._again(place, row, result)
         except Exception as exc:  # noqa: BLE001 - 仕事 1 つの思わぬ失敗で、ほかの仕事まで止めない
             logger.exception("仕事を動かせません machine=%s", place.id)

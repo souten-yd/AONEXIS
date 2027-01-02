@@ -145,6 +145,18 @@ def test_jobs_only_one_machine_can_run_do_not_stop_the_rest():
     assert choose.choose([LOCAL, PC], tasks, ONE).why.startswith("1 台で全部を動かせる機械がありません")
 
 
+def test_awake_machines_keep_working_while_another_wakes():
+    """目的: 寝ている機械でしか動かない仕事が混ざっていても、起きるのを待つ間、ほかの仕事は起きている機械で進むこと。1 台でと言われたら、その 1 台だけ。
+    評価: Linux の仕事 1 つとどこでもよい 3 個を、Mac と寝ている Linux へ。対象: choose.choose。根拠: Mac だけなら 7 秒の仕事が、起きるまで 61 秒 1 つも進まなかった（2027-01-02 の通しの試し）。"""
+    mac, asleep = machine(os="mac"), machine("pc", **ASLEEP, wake_s=40)
+    mixed = [Task("計測", Needs(os="linux")), *(Task(f"a{n}") for n in range(3))]
+    found = choose.choose([mac, asleep], mixed, AUTO)
+    assert (found.machines, found.spread) == (["local", "pc"], "many") and "起きるのを待つ間も" in found.why
+    assert choose.choose([mac, asleep], mixed[:1], AUTO).machines == ["pc"]
+    assert choose.choose([mac, asleep], [mixed[0], mixed[0]], AUTO).machines == ["pc"]                # どれも寝ている機械の仕事
+    assert choose.choose([mac, asleep], mixed, ONE).machines == ["pc"]
+
+
 # ---- 設定と記録 ----
 
 def test_settings_and_seconds_are_small_private_files(monkeypatch, tmp_path):
