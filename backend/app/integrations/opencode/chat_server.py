@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from app.addons import desk_marks
 from app.http_tls import shared_ssl_context
 from app.integrations.opencode import child_steps
 from app.models_mgmt import live_stats
@@ -117,8 +118,9 @@ def _state_dir() -> Path:
     return path
 
 
-def server_key(project: Path, owner_user_id: int | None) -> str:
-    return hashlib.sha256(f"{owner_user_id}:{project.resolve()}".encode()).hexdigest()[:12]
+def server_key(project: Path, owner_user_id: int | None, lent: list[str] | tuple[str, ...] = ()) -> str:
+    """lent は、会話に触ったほかの機械。持ち主だけの会話とは、サーバーも道具の鍵も分ける（addons/desk_marks.py）。"""
+    return hashlib.sha256(":".join([f"{owner_user_id}:{project.resolve()}", *sorted(lent)]).encode()).hexdigest()[:12]
 
 
 def _state_path(key: str) -> Path:
@@ -167,6 +169,8 @@ def stale(server: Server) -> bool:
     current = app_version()
     if current and server.app_version != current:
         return True
+    if not server.workspace and server.key == server_key(Path(server.project), server.owner) and desk_marks.who(desk_marks.SERVER + server.key):
+        return True                  # 持ち主のサーバーで動いている間に、ほかの機械が触った。次の会話は、印の無いサーバーで
     return server.models is not None and bool(set(provider.offered_models()) - set(server.models))
 
 
@@ -314,6 +318,7 @@ def stop(key: str) -> None:
 
     provider.release_box(Path(server.config))     # 箱の外の中継と pod（AI アシスタントの箱）
     _state_path(key).unlink(missing_ok=True)
+    desk_marks.ended(desk_marks.SERVER + key)
     if server.workspace:
         # 設定は箱のホームの中（箱ごと残る）。消すのはパスワードの env-file と権限のファイルだけ
         _workspace_env_file(key).unlink(missing_ok=True)
@@ -357,7 +362,7 @@ def touch(server: Server) -> None:
     _save(server)
 
 
-def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
+def _start(project: Path, owner_user_id: int | None, key: str, lent: list[str] | tuple[str, ...] = ()) -> Server:
     """設定を書き、systemd のユーザーユニットで `opencode serve` を起こす（同期。to_thread で呼ぶ）。"""
     from app.integrations.opencode import provider
 
@@ -373,7 +378,7 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
         model = default_ref.split("/", 1)[1]
     config = provider._runtime_config(
         f"chat-{key}", endpoint, model, owner_user_id=owner_user_id,
-        project_id=provider._managed_project_id(project), runtime=runtime, chat_server=True,
+        project_id=provider._managed_project_id(project), runtime=runtime, chat_server=True, lent=lent,
     )
     permission_file = config / "opencode" / "controldeck-permission.json"
     port = _free_port()
@@ -510,8 +515,8 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
     return server
 
 
-async def ensure(project: Path, owner_user_id: int | None, *, network: str = "gateway") -> Server:
-    """このプロジェクトのサーバーを返す。無ければ起こし、応答するまで待つ。
+async def ensure(project: Path, owner_user_id: int | None, *, conversation: str, network: str = "gateway") -> Server:
+    """このプロジェクトのサーバーを返す。無ければ起こし、応答するまで待つ。conversation は、これを使う会話。
 
     プロジェクトが作業場（開発用の箱）なら、その箱の pod の中で起こす（持ち主だけ）。
     network は作業場の起動へ渡す（今は "gateway" だけ。秘密の会話用の "none" を段 2 で足す余地）。
@@ -521,8 +526,9 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
     # resolving the project. The legacy launcher has no isolated mode either.
     if network != "gateway":
         raise ChatServerError(f"作業場の network は {network} にまだ対応していません")
-    key = server_key(project, owner_user_id)
     box = await asyncio.to_thread(workspace_box, project, owner_user_id)
+    lent = [] if box else await asyncio.to_thread(desk_marks.who, desk_marks.TALK + conversation)
+    key = server_key(project, owner_user_id, lent)
     lock = _locks.setdefault(key, asyncio.Lock())
     async with lock:
         await asyncio.to_thread(reap_idle, keep=key)
@@ -545,6 +551,7 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
                 logger.warning("回の途中の OpenCode のサーバー %s が応じないので作り直します", key)
         if server is not None and await _healthy(server):
             await asyncio.to_thread(touch, server)
+            await asyncio.to_thread(desk_marks.started, key, conversation, server.workspace)
             if box is not None:
                 from app.maintenance import workspaces
 
@@ -555,7 +562,8 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
         if box is not None:
             server = await asyncio.to_thread(_start_workspace, box, owner_user_id, key, network=network)
         else:
-            server = await asyncio.to_thread(_start, project, owner_user_id, key)
+            server = await asyncio.to_thread(_start, project, owner_user_id, key, lent)
+        await asyncio.to_thread(desk_marks.started, key, conversation, server.workspace)
         deadline = time.monotonic() + START_TIMEOUT
         while time.monotonic() < deadline:
             if await _healthy(server):

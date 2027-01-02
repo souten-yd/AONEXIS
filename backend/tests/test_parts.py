@@ -254,7 +254,7 @@ def test_the_table_matches_the_real_parts():
     for row, paths in rows.items():
         assert row.lend in ("", parts.NOW) or any(f"{path}/".startswith(f"{row.lend}/") for path in paths), row.where
     served = {path.split("/")[1] for row, paths in rows.items() if row.lend == parts.NOW for path in paths} | {row.lend[1:] for row in rows if row.lend.startswith("/")}
-    asked = {path.split("/")[0] for _method, path, _pattern in desk._TABLE}
+    asked = {path.split("/")[0] for _kind, _method, path, _pattern in desk._TABLE}
     assert asked <= served
     assert {row.lend for row in parts.LOOPS} <= {row.lend for row in rows}
 

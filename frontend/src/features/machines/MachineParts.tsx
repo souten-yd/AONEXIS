@@ -115,7 +115,7 @@ function SeenRows({ rows }: { rows: SeenRow[] }) {
   </ul>;
 }
 
-/** 開く機械の選択（端末など、機械ごとに画面を分ける所）。 */
+/** 端末を開く機械の選択。端末だけを許されていない機械も、そうと分かるように並べる。 */
 export function MachineSwitch({ to, label = "機械" }: { to: string; label?: string }) {
   const machine = useMachine();
   const { others } = useMachines();
@@ -129,7 +129,7 @@ export function MachineSwitch({ to, label = "機械" }: { to: string; label?: st
       className="min-h-11 min-w-0 flex-1 rounded-xl border border-zinc-300 bg-transparent px-3 dark:border-zinc-700 dark:bg-zinc-900">
       <option value="">{HERE_NAME}</option>
       {!known && <option value={machine.id}>{machine.id}</option>}
-      {others.map((item) => <option key={item.id} value={item.id}>{item.name}{item.state === "ready" ? "" : `（${stateLabel(item, rests.get(item.id)?.rest)}）`}</option>)}
+      {others.map((item) => <option key={item.id} value={item.id}>{item.name}{item.shell_refusal ? "（端末は使えません）" : item.state === "ready" ? "" : `（${stateLabel(item, rests.get(item.id)?.rest)}）`}</option>)}
     </select>
   </label>;
 }

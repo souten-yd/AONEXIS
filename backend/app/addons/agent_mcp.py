@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.addon_runtime import grants as runtime_grants
-from app.addons import execution, inbox, machine_tools, ops_tools, registry, tokens, work_tools
+from app.addons import desk_marks, execution, inbox, machine_tools, ops_tools, registry, tokens, work_tools
 from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / route_verify が vars() で拾う
     OPS_ADDON_UPDATE_TOOL, OPS_ADDONS_TOOL, OPS_BACKUP_CREATE_TOOL, OPS_BACKUP_LIST_TOOL, OPS_CONFIG_READ_TOOL, OPS_GIT_TOOL,
     OPS_HEALTH_TOOL, OPS_HISTORY_TOOL, OPS_JOB_CANCEL_TOOL, OPS_JOBS_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_RESTART_TOOL,
@@ -269,6 +269,8 @@ def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: b
          "description": ("チームの仕事（task_id は nexarch_team_status の tasks[].id）を 1 つずつ扱う。止まった・やり直したい仕事に使う。"
                          "action=redo: note（指摘・指示）つきでもう一度やらせる。drop: 取り下げる（reason）。"
                          "fix_checks: 確認のコマンド（checks・1 行ずつ）を直して確かめ直す（blocked_reason が check_command_error・same_failure の仕事や確認待ちの仕事）。"
+                         "コマンドはこの機械の上でそのまま動くので、confirmed_by_user を付けない呼び出しは何も変えず、動くコマンドだけ返す。"
+                         "利用者へそれを見せて、はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。"
                          "candidates: 担い手の候補の一覧（choice_id）。reassign: 候補の choice_id の担い手へ替えて再開（止まった仕事だけ）。"
                          "stop: 走っている実行を止める。状態に合わない操作は 409 で断る。利用者がこの会話で頼んだことだけ行う。"),
          "inputSchema": {"type": "object", "additionalProperties": False, "required": ["team_id", "action"], "properties": {
@@ -277,6 +279,7 @@ def _nexarch_tools(project_id: object, permissions: set[str], *, orchestrator: b
              "task_id": {"type": "integer", "minimum": 1},
              "note": text(4000, "redo の指示"), "reason": text(200, "drop の理由"),
              "checks": {"type": "array", "maxItems": 8, "items": {"type": "string", "maxLength": 300}},
+             "confirmed_by_user": {"type": "boolean", "description": "fix_checks だけ"},
              "choice_id": text(200, "reassign の担い手（candidates の choice_id）")}}},
         {"name": NEXARCH_FINISH_TOOL,
          "description": ("チームの結果を元のブランチへ取り込む（land）・チームを完了にして閉じる（close・残った仕事は取り下げ）。"
@@ -373,6 +376,14 @@ def _conversation_of(claims: dict[str, Any]) -> str:
     return str(row[0]) if row and row[0] else ""
 
 
+def _holds(team: dict, owner: object) -> bool:
+    """この利用者のチームか。持ち主の記録が無いチームは管理者の物（security/deps.py の sight と同じ決まり）。利用者の付かない呼び出し（司令塔の鍵）は今までどおり。"""
+    from app.security import permits
+
+    held = team.get("owner_user_id")
+    return held == owner if held else not isinstance(owner, int) or bool(permits.manager(owner))
+
+
 def _team_for(team_id: object, claims: dict[str, Any]) -> dict:
     """道具が触れるチーム: 番号の形・在ること・この利用者が作ったもの（他の利用者のチームは見せない）。"""
     from app.commander import leader_mcp
@@ -384,7 +395,7 @@ def _team_for(team_id: object, claims: dict[str, Any]) -> dict:
     except leader_mcp.ToolError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     owner = claims.get("actor_user_id")
-    if team.get("owner_user_id") and team.get("owner_user_id") != owner:
+    if not _holds(team, owner):
         raise HTTPException(status_code=404, detail="そのチームは見つかりません")
     return team
 
@@ -474,7 +485,7 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
             raise HTTPException(status_code=422, detail="引数はありません")
         owner = claims.get("actor_user_id")
         conversation = _conversation_of(claims)
-        rows = [t for t in teams.list_teams() if not t.get("owner_user_id") or t.get("owner_user_id") == owner]
+        rows = [t for t in teams.list_teams() if _holds(t, owner)]
         rows.sort(key=lambda t: float(t.get("created_at") or 0), reverse=True)
 
         def brief(t: dict) -> dict:
@@ -522,7 +533,7 @@ def team_tool(team: dict, name: str, arguments: dict[str, Any], *, trusted: bool
         except teams.TeamError as exc:
             raise HTTPException(status_code=getattr(exc, "status_code", 422), detail=str(exc)) from exc
     if name == NEXARCH_TASK_TOOL:
-        return _nexarch_task(team, arguments)
+        return _nexarch_task(team, arguments, trusted=trusted)
     if name == NEXARCH_FINISH_TOOL:
         return _nexarch_finish(team, arguments)
     if name == NEXARCH_STATUS_TOOL:
@@ -635,12 +646,13 @@ def _nexarch_settings(team: dict, arguments: dict[str, Any], *, trusted: bool) -
     return {"ok": True, "changed": [c["field"] for c in changes], "note": "変えました（Nexarch の画面にも同じ値が出ます）"}
 
 
-def _nexarch_task(team: dict, arguments: dict[str, Any]) -> dict:
+def _nexarch_task(team: dict, arguments: dict[str, Any], *, trusted: bool) -> dict:
     """仕事ごとの操作。画面・チームリーダーと同じ既存の処理を呼ぶ（redo=leader_mcp._redo・drop=tool_drop_task・
-    fix_checks=tool_fix_checks・reassign=team_roles.choose_handoff・stop=team_runner.stop_run）。状態の判断も既存の側が持つ。"""
+    fix_checks=tool_fix_checks・reassign=team_roles.choose_handoff・stop=team_runner.stop_run）。状態の判断も既存の側が持つ。
+    fix_checks は、書いたコマンドがこの機械でそのまま動くので、司令塔の鍵のほかは confirmed_by_user の 2 段（無ければ動く物だけ返す）。"""
     from app.commander import leader_mcp, models as model_list, team_actions, team_roles, team_runner, teams
 
-    allowed = {"team_id", "action", "task_id", "note", "reason", "checks", "choice_id"}
+    allowed = {"team_id", "action", "task_id", "note", "reason", "checks", "choice_id", "confirmed_by_user"}
     action = arguments.get("action")
     if not set(arguments) <= allowed or action not in ("redo", "drop", "fix_checks", "candidates", "reassign", "stop"):
         raise HTTPException(status_code=422, detail="action は redo・drop・fix_checks・candidates・reassign・stop のどれかです")
@@ -658,6 +670,14 @@ def _nexarch_task(team: dict, arguments: dict[str, Any]) -> dict:
             return team_actions.drop_task(team_id, task_id, arguments.get("reason") or "") \
                 | {"note": "取り下げました（画面の警告と段の数から外れます）"}
         if action == "fix_checks":
+            if not trusted and arguments.get("confirmed_by_user") is not True:
+                leader_mcp.need_fixable(task)
+                checks, dropped = leader_mcp.clean_checks(arguments.get("checks"))
+                if not checks:
+                    raise HTTPException(status_code=422, detail="直した確認のコマンドがありません（1 行・パイプや && なしの形だけ通ります）")
+                return {"needs_confirmation": True, "action": "fix_checks", "task_id": task_id, "checks": checks, "dropped": dropped,
+                        "note": "まだ変えていません。この確認のコマンドは、チームの作業場所で、この機械の上でそのまま動きます。"
+                                "利用者へコマンドを見せて、はっきり頼まれたら confirmed_by_user=true で呼ぶ"}
             return leader_mcp.tool_fix_checks(team_id, {"run_id": task_id, "checks": arguments.get("checks")})
         if action == "stop":
             if not team_runner.stop_run(team_id, task_id):
@@ -1397,16 +1417,21 @@ async def _run_research(arguments: dict[str, Any], user: User, claims: dict[str,
     }
 
 
-def issue_opencode_token(user_id: int, correlation_id: str, *, project_id: str | None = None) -> str:
+def issue_opencode_token(user_id: int, correlation_id: str, *, project_id: str | None = None, lent: list[str] | tuple[str, ...] = ()) -> str:
+    """lent は、この会話に触った借り手（desk_marks）。端末を許していない借り手なら、この鍵の道具が減る（_permissions）。"""
     safe = re.sub(r"[^A-Za-z0-9_-]", "", correlation_id)[:64]
     if not safe:
         raise ValueError("OpenCode correlation IDが不正です")
+    from app.models_mgmt import node_router
+
     return tokens.issue(
         "control-deck",
         subject=f"opencode:{safe}",
         kind="agent-mcp",
         actor_user_id=user_id,
         project_id=project_id,
+        lent=lent,
+        unattended=node_router.is_background(),
         ttl_seconds=MCP_TOKEN_TTL_SECONDS,
     )
 
@@ -1550,6 +1575,7 @@ def _renewed_token(claims: dict[str, Any]) -> str | None:
         return issue_opencode_token(
             actor_user_id, correlation,
             project_id=project_id if isinstance(project_id, str) else None,
+            lent=claims.get("lent") or (),
         )
     except ValueError:
         return None
@@ -1587,7 +1613,55 @@ def _bearer_user(
     user = db.get(User, actor_user_id)
     if user is None or not user.is_active or "workflows.run" not in user_permissions(user):
         raise HTTPException(status_code=403, detail="Add-on agent toolを利用できません")
+    _attend(claims)
     return user, claims
+
+
+# 端末を許していない機械が触った会話・作業場の AI から外す力。terminal.use は、AI チーム（作業場所と確認のコマンドが箱の外で動く）。
+# settings.manage は、本番の操作・診断・有料の計算機・ほかの機械のファイル（許した相手の、そのまた先の機械）
+_NEEDS_SHELL = frozenset({"terminal.use", "settings.manage"})
+
+
+def _asked_by(claims: dict[str, Any]) -> set[str]:
+    """この鍵の仕事に触った、ほかの機械。鍵に書いた物と、いま付いている印の両方。"""
+    job = str(claims.get("sub") or "").removeprefix("opencode:")
+    if is_cli(claims) or is_orchestrator(claims):           # この機械の端末から使う鍵
+        return set()
+    if re.fullmatch(r"chat-[0-9a-f]{12}", job):
+        now = desk_marks.who(desk_marks.SERVER + job.removeprefix("chat-"))
+    elif job.startswith("sandbox-"):
+        now = desk_marks.who(desk_marks.BOX + job.removeprefix("sandbox-"))
+    else:
+        scope = worker_scope(claims)
+        talk = _team_conversation(scope["team"]) if scope else _conversation_of(claims)
+        now = desk_marks.who(desk_marks.TALK + talk) if talk else []
+    return {*(claims.get("lent") or ()), *now}
+
+
+def _team_conversation(team_id: str) -> str:
+    """チームを頼んだ会話。"""
+    from app.commander import leader_mcp
+
+    try:
+        return str((leader_mcp._read(team_id).get("origin") or {}).get("conversation_id") or "")  # noqa: SLF001
+    except leader_mcp.ToolError:
+        return ""
+
+
+def _permissions(user: User, claims: dict[str, Any]) -> set[str]:
+    """この鍵の道具が持つ権限。一覧も呼び出しも、必ずここを通す。許しは毎回見るので、外すと動いている会話にもすぐ効く。"""
+    allowed = user_permissions(user)
+    return allowed - _NEEDS_SHELL if desk_marks.limited(_asked_by(claims)) else allowed
+
+
+def _attend(claims: dict[str, Any]) -> None:
+    """この呼び出しは、だれの頼みか。チームの担い手なら板の記録、ほかは鍵を作った時の印（鍵の更新でも引き継ぐ）。"""
+    from app.commander import teams
+    from app.models_mgmt import node_router
+
+    scope = worker_scope(claims)
+    team = next((t for t in teams.load_all() if t["id"] == scope["team"]), {}) if scope else {}
+    node_router.attend(claims.get("unattended") is not True and team.get("unattended") is not True)
 
 
 def _eligible_output_addons(permissions: set[str]) -> list[str]:
@@ -1770,7 +1844,7 @@ async def list_tools(
 ):
     user, claims = _bearer_user(authorization, db, request)
     _offer_renewal(response, claims)
-    permissions = user_permissions(user)
+    permissions = await asyncio.to_thread(_permissions, user, claims)
     scope = worker_scope(claims)
     readonly_worker = bool(scope and scope["readonly"])
     threshold = _contract_threshold()
@@ -1880,7 +1954,7 @@ async def call_tool(
 ):
     user, claims = _bearer_user(authorization, db, request)
     _offer_renewal(response, claims)
-    permissions = user_permissions(user)
+    permissions = await asyncio.to_thread(_permissions, user, claims)
     scope = worker_scope(claims)
     if scope and scope["readonly"]:
         _reject_readonly_worker(scope, body.name)

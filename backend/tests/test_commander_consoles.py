@@ -146,7 +146,7 @@ class FakeManager:
     def list_sessions(self) -> list[dict]:
         return [{"id": f"{i:08x}"} for i in range(self.existing)]
 
-    def create_session(self, cwd=None, command=None, *, engine="v1", env=None):  # noqa: ANN001
+    def create_session(self, cwd=None, command=None, *, engine="v1", env=None, owner=0):  # noqa: ANN001
         sid = f"aa{len(self.created):06x}"
         self.existing += 1
         row = {"id": sid, "name": f"cdterm-{sid}", "persistent": True, "engine": engine}

@@ -38,7 +38,7 @@ from app.config import data_dir
 from app.models_mgmt import llm_trace, vram_gate, weights
 from app.models_mgmt.container_runtime import PROCESS_RUNTIMES
 from app.security.crypto import decrypt_text, encrypt_text
-from app.security.localhost import is_loopback
+from app.security.localhost import bearer_of, is_loopback
 
 router = APIRouter(prefix="/llm", tags=["llm-gateway"])
 
@@ -106,18 +106,17 @@ def _authorize(request: Request) -> None:
     from app.addons import lending
     from app.news import hub_main
 
-    if hub_main.link_of_key(hub_main.bearer_of(request)) is not None:
+    bearer = bearer_of(request)
+    if hub_main.link_of_key(bearer) is not None:
         return            # つないだ Noesis ごとの専用の鍵。使ってよいのがメインだけなのは _gate が見る
-    if (bearer := hub_main.bearer_of(request)).endswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
+    if bearer.endswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
         if lending.key_owner(bearer) is not None:
             return        # 許可した管理者がまだ有効かは _gate が見る
         raise HTTPException(status_code=401, detail="この鍵のつながりは取り消されています")
     expected = get_api_key()
     if not expected:
         raise HTTPException(status_code=503, detail="ゲートウェイのAPIキーが未発行です")
-    header = request.headers.get("authorization") or ""
-    provided = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    if not provided or not secrets.compare_digest(provided, expected):
+    if not bearer or not secrets.compare_digest(bearer, expected):
         raise HTTPException(status_code=401, detail="APIキーが正しくありません")
 
 
@@ -128,7 +127,7 @@ async def _gate(request: Request, *, task: bool = True) -> None:
     from app.news import hub_main
 
     await asyncio.to_thread(hub_main.refuse_other, request)
-    bearer = hub_main.bearer_of(request)
+    bearer = bearer_of(request)
     if bearer.endswith(lending.LINK_KEY) and not await asyncio.to_thread(lending.key_works, bearer):
         raise HTTPException(status_code=403, detail="この機械をつないだ管理者が無効になったため、使えません")
     reason = await asyncio.to_thread(llm_tasks.off_reason, usage_placement.usage_of_headers(request.headers)) if task else ""
@@ -502,10 +501,11 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     if not is_gateway_url(base):
         return {}
     from app.models_mgmt import node_router, usage_placement
+    from app.placement import prefs
 
     # 人が待っていない仕事（予約で始まったワークフローなど）は、そう名乗る（眠っている機械を起こさない）
     return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {}),
-            **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
+            **prefs.skip_header(), **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -1111,13 +1111,19 @@ def lending() -> int:
     return len(_lent)
 
 
-@contextmanager
-def _lend(request: Request):
+def _lend_mark(request: Request) -> object:
+    """ほかの機械から回ってきた依頼なら、動いている間の印を付ける。終わったら _lent.discard へ。"""
     from app.models_mgmt import node_router
 
     mark = object()
     if node_router.is_relayed(request):
         _lent.add(mark)
+    return mark
+
+
+@contextmanager
+def _lend(request: Request):
+    mark = _lend_mark(request)
     try:
         yield
     finally:
@@ -1133,14 +1139,11 @@ def _is_background(request: Request) -> bool:
     return (request.headers.get(PRIORITY_HEADER) or "").strip().lower() == "background"
 
 
-def _usage_begin(background: bool, lent: bool = False) -> list[Any]:
-    """処理中の数を 1 つ増やす。返す札は _usage_end に渡す（二重に呼んでも 1 回しか戻らない）。"""
+def _usage_begin(background: bool, mark: object = None) -> list[Any]:
+    """処理中の数を 1 つ増やす（mark は _lend_mark の印）。返す札は _usage_end に渡す（二重に呼んでも 1 回しか戻らない）。"""
     _usage["background" if background else "foreground"] += 1
     if not background:
         _usage["last_foreground_at"] = time.time()
-    mark = object()
-    if lent:
-        _lent.add(mark)
     return [background, False, mark]
 
 
@@ -1230,9 +1233,7 @@ async def gateway_chat(request: Request):
     with llm_trace.stage("auth"):
         _authorize(request)
         await _gate(request)
-    from app.models_mgmt import node_router
-
-    token = _usage_begin(_is_background(request), node_router.is_relayed(request))
+    token = _usage_begin(_is_background(request), _lend_mark(request))
     try:
         response = await _answer_or_hold(request)
     except BaseException:

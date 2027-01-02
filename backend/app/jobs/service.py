@@ -453,6 +453,7 @@ def _write_resume_file(job: Job, params: dict, *, attempts: int, created_at: flo
         # 最初に作った時刻を引き継ぐ（再開のたびに 7 日の期限が延びないように）
         "created_at": time.time() if created_at is None else float(created_at),
         "attempts": int(attempts),
+        "unattended": job.unattended,
     }
     text = json.dumps(doc, ensure_ascii=False)
     try:
@@ -684,6 +685,7 @@ async def resume_after_startup() -> list[str]:
                 resume=params,
                 _resume_attempts=int(item["attempts"]) + (0 if planned else 1),
                 _resume_created_at=float(item["created_at"]),
+                _resume_unattended=item.get("unattended") is True,
             )
         except Exception as exc:  # noqa: BLE001 - 1 件の失敗で起動後の再開全体を止めない
             logger.exception("再開する Job を作れませんでした (%s)", item["job_id"])
@@ -716,12 +718,13 @@ def create(
     resume: dict | None = None,
     _resume_attempts: int = 0,
     _resume_created_at: float | None = None,
+    _resume_unattended: bool = False,
 ) -> Job:
     """ジョブをpriority queueへ登録する。同一owner/kind/keyの有効結果は再利用する。
 
     resume に、再開に要る引数（JSON にできる平らな値だけ。秘密値は入れない）を渡すと、
     再起動で中断されたときに resume_after_startup() が同じ処理を作り直す。
-    _resume_attempts は自動再開の回数（通常の作成では 0）。
+    _resume_attempts は自動再開の回数（通常の作成では 0）。_resume_unattended は、予約などで始まった Job の続き（再起動で「人の頼み」に変えない）。
     """
     if idempotency_key:
         if len(idempotency_key) > 160:
@@ -739,7 +742,7 @@ def create(
     job = Job(
         id=uuid.uuid4().hex[:12], kind=kind, title=title, owner_user_id=owner_user_id,
         idempotency_key=idempotency_key, priority=priority,
-        resumable=resume is not None, unattended=_unattended(),
+        resumable=resume is not None, unattended=_resume_unattended or _unattended(),
     )
     resource_request = resource(job.id) if resource is not None else None
     if resource_request is not None and resource_request.job_id != job.id:

@@ -94,7 +94,7 @@ def test_old_helper_or_catalog_saves_setting_and_reports_update_needed(admin_cli
         body = r.json()
         assert body["enabled"] is False  # 設定は保存される
         assert body["apply"]["state"] == "needs_helper_update"
-        assert "sudo ./deck.sh service" in body["apply"]["message"]
+        assert "./deck.sh service" in body["apply"]["message"]
         assert admin_client.get(URL).json()["apply"]["state"] == "needs_helper_update"
         assert admin_client.get("/api/v1/remote/connections").status_code == 403  # 強制は補助に依らない
 

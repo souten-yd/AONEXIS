@@ -147,8 +147,8 @@ def _need(payload: dict) -> str:
     return "この長さの頼みが収まるモデルが、起きている機械にありません"
 
 
-def _asleep(payload: dict) -> dict | None:
-    """起こせば使える、休んでいる手元の機械（起こしてよいかの表が許すか、聞けばよい機械で、依頼の収まるモデルを持つ）。起こしてよい機械が先で、
+def _asleep(payload: dict) -> tuple[dict, Any] | None:
+    """起こせば使える、休んでいる手元の機械と、起こしてよいかの答え（起こしてよいかの表が許すか、聞けばよい機械で、依頼の収まるモデルを持つ）。起こしてよい機械が先で、
     ゲームをする機械は、ほかに起こす・聞く機械が無いときだけ。"""
     from app.placement import wake
 
@@ -158,7 +158,7 @@ def _asleep(payload: dict) -> dict | None:
               and any(_fits(payload, node, model) for model in node.get("models") or [])]
     need = _need(payload) if any(nodes.games(node) is not False for node in asleep) else ""
     answers = [(node, answer) for node in asleep if (answer := wake.ask(node, wake.PERSON, wake.HEAVY, need=need)).ok or answer.code == "ask"]
-    return min(answers, key=lambda row: (nodes.games(row[0]) is not False, not row[1].ok), default=(None, None))[0]
+    return min(answers, key=lambda row: (nodes.games(row[0]) is not False, not row[1].ok), default=None)
 
 
 def _open(asked: str, usage: str) -> bool:
@@ -237,8 +237,8 @@ def _queue(plan: list[Candidate] | None, found: tuple[Candidate, list[Candidate]
     return [chosen, *(c for c in others if c is not chosen), *back]
 
 
-def _help(payload: dict, found: tuple | None, usage: str) -> dict | None:
-    """人が頼んだ重い仕事で、この機械では足りず、起きている機械にも空きが無いとき、起こす機械。found は _choose の答え。"""
+def _help(payload: dict, found: tuple | None, usage: str) -> tuple[dict, Any] | None:
+    """人が頼んだ重い仕事で、この機械では足りず、起きている機械にも空きが無いとき、起こす機械と、起こしてよいかの答え。found は _choose の答え。"""
     if found is None or found[2] is not None or not _heavy(usage) or not _short(payload, found[0]):
         return None
     return _asleep(payload)
@@ -249,13 +249,13 @@ async def reach(payload: dict, plan: list[Candidate] | None, *, asked: str, usag
     import asyncio
 
     from app.models_mgmt import node_wake
-    from app.placement import wake
 
-    node = await asyncio.to_thread(lambda: _help(payload, _choose(payload, plan, asked=asked, usage=usage), usage))
-    answer = await asyncio.to_thread(lambda: wake.ask(node, wake.PERSON, wake.HEAVY, need=_need(payload))) if node is not None and not node_wake.is_waking(node["id"]) else None
-    if answer is not None and answer.ask:
-        node_router._note_ask(node, answer.text)  # noqa: SLF001 - 聞くだけで、この依頼はこの機械で進める
-    elif answer is not None and answer.ok:
+    node, answer = await asyncio.to_thread(lambda: _help(payload, _choose(payload, plan, asked=asked, usage=usage), usage)) or (None, None)
+    if node is None or node_wake.is_waking(node["id"]):
+        pass
+    elif answer.ask:
+        node_router._note_ask(node, answer)  # noqa: SLF001 - 聞くだけで、この依頼はこの機械で進める
+    else:
         node_wake.start(node, **({"why": answer.need} if answer.need else {}))
         node_router._record(model=asked or "auto", usage=usage, chosen=None, skipped=f"{answer.need or 'この機械では足りない'}ので、{node['id']} を裏で起こします")  # noqa: SLF001
     return await asyncio.to_thread(widen, payload, plan, asked=asked, usage=usage)

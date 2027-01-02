@@ -69,7 +69,7 @@ async def _goes(ask: uses.Ask, owner: int | None) -> str:
         return "" if choice.machines[0] == LOCAL_ID else rows[choice.machines[0]]["name"]
     if on is None and LOCAL_ID in setting.machines:
         return ""
-    raise run.refused(choice, pick.questions(choice, rows, owner))
+    raise run.refused(choice, await pick.questions(choice, rows, owner))
 
 
 async def _begin(project: Path, ask: uses.Ask, owner: int | None) -> str:

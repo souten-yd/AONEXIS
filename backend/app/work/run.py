@@ -29,7 +29,7 @@ from app.commander.team_git import GitError
 from app.config import data_dir
 from app.jobs import service as jobs
 from app.jsonfile import write_json
-from app.models_mgmt import nodes
+from app.models_mgmt import node_words, nodes
 from app.models_mgmt.nodes import LOCAL_ID
 from app.placement import asks, choose, machines as places, pick, store, wake
 from app.security import keystore, offline
@@ -69,6 +69,8 @@ def refused(found: choose.Choice, questions: list[dict[str, Any]]) -> WorkError:
     """使える機械が無いときの断り（どの頼み方でも同じ形）。"""
     if questions:
         return WorkError(f"{found.why}。{asks.HOW}", questions[0])
+    if found.ask:
+        return WorkError(f"{found.why}。{node_words.NO_WAKE['declined']}")
     return WorkError(f"{found.why}。設定の「仕事の配り方」で直せます" if found.refused else found.why)
 
 
@@ -160,7 +162,7 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
         choice, rows = await pick.pick(kind, units, on=machines, spread=spread, local_only=local_only, unsendable=refusal, past=past, fresh=True)
         report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out, job_id=job_id or str(getattr(job, "id", "")),
                         refused=[{"machine": one, "name": rows[one]["name"] if one in rows else one, "reason": why} for one, why in choice.refused.items()])
-        questions = pick.questions(choice, rows, _owner(report.job_id))
+        questions = await pick.questions(choice, rows, _owner(report.job_id))
         if not choice.machines:
             raise refused(choice, questions)
         allowed, by = await asyncio.gather(asyncio.to_thread(lambda: pick.setting_of(kind).wake), asyncio.to_thread(pick.asker))
@@ -298,6 +300,7 @@ class _Run:
                     await self._turn()
                 if len(self.choice.machines) + len(self.choice.standby) > 1:
                     borrowed.link.reconnect_s = LOST_S
+                borrowed.link.rouses = self.wake
                 asleep = not place.machine["awake"]
                 await lenders.ready(borrowed.link, say, owner=_owner(self.report.job_id), need=self.need.get(place.id, ""))
                 if asleep:
@@ -373,8 +376,8 @@ class _Run:
                     continue
                 place.shown["said"] += f"。{answer.text}"
                 if answer.ask:
-                    asks.wake(place.machine, answer.text, owner=_owner(self.report.job_id))
-                    place.shown["said"] += f"。{asks.HOW}"
+                    asked = asks.wake(place.machine, answer, owner=_owner(self.report.job_id))
+                    place.shown["said"] += f"。{asks.HOW if asked else node_words.NO_WAKE['declined']}"
         for row in list(self.queue):
             if not any(self._may(place, row) for place in self._alive()):
                 self.queue.remove(row)

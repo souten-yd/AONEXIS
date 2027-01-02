@@ -150,7 +150,7 @@ def place_of(model: str, labels: dict[str, str]) -> Place:
         return Place(machine)    # 割り当てが無く「自動」が別の機械のモデルになっている形（一覧の「今は X」で分かる）
     awake, wakeable = nodes.is_available(node), nodes.is_wakeable(node)
     note = "" if awake else wake.note(node) if wakeable else "いまは使えません"
-    answer = wake.ask(node, wake.PERSON, wake.LLM)
+    answer = wake.ask(node, wake.PERSON, wake.LLM, model=name, need=wake.CHOSEN if name != model else "")
     off = not awake and not (wakeable and (answer.ok or answer.ask or answer.code == "failed"))
     if name != model:         # 用途の割り当てが、ほかの機械のモデルを指している
         return Place(machine, f"用途の割り当てで、{machine} の {labels.get(name, name)} で動きます" + (f"・{note}" if note else ""), off)

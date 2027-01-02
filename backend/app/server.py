@@ -34,8 +34,12 @@ GRACEFUL_SHUTDOWN_SECONDS = 30
 
 
 def log_config() -> dict[str, Any]:
-    """uvicorn の行の書き方。journal が時刻を付けない OS（ログはファイル）では、行に時刻を入れる。無いと、いつの行か分からず期間で読めない。"""
+    """uvicorn の行の書き方。URL に入る鍵は消す（security/log_keys.py）。
+    journal が時刻を付けない OS（ログはファイル）では、行に時刻を入れる。無いと、いつの行か分からず期間で読めない。"""
     config = copy.deepcopy(LOGGING_CONFIG)
+    config["filters"] = {"keys": {"()": "app.security.log_keys.HideKeys"}}
+    for item in config["handlers"].values():
+        item["filters"] = ["keys"]
     if not platform_host.has_systemd:
         for item in config["formatters"].values():
             item["fmt"] = f"%(asctime)s {item['fmt']}"

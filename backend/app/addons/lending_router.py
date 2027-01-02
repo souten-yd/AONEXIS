@@ -9,6 +9,7 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import quote
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator, model_validator
 from starlette.requests import ClientDisconnect
 
 from app.addon_runtime.grants import MAX_TRANSFER_BYTES
@@ -30,6 +31,7 @@ from app.files.router import Blocks
 from app.models import User
 from app.models_mgmt.gateway import _authorize, is_confidential_request
 from app.security.deps import require_permission
+from app.security.localhost import bearer_of
 
 logger = logging.getLogger("control_deck.addon_lending")
 JSON_LIMIT = 2 * 1024 * 1024
@@ -92,7 +94,8 @@ async def _read(request: Request, limit: int) -> bytes:
     except ClientDisconnect:
         raise LendError(400, "body_cut", "本文が途中で切れました") from None
     session = getattr(request.state, "lend_session", None)
-    if session is not None and await lending.open_session(request.headers.get(SECRET, "")) != session:
+    # 端末の許しだけが変わっても、送っている途中のファイルは断らない。端末の口は、中へ渡す直前に確かめ直す（desk._still_allowed）
+    if session is not None and replace(await lending.open_session(request.headers.get(SECRET, "")), **{"shell": session.shell}) != session:
         raise LendError(403, "lend_not_allowed", "本文を待つ間に、許可が変わりました")
     return bytes(body)
 
@@ -127,7 +130,7 @@ class ReceivedRequest(Strict):
 @router.post("/borrowers", status_code=201)
 async def ask_to_borrow(request: Request) -> dict[str, Any]:
     body = BorrowerRequest.model_validate_json(await _read(request, 16 * 1024))
-    return await asyncio.to_thread(lending.ask, body.name, body.instance_id)
+    return await asyncio.to_thread(lending.ask, body.name, body.instance_id, bearer_of(request))
 
 
 @router.get("/borrowers/me")
@@ -233,8 +236,15 @@ Manager = Annotated[User, Depends(require_permission("settings.manage"))]
 
 
 class _Lent(Strict):
-    """貸す物の全部（変えるときも、残す物を含めて送る）。lending.PERMITS はどれも、この機械を動かせる許可なので、書かなければ切。"""
+    """貸す物の全部（変えるときも、残す物を含めて送る）。lending.PERMITS はどれも、この機械を動かせる許可なので、書かなければ切
+    （変えるときの shell だけは、書かなければ前のまま。lending.change）。"""
     addons: list[str] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def shell_needs_desk(self) -> "_Lent":
+        if self.shell and not self.desk:
+            raise ValueError("端末を許すには、ファイル・プロジェクト・会話も許してください")
+        return self
 
 
 LendBody = create_model("LendBody", __base__=_Lent, **{name: (bool, False) for name in lending.PERMITS})
@@ -260,7 +270,7 @@ async def approve_borrower(borrower_id: str, body: LendBody, request: Request, u
 
 @admin_router.put("/{borrower_id}")
 async def change_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.change(borrower_id, **body.model_dump())
+    row = await lending.change(borrower_id, **{"addons": body.addons, **body.model_dump(exclude_unset=True)})
     await asyncio.to_thread(_record, "addon.lend.change", user, request, row)
     return await asyncio.to_thread(lending.overview)
 

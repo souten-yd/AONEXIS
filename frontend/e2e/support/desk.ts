@@ -18,7 +18,7 @@ function allowed(): RegExp[] | null {
   if (!existsSync(ROUTES_FILE)) return null;
   const table = /ROUTES = """\n([\s\S]*?)"""/.exec(readFileSync(ROUTES_FILE, "utf8"))?.[1];
   return (table ?? "").trim().split("\n").flatMap((line) => {
-    const words = line.trim().split(/\s+/);
+    const words = line.trim().split(/\s+/).slice(1);          // 頭は、要る許可の種類
     const path = words.pop()!.replace(/\{\w+:path\}/g, ".+").replace(/\{\w+\}/g, "[^/]+");
     return words.map((method) => new RegExp(`^${method} /${path}$`));
   });
@@ -53,7 +53,7 @@ export class Desk {
   readonly log: Call[] = [];
   readonly refused: string[] = [];
   /** /at に並ぶ機械。空なら手元だけ。 */
-  machines = [{ id: "pc", name: "推論PC", state: "ready" as State, can_wake: false, message: "" }];
+  machines = [{ id: "pc", name: "推論PC", state: "ready" as State, can_wake: false, message: "", shell_refusal: "" }];
   wakes = 0;
   /** 次の答えを止めておく（切り替えの途中を作る）。道の一部 → 開ける約束。 */
   holds: { match: RegExp; until: Promise<void> }[] = [];
@@ -90,7 +90,7 @@ export class Desk {
     box.streams.clear();
   }
   hold(match: RegExp) { let open!: () => void; const until = new Promise<void>((done) => { open = done; }); this.holds.push({ match, until }); return open; }
-  set(state: State, extra: Partial<{ can_wake: boolean; message: string }> = {}) { this.machines = [{ ...this.machines[0], state, can_wake: state === "asleep", message: "", ...extra }]; }
+  set(state: State, extra: Partial<{ can_wake: boolean; message: string; shell_refusal: string }> = {}) { this.machines = [{ ...this.machines[0], state, can_wake: state === "asleep", message: "", ...extra }]; }
 
   async install(page: Page) {
     await page.route(/\/api\/v1\/meta$/, async (route) => {

@@ -32,7 +32,7 @@ from app.addons.remote import RemoteError
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User
-from app.models_mgmt import node_status, node_words, nodes
+from app.models_mgmt import node_status, nodes
 from app.security.deps import authenticate_websocket, require_permission
 from app.websocket_tasks import run_websocket_tasks
 
@@ -61,20 +61,25 @@ _keys: dict[str, tuple[str, float]] = {}        # 鍵 → 機械と期限
 
 # ---------------------------------------------------------------- 失敗の言い方
 def _away(node: dict) -> RemoteError | None:
-    """休んでいる・応答が無いと分かっている機械なら、その理由。送って待たせない。"""
+    """寝ている・応答が無いと分かっている機械なら、その理由。送って待たせない。"""
     row = nodes.view(node)
     if row["status"] in ("asleep", "waking"):
-        said = "起こしています" if row["status"] == "waking" else node_words.REST[row["rest"] or "silent"]      # 言葉は 1 つの表から
-        return RemoteError("machine_asleep", f"{node['name']}: {said}", 409, data={"can_wake": True})
+        return RemoteError("machine_asleep", f"{node['name']}: {'起こしている途中です' if row['status'] == 'waking' else row['rest_text']}", 409, data={"can_wake": True})
     if row["status"] == "down":
         return RemoteError("machine_unreachable", f"{node['name']} が応答しません", 503)
     return None
+
+
+def _where(node: dict) -> str:
+    return f"{node['name']} の「設定 › 別の機械 › ほかの機械へ貸す」で、「端末と CLI」を許すと使えます"
 
 
 async def _said(node: dict, exc: RemoteError) -> RemoteError:
     """借りる側の失敗を、画面が見分ける言い方にそろえる。"""
     if exc.code in _ALLOW:
         return RemoteError("desk_not_allowed", str(exc), 403)
+    if exc.code == "desk_shell_not_allowed":
+        return RemoteError(exc.code, f"{exc}。{_where(node)}", 403)
     if exc.code == "lend_unsupported":
         return RemoteError("desk_version", f"{node['name']} の AONEXIS が古い版です。自動で更新されるまで待ってください", 409)
     if exc.code == "lender_unreachable":
@@ -142,7 +147,11 @@ async def _look(node: dict) -> dict[str, Any] | None:
         return None
     error = await _trouble(node)
     state = told(error)
-    return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or "")}
+    # 端末だけを許されていないとき、画面は聞く前に理由を出す。寝ている機械は、前に聞いた許しで言う（分からなければ言わない）
+    allows = (await asyncio.to_thread(remote.permission, node)).get("allows") or {}
+    return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or ""),
+            "shell_refusal": f"{node['name']} の端末を使う許可がありません。{_where(node)}" if allows.get("desk") and allows.get("shell") is False else "",
+            **nodes.mood(nodes.view(node))}
 
 
 # ---------------------------------------------------------------- HTTP

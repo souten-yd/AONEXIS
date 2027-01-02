@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import httpcore
 import pytest
 
-from app.models_mgmt import node_router, node_wake, nodes
+from app.models_mgmt import node_ops, node_router, node_wake, nodes
 from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import Mock, mocks, no_local  # noqa: F401  (fixture)
 
@@ -259,9 +259,32 @@ def test_gives_up_at_timeout_with_reason_and_backs_off(mocks, monkeypatch):  # n
     result = asyncio.run(node_wake.wake(node))
     assert result["ok"] is False and "応答しませんでした" in result["error"] and len(sender.sent) == 1
     assert node_wake.backing_off("pc")
-    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False          # 直後の自動の起こしは控える
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node], "assistant")) is False          # 直後の自動の起こしは控える
     assert len(sender.sent) == 1
     assert nodes.view(nodes.get("pc"))["wake_last"]["ok"] is False
+
+
+def test_a_machine_seen_awake_is_woken_again_after_an_earlier_failure(mocks, monkeypatch):  # noqa: F811
+    """目的: 1 回起こせなかった機械でも、その後に人が起こして使えていたなら、次に眠ったときはまた起こす。
+    評価: 起こすのに失敗させ、起きているのを見張り（node_ops.idle_tick）に見せてから眠らせ、頼みで起こす合図が出るかを見る。見るまでは、今までどおり控える。
+      再起動の後（覚えから読み直す）でも同じ。対象: file:backend/app/models_mgmt/node_ops.py, file:backend/app/models_mgmt/node_wake.py
+    根拠: 2027-01-02 の通しの試し。起きて健康に戻っても失敗の覚えが消えず、次に眠った後の頼みが、合図も送らずに断られた。"""
+    node, _ = _sleeping(mocks)
+    sender = Sender(monkeypatch)
+    real = nodes.normalize_power
+    monkeypatch.setattr(nodes, "normalize_power", lambda v, c=None: {**real(v, c), "wake_timeout_s": 0.3})
+    asyncio.run(node_wake.wake(node))
+    state = nodes.state("pc")
+    asyncio.run(node_ops.idle_tick())
+    assert node_wake.backing_off("pc") and nodes.get("pc")["wake_fails"] == 1 and len(sender.sent) == 1
+    state.healthy = True                                    # 人が起こした
+    asyncio.run(node_ops.idle_tick())
+    state.healthy = False                                   # また眠った
+    assert not node_wake.backing_off("pc") and not nodes.get("pc").get("wake_fails")
+    node_wake.reset()
+    assert not node_wake.backing_off("pc")
+    asyncio.run(node_router.wake_asleep("mock-m", [nodes.get("pc")], "assistant"))
+    assert len(sender.sent) == 2
 
 
 def test_resends_while_waiting(mocks, monkeypatch):  # noqa: F811
@@ -294,7 +317,7 @@ def test_status_shows_waking_while_waiting(mocks, monkeypatch):  # noqa: F811
 def test_auto_wake_off_does_not_wake(mocks, monkeypatch):  # noqa: F811
     node, revive = _sleeping(mocks, power={**POWER, "auto_wake": False})
     sender = Sender(monkeypatch, revive)
-    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node], "assistant")) is False
     assert sender.sent == []
 
 

@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.platforms import host
+from app.security import git_guard
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 MIRROR_PORT_BASE = 18800
@@ -132,7 +133,9 @@ def _dir(name: str) -> Path:
 
 
 def _git(*args: str, cwd: Path | None = None) -> str:
-    result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=120, check=False)
+    """場所と版を尋ねる・作業場へ写す git。元のリポジトリの設定・フックは信用しない（中身を変換する操作は workspaces._host_git で行う）。"""
+    result = subprocess.run(["git", *git_guard.OPTIONS, *args], cwd=cwd, env=git_guard.environment(os.environ), capture_output=True, text=True,
+                            timeout=120, check=False)
     if result.returncode != 0:
         raise SandboxError(f"git {' '.join(args[:2])} に失敗しました: {result.stderr.strip()[:300]}")
     return result.stdout.strip()
@@ -1458,6 +1461,9 @@ def destroy(name: str) -> None:
     relay_env_file(box).unlink(missing_ok=True)
     shutil.rmtree(target)
     _meta_path(name).unlink(missing_ok=True)
+    from app.addons import desk_marks
+
+    desk_marks.ended(desk_marks.BOX + name)
 
 
 # ---- 箱の中で箱の git を動かす（ホストでは box.repo の中で git を動かさない）----

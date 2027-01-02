@@ -27,7 +27,7 @@ SUDO_PATH = Path("/usr/bin/sudo")
 SYSTEMCTL = "/usr/bin/systemctl"
 LOGINCTL = "/usr/bin/loginctl"
 DISPLAY_MANAGER_UNITS = ("gdm.service", "gdm3.service", "lightdm.service", "sddm.service")
-SETUP_MESSAGE = "一度だけの設定が要ります（この PC のターミナルで sudo ./deck.sh service を 1 回実行）"
+SETUP_MESSAGE = "一度だけの設定が要ります（この PC のターミナルで ./deck.sh service を 1 回実行）"
 # 表示まわりの常駐（comm の先頭）。RAM の概算に使う。ControlDeck 本体や runtime は含めない。
 _DISPLAY_COMM_PREFIXES = (
     "gdm", "gnome-shell", "gnome-session", "gnome-keyring", "gnome-software", "mutter", "Xwayland", "ibus", "evolution",
@@ -43,16 +43,14 @@ def _run(argv: list[str], timeout: int = 30) -> subprocess.CompletedProcess:
 
 
 def manager_unit() -> str | None:
-    """この機械のディスプレイマネージャ（読み込まれている許可リストの unit が 1 つのときだけ）。"""
-    found = []
-    for unit in DISPLAY_MANAGER_UNITS:
-        try:
-            out = _run([SYSTEMCTL, "show", "-p", "LoadState", "--value", "--", unit], 10)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if out.returncode == 0 and out.stdout.strip() == "loaded":
-            found.append(unit)
-    return found[0] if len(found) == 1 else None
+    """この機械のディスプレイマネージャ。OS が決めている 1 つ（display-manager.service の本名）が、許可リストにあるときだけ。
+    1 つずつ探すと、別名（Ubuntu の gdm3）や、入っているだけで使っていない物（lightdm）まで数える。"""
+    try:
+        out = _run([SYSTEMCTL, "show", "-p", "LoadState", "-p", "Id", "--", "display-manager.service"], 10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    said = set(out.stdout.split()) if out.returncode == 0 else set()
+    return next((unit for unit in DISPLAY_MANAGER_UNITS if {"LoadState=loaded", f"Id={unit}"} <= said), None)
 
 
 def is_display_on(unit: str) -> bool:

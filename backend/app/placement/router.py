@@ -73,7 +73,7 @@ def _stored(kind: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     why = (one.why if now.machines == one.machines or not one.machines
            else f"仕事が 1 つなら{names[one.machines[0]]}、たくさんあれば{'・'.join(names[machine] for machine in now.machines)}で動かします")
     shown = setting.model_dump(exclude={"unavailable", *(("spread",) if kind == "team" else ())})          # unavailable は AI（llm）だけの欄
-    return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why, "ask": now.ask},
+    return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why, "ask": list(now.ask)},
             "choices": _choices(rows, kind)}
 
 
@@ -97,11 +97,11 @@ def _llm_setting(row: dict[str, Any]) -> dict[str, Any]:
     return {"mode": "fixed", "machines": [*dict.fromkeys(chain), *([LOCAL_ID] if row["last"] in ("auto", "local") else [])]}
 
 
-def _llm_reason(view: dict[str, Any] | None) -> str:
+def _llm_reason(view: dict[str, Any] | None, chosen: bool) -> str:
     if view is None:
         return "登録が消えています"
     if view["status"] in ("asleep", "waking") and (node := nodes.get(view["id"])) is not None:
-        answer = wake.ask(node, wake.PERSON, wake.LLM)
+        answer = wake.ask(node, wake.PERSON, wake.LLM, need=wake.CHOSEN if chosen else "")
         if not answer.ok and answer.code != "ask":
             return node_words.say(view["rest"] or "silent", answer.text)
     elif view["status"] not in ("up", "unknown", "cooldown"):
@@ -130,7 +130,7 @@ def _llm(rows: list[dict[str, Any]]) -> dict[str, Any]:
     if setting["mode"] == "auto":          # 決めた機械では、並び順がそのまま使い方になる
         setting["spread"] = "one" if kept.spread == "one" else "auto"
     views = {node["id"]: nodes.view(node) for node in nodes.list_nodes() if not node.get("provider")}
-    reasons = {one: _llm_here() if one == LOCAL_ID else _llm_reason(views.get(one)) for one in [*(row["id"] for row in rows), *setting["machines"]]}
+    reasons = {one: _llm_here() if one == LOCAL_ID else _llm_reason(views.get(one), one in setting["machines"]) for one in [*(row["id"] for row in rows), *setting["machines"]]}
     named = [usage["label"] for usage in usage_placement.USAGES if usage["id"] != LLM_USAGE and usage_placement.resolve(usage["id"])["from"] == usage["id"]]
     if setting["mode"] == "auto":
         able = _llm_auto(views, reasons)
@@ -169,7 +169,7 @@ async def preview(body: PreviewBody, _user: User = Depends(require_permission("w
     if body.kind not in KINDS:
         raise _refuse("その種類の仕事はありません", 404)
     choice, _rows = await pick.pick(body.kind, [Task(needs=body.needs)] * (1 if body.kind == "team" else body.count))
-    return {"machines": choice.machines, "spread": choice.spread, "why": choice.why, "seconds": round(choice.seconds) if choice.machines else None, "ask": choice.ask,
+    return {"machines": choice.machines, "spread": choice.spread, "why": choice.why, "seconds": round(choice.seconds) if choice.machines else None, "ask": list(choice.ask),
             "refused": [{"machine": machine, "reason": reason} for machine, reason in choice.refused.items()]}
 
 
@@ -238,29 +238,40 @@ def get_pins(_user: User = Depends(require_permission("settings.manage"))) -> di
     return {"pins": pins.listing()}
 
 
-def _everyone(user: User) -> bool:
+def _manages(user: User) -> bool:
     return "settings.manage" in user_permissions(user)
 
 
 @router.get("/asks")
 def get_asks(user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
-    """答えを待っている問い（自分の頼みの物。だれの頼みか分からない物は、管理者だけ）。"""
-    return {"asks": asks.listing(user.id, everyone=_everyone(user))}
+    """この人の頼みの問いと、この人が答えてよい問い（答えられない物は answerable = false。だれの頼みか分からない物と、設定を越えて起こす物に答えられるのは、管理者だけ）。"""
+    return {"asks": asks.listing(user.id, manager=_manages(user))}
 
 
 @router.post("/asks/{ask_id}")
 async def answer_ask(ask_id: str, body: AnswerBody, request: Request, user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
-    """はい = 起こし始める（待たない）か、その 1 回の送信を通す。頼み直すのは画面の側。いいえ = 何もしないで消す。"""
-    found = asks.take(ask_id, user.id, everyone=_everyone(user))
+    """はい = 起こし始める（待たない）か、その 1 回の送信を通す。頼み直すのは画面の側。いいえ = 消して、しばらく起こさない。"""
+    gone = _refuse("その問いは、もうありません（期限が切れたか、答え終わっています）", 404)
+    found, may = asks.find(ask_id, user.id, manager=_manages(user))
     if found is None:
-        raise _refuse("その問いは、もうありません（期限が切れたか、答え終わっています）", 404)
-    if body.yes and found.what == "outside":
-        asks.let(found)
-    elif body.yes:
-        node = await asyncio.to_thread(nodes.get, found.target)
+        raise gone
+    if not may:
+        raise _refuse(f"{found.name}: 答えられるのは、{asks.WHO}です", 403)
+    node = await asyncio.to_thread(nodes.get, found.target) if body.yes and found.what == "wake" else None
+    if body.yes and found.what == "wake":
         if node is None:
             raise _refuse("その機械の登録が消えています", 404)
-        node_wake.start(node)
+        now = await asyncio.to_thread(lambda: wake.ask(node, wake.PERSON, need=found.need))          # 聞いた後に、設定・回数・ゲームの決まりが変わったかもしれない
+        if not now.ok and not now.ask:
+            raise _refuse(f"{node['name']}: {now.text}", 409)
+        if now.code not in ("", "ask") and not _manages(user):
+            raise _refuse(f"{node['name']}: {now.text}。起こせるのは、{asks.WHO}です", 403)
+    if not asks.close(found, body.yes):
+        raise gone
+    if node is not None:
+        node_wake.start(node, why=found.need)
+    elif body.yes:
+        asks.let(found)
     await asyncio.to_thread(_record, f"placement.ask.{found.what}", found.target, {"yes": body.yes, "by": found.by}, user, request)
     return {"ok": body.yes, "what": found.what, "target": found.target}
 

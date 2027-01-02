@@ -485,8 +485,6 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "guard": return <GuardSettings />;
     case "keys": return <KeysSettings />;
 
-    case "news": return <NewsSettings />;
-
     // 静かさと電力
     case "gpu":
     case "hardware": if (mac) return <p className={`${card} text-sm text-zinc-500`}>Mac のファンと GPU は macOS が自動で調整します。ここで変えられる項目はありません。</p>;

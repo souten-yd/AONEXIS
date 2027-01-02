@@ -92,7 +92,7 @@ class FakeManager:
             out.append(item)
         return out
 
-    def create_session(self, cwd=None, command=None, *, engine="v1", env=None, session_id=None):  # noqa: ANN001
+    def create_session(self, cwd=None, command=None, *, engine="v1", env=None, session_id=None, owner=0):  # noqa: ANN001
         sid = session_id or f"bb{len(self.created):06x}"
         self.created.append({"cwd": cwd, "command": command, "env": env})
         self.rows[sid] = _row(sid, commander_label="", cwd=cwd or "~")

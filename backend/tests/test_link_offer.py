@@ -26,7 +26,7 @@ from tests.test_addon_lending import ADMIN, BASE, audits, lender, refused  # noq
 
 INFO, PAIR, WINDOW = "/api/v1/link/info", "/api/v1/link/pair", "/api/v1/link/window"
 TAILNET, LAN, LOOPBACK = "100.64.0.9", "192.168.1.20", "127.0.0.1"
-EVERYTHING = {"addons": ["fake-addon", "other-addon"], "teams": True, "work": True, "desk": True, "power": True}
+EVERYTHING = {"addons": ["fake-addon", "other-addon"], "teams": True, "work": True, "desk": True, "shell": True, "power": True}
 
 
 def send(method: str, path: str, *, peer: str = TAILNET, base: str = "http://100.64.0.5:8765", headers: dict | None = None, **kw) -> httpx.Response:
@@ -378,6 +378,29 @@ def test_the_machine_sleeps_only_when_lent_allowed_and_unused(switch):
     unlent = pair(switch.open_window(addons=["fake-addon"]), instance="mac-2").json()
     refused(stop(unlent), 403, "power_not_lent")
     assert len(switch.done) == 2
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_machine_taken_into_use_after_it_said_yes_does_not_sleep(switch, monkeypatch, late):
+    """目的: 眠る頼みを受けてから実際に眠るまでの間に仕事が届いたら、眠らずに、その頼みをやめたと知らせる。失敗とは数えない。
+    評価: 受けた後の 1 秒の待ちの間に使い始める・全部の理由を見ている間に届く（late）、の 2 つ。次に使っていない時の頼みでは眠る。
+    対象: file:backend/app/power/lent.py（run・stayed）, file:backend/app/models_mgmt/node_status.py（taken）
+    根拠: 2027-01-02 の通しの試し。受けて 0.3 秒後に届いた仕事が、受け取られたまま一緒に眠り、終わるまで 213 秒かかった。"""
+    from app.models_mgmt import node_status
+    from app.power import lent
+
+    given, work = linked(switch), ["任された仕事 1 件"]
+    monkeypatch.setattr(lent, "_stayed", "")
+    monkeypatch.setattr(node_status, "taken", lambda: work if late else [])
+    only_in(monkeypatch, lent, "time", sleep=lambda _s: None if late else switch.using.extend(work))
+    first = stop(given)
+    assert first.status_code == 202 and switch.done == [] and lent.stayed() == first.json()["ask"] != ""
+    assert [(row[1], row[2]["power"]) for row in audits("power.lend")[-1:]] == [("canceled", "suspend")]
+    switch.using, late = [], False
+    monkeypatch.setattr(node_status, "taken", list)
+    only_in(monkeypatch, lent, "time", sleep=lambda _s: None)
+    second = stop(given)
+    assert switch.done == ["suspend"] and lent.stayed() != second.json()["ask"]
 
 
 def test_a_copy_for_checking_never_touches_the_power(switch, monkeypatch):

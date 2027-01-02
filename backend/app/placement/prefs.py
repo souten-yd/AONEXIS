@@ -8,17 +8,22 @@
 """
 from __future__ import annotations
 
+import contextvars
 import threading
 from typing import Any
 
 from app.models_mgmt import cloud, nodes, runpod
 from app.placement import store
+from app.power import policy
 
 WAKE = ("auto", "ask", "never")
 OUTSIDE = ("never", "ask", "auto")
 RUNPOD_AT, CLOUD_AT = "/settings/runpod", "/settings/cloud"
+NO_WAKE_HEADER = "X-Placement-Wake"     # 頼みの見出し。no なら、その頼みの間は、休んでいる機械を起こさず、聞きもせず、いま使える所で動かす
+SKIP = "skip"                          # wanted() の答えの 1 つ: この頼みでは起こさない
 _KEY = "prefs"
 _lock = threading.Lock()
+_skip: contextvars.ContextVar[bool] = contextvars.ContextVar("placement_skip_wake", default=False)
 
 
 class PrefError(ValueError):
@@ -35,6 +40,31 @@ def wake() -> str | None:
     """「休んでいる機械」。まだ選んでいなければ None。"""
     value = _read().get("wake")
     return value if value in WAKE else None
+
+
+def wanted() -> str | None:
+    """いまの頼みに効く「休んでいる機械」。「起こさずに」と頼まれていれば SKIP、ほかは wake() と同じ。"""
+    return SKIP if _skip.get() else wake()
+
+
+def skip_header() -> dict[str, str]:
+    """この頼みから出す内部の依頼にも、「起こさずに」を伝える見出し。"""
+    return {NO_WAKE_HEADER: "no"} if _skip.get() else {}
+
+
+class ReadSkip:
+    """頼みの見出し（NO_WAKE_HEADER）を、その頼みの間だけ覚える。頼みから始めた裏の仕事（会話の回・Job・チーム）も、同じ決まりで動く。"""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        held = [value for name, value in scope.get("headers") or [] if name == NO_WAKE_HEADER.lower().encode()]
+        token = _skip.set(any(value.strip().lower() == b"no" for value in held))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _skip.reset(token)
 
 
 def _shown_wake() -> str:
@@ -87,7 +117,7 @@ def view() -> dict[str, Any]:
     held, ways = _read(), _Ways()
     return {"wake": wake() or _shown_wake(), "outside": _outside(ways, held.get("outside")),
             "chosen": {"wake": wake() is not None, "outside": isinstance(held.get("outside"), dict)},
-            "outside_available": ways.available, "outside_limit": ways.limit}
+            "wake_limit": policy.DAILY_LIMIT, "outside_available": ways.available, "outside_limit": ways.limit}
 
 
 def choose(*, wake: str | None = None, outside: str | None = None) -> dict[str, Any]:

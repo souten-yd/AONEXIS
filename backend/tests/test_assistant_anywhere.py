@@ -584,7 +584,7 @@ def test_heavy_wake_ignores_game_machine_flag(mac, peers, monkeypatch):
     _sleep(peer, "game")
     nodes.remember("game", "games", True)
     found = auto_spread._asleep({"model": "auto", "messages": []})  # noqa: SLF001
-    assert found is None, f"起こす候補: {found and found['id']}"
+    assert found is None, f"起こす候補: {found and found[0]['id']}"
 
 
 def test_count_presses_with_a_placement_chain(mac, peers, monkeypatch):

@@ -295,7 +295,7 @@ async def _check(top: Path, units: list[Unit], places: list[str], supplies: dict
     if here_too:
         choice, rows = await pick.pick("check", units, local_only=local_only)
         if not set(choice.machines) - {LOCAL_ID}:
-            pick.questions(choice, rows)               # 手元で続ける。起こしてよければ、次の確認から使う
+            await pick.questions(choice, rows)               # 手元で続ける。起こしてよければ、次の確認から使う
             return None
     report = await run.run(top, units, prepare=supplies, kind="check", local_only=local_only, fail_fast=True)
     rows, messages = [], []

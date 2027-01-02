@@ -5,15 +5,33 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
 import json
+import logging
 import secrets
+import threading
+import time
+from pathlib import Path
 
 import pyotp
 
-from app.config import get_config
+from app.config import data_dir, get_config
+from app.jsonfile import write_json
 from app.models import User
 from app.security.crypto import decrypt_text, encrypt_text
+
+logger = logging.getLogger("control_deck.auth.totp")
+
+WINDOW = 1                     # 前後 1 ステップの許容（時刻ずれ対策）
+WRONG = "認証コードが正しくありません"
+USED = "この認証コードは、もう使いました。次の番号に変わってから入れてください"
+_lock = threading.Lock()
+_passed: dict[str, dict] = {}   # このプロセスで通した段。ファイルに書けない時も、2 度目を断る
+
+
+def _now() -> float:
+    return time.time()
 
 
 def generate_secret() -> str:
@@ -36,9 +54,56 @@ def qr_data_uri(uri: str) -> str:
     return f"data:image/svg+xml;base64,{b64}"
 
 
-def verify_code(secret: str, code: str) -> bool:
-    # 前後 1 ステップの許容（時刻ずれ対策）
-    return pyotp.TOTP(secret).verify(code.strip().replace(" ", ""), valid_window=1)
+def used_file() -> Path:
+    """利用者ごとの、最後に通した番号の段。起動し直しても 2 度目を断るため、ファイルに持つ（番号と秘密は書かない）。"""
+    return data_dir() / "totp-used.json"
+
+
+def _used() -> dict:
+    try:
+        rows = json.loads(used_file().read_text(encoding="utf-8"))
+        return rows if isinstance(rows, dict) else {}
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):          # 読めないことで、正しい番号の人を締め出さない
+        logger.warning("使った認証コードの覚えを読めません。作り直します")
+        return {}
+
+
+def _step(row: object, of: str) -> int:
+    """覚えの 1 行の段。別の秘密の行・形の違う行は、覚えが無いのと同じ。"""
+    step = row.get("step") if isinstance(row, dict) and row.get("of") == of else None
+    return step if type(step) is int else -1
+
+
+def _keep(rows: dict) -> None:
+    try:
+        write_json(used_file(), rows)
+    except OSError as error:               # 書けないことで、正しい番号の人を締め出さない
+        logger.warning("使った認証コードの覚えを書けません（%s）。起動し直すまではメモリで 2 度目を断ります", type(error).__name__)
+
+
+def refusal(user: User, code: str, *, recovery: bool = True) -> str:
+    """番号を確かめる。通れば空、断るなら理由の文。通した番号と、それより前の番号は、どの口でも二度と通さない（RFC 6238 の 5.2）。
+
+    recovery が真なら、リカバリーコードも受けて消費する（保存は呼び手の commit）。"""
+    secret, text = get_secret(user), code.strip().replace(" ", "")
+    if secret and text:
+        made, now = pyotp.TOTP(secret), _now()
+        step = int(now) // made.interval
+        hits = [step + offset for offset in range(-WINDOW, WINDOW + 1) if secrets.compare_digest(made.at(now, offset).encode(), text.encode())]
+        if hits:
+            of = hashlib.sha256(secret.encode()).hexdigest()[:16]      # 登録し直した秘密には、前の覚えを当てない
+            with _lock:
+                rows, who = _used(), str(user.id)
+                # 今より先の段の覚えは、機械の時計が戻ったしるし。当てると、その時刻まで誰も入れなくなる
+                before = max((last for row in (rows.get(who), _passed.get(who)) if (last := _step(row, of)) <= step + WINDOW), default=-1)
+                if not (fresh := [hit for hit in hits if hit > before]):
+                    return USED
+                _passed[who] = {"step": fresh[0], "of": of}
+                _keep({**rows, who: _passed[who]})
+            return ""
+    return "" if recovery and consume_recovery_code(user, code) else WRONG
 
 
 def generate_recovery_codes(count: int = 10) -> list[str]:

@@ -40,10 +40,19 @@ from app.schemas.commander import (
     AccountCreate, AccountLabel, CommanderSettingsBody, ConsoleAutoResume, ConsoleCreate, ConsoleLock,
     ResumeMessage, UsageStatusline, WorkdirPath,
 )
-from app.security.deps import require_permission
+from app.security.deps import require_permission, sight
 from app.terminals.router import streams
 
-router = APIRouter(prefix="/commander", tags=["commander"])
+
+
+def _own_team(request: Request, user: User = Depends(require_permission("terminal.use"))) -> None:
+    """道に {team_id} のある口は全部、本人と管理者だけ。足した口もここを通る。"""
+    team_id, sees = request.path_params.get("team_id"), sight(user)
+    if team_id is not None and not sees(0) and not any(team["id"] == team_id and sees(team.get("owner_user_id")) for team in teams.load_all()):
+        raise HTTPException(status_code=404, detail="チームが見つかりません")
+
+
+router = APIRouter(prefix="/commander", tags=["commander"], dependencies=[Depends(_own_team)])
 logger = logging.getLogger(__name__)
 # OpenCode の LLM を温める task（GC されないよう持っておく。OpenCode 画面と同じ方式）
 _warmups: set[asyncio.Task] = set()
@@ -219,10 +228,14 @@ def workdir_mkdir(
     return {"ok": True, "path": created}
 
 
+def _consoles(user: User) -> list[dict]:
+    sees = sight(user)
+    return [row for row in consoles.list_consoles() if sees(row.get("owner"))]
+
+
 @router.get("/consoles")
 def list_consoles(user: User = Depends(require_permission("terminal.use"))):
-    del user
-    return {"consoles": consoles.list_consoles()}
+    return {"consoles": _consoles(user)}
 
 
 @router.post("/consoles", status_code=201)
@@ -304,7 +317,7 @@ def set_console_autoresume(
     """上限からの自動再開をコンソールごとに入り切りする（既定は入）。"""
     from app.terminals.manager import manager
 
-    if not any(s.get("id") == session_id for s in consoles.list_consoles()):
+    if not any(s.get("id") == session_id for s in _consoles(user)):
         raise HTTPException(status_code=404, detail="コンソールが見つかりません")
     if body.enabled:
         manager.clear_marks(session_id, ("autoresume",))
@@ -383,7 +396,7 @@ def set_console_resume_message(
     from app.commander import settings as commander_settings
     from app.terminals.manager import manager
 
-    if not any(s.get("id") == session_id for s in consoles.list_consoles()):
+    if not any(s.get("id") == session_id for s in _consoles(user)):
         raise HTTPException(status_code=404, detail="コンソールが見つかりません")
     try:
         message = commander_settings.clean_message(body.message)
@@ -415,7 +428,7 @@ def set_console_lock(
     """
     from app.commander import locks
 
-    console = next((s for s in consoles.list_consoles() if s.get("id") == session_id), None)
+    console = next((s for s in _consoles(user) if s.get("id") == session_id), None)
     if body.locked:
         if console is None:
             raise HTTPException(status_code=404, detail="コンソールが見つかりません")
@@ -441,7 +454,7 @@ def set_console_lock(
         return {"ok": True, "locked": True}
     # 解除。tmux にセッションがもう無い（外から消えた）コンソールでも、保存の記録は消せる。
     try:
-        if console is None and locks.find_entry(session_id) is None:
+        if console is None and ((entry := locks.find_entry(session_id)) is None or not sight(user)(entry.get("owner_id"))):
             raise HTTPException(status_code=404, detail="コンソールが見つかりません")
         locks.unlock_console(session_id)
     except (OSError, RuntimeError, KeyError) as exc:
@@ -470,7 +483,7 @@ def close_all_consoles(
     closed = 0
     skipped_locked = 0
     failed = False
-    for row in consoles.list_consoles():
+    for row in _consoles(user):
         sid = str(row["id"])
         if row.get("commander_locked"):
             skipped_locked += 1
@@ -508,7 +521,7 @@ def delete_console(
 
     # 終了に成功してから WS を閉じる。中央 guard が断ったときは接続も保つ。
     console = next(
-        (s for s in consoles.list_consoles() if s.get("id") == session_id), None,
+        (s for s in _consoles(user) if s.get("id") == session_id), None,
     )
     if console is None:
         raise HTTPException(status_code=404, detail="コンソールが見つかりません")
@@ -697,17 +710,17 @@ def _teams_summary(rows: list[dict]) -> list[dict]:
     ]
 
 
-def _teams_waiting() -> dict:
+def _teams_waiting(user: User) -> dict:
     from app.commander import team_summary
 
-    return team_summary.waiting_count(teams.load_all())
+    sees = sight(user)
+    return team_summary.waiting_count([team for team in teams.load_all() if sees(team.get("owner_user_id"))])
 
 
 @router.get("/teams/attention")
 async def teams_attention(user: User = Depends(require_permission("terminal.use"))):
     """ナビの印: 人を待っているチームの数（保存された形を読むだけ。tmux は見ない）。"""
-    del user
-    return await asyncio.to_thread(_teams_waiting)
+    return await asyncio.to_thread(_teams_waiting, user)
 
 
 @router.get("/teams")
@@ -716,8 +729,8 @@ async def list_teams(
     user: User = Depends(require_permission("terminal.use")),
 ):
     """チーム一覧。ETag を付け、変わっていなければ 304 で本文を返さない（携帯の定期の取り直し用）。"""
-    del user
-    rows = await asyncio.to_thread(teams.list_teams)
+    sees = sight(user)
+    rows = [team for team in await asyncio.to_thread(teams.list_teams) if sees(team.get("owner_user_id"))]
     body = {"teams": _teams_summary(rows) if summary else rows}
     raw = json.dumps(body, ensure_ascii=False, sort_keys=True, default=str).encode()
     etag = '"' + hashlib.sha1(raw).hexdigest() + '"'
@@ -775,10 +788,9 @@ def model_choices(team: str = "", user: User = Depends(require_permission("termi
 
     選んだ choice の endpoint をそのまま役割の endpoint へ渡せる（選択で CLI・接続が決まる）。外へは何も取りに行かない。
     team がほかの機械で動いているチームなら、その機械で選べる物。"""
-    del user
     from app.commander import models as model_list, team_machines
 
-    if team and teams.is_remote(found := _latest(team)):
+    if team and sight(user)((found := _latest(team)).get("owner_user_id")) and teams.is_remote(found):
         return team_machines.choices(found["machine"])
     return model_list.role_choices()
 
@@ -1209,6 +1221,10 @@ def set_team_members(
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
     _only_here(team_id)
+    if not (sees := sight(user))(0):           # ほかの人のコンソールを、自分のチームの担い手にしない
+        mine = {row["id"] for row in _consoles(user)}
+        if any(isinstance(sid := member.get("session_id"), str) and sid and sid not in mine for member in body.members):
+            raise HTTPException(status_code=404, detail="コンソールが見つかりません")
     team = _team_call(teams.set_members, team_id, body.members)
     _team_audit(db, user, request, "members", team_id, count=len(team["members"]))
     return team

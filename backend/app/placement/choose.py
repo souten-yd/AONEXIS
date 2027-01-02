@@ -48,7 +48,7 @@ class Choice:
     refused: dict[str, str]              # 外した機械 → 理由
     standby: list[str] = field(default_factory=list)     # 使えるが、使わない機械（動かしている機械が落ちたときの代わり）
     seconds: float = 0                   # 終わるまでの見込み
-    ask: list[str] = field(default_factory=list)         # 人がよいと言えば、起こして使う機械（起こす前に聞く決まりのとき）
+    ask: dict[str, wake.Answer] = field(default_factory=dict)      # 人がよいと言えば、起こして使う機械（起こす前に聞く決まりのとき）
     need: dict[str, str] = field(default_factory=dict)   # 眠っているゲームの機械 → そこが要る訳
 
 
@@ -177,7 +177,7 @@ def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting:
             if answer.code in ("games", "unsure") and by.who == wake.PERSON:
                 last.append(machine)
             elif answer.ask:
-                asks[machine["id"]] = answer.code
+                asks[machine["id"]] = answer
         else:
             usable.append(machine)
     if setting.mode == "fixed":
@@ -185,13 +185,14 @@ def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting:
     names = {machine["id"]: machine["name"] for machine in machines}
     found = _among(usable, tasks, setting, kind=kind, past=past, refused=refused, names=names)
     if not found.machines:
-        found.ask = list(asks)
-    elif held := [machine for machine in machines if asks.get(machine["id"]) == "ask"]:          # 手元で続けられる。起こせば使う機械だけを聞く
+        found.ask = dict(asks)
+    elif held := [machine for machine in machines if machine["id"] in asks and asks[machine["id"]].code == "ask"]:          # 手元で続けられる。起こせば使う機械だけを聞く
         better = _among([*usable, *held], tasks, setting, kind=kind, past=past, refused=refused, names=names)
-        found.ask = [one for one in better.machines if one in asks]
+        found.ask = {one: asks[one] for one in better.machines if one in asks}
     for machine in last:                 # ゲームをする機械は最後。起きている機械と、先に起こす（聞く）機械で足りるなら、起こしも聞きもしない
         one, pool = machine["id"], [*usable, *(other for other in machines if other["id"] in asks)]
-        if not (need := _need(machine, pool, tasks, setting, kind=kind, past=past, refused=refused, names=names)):
+        need = wake.CHOSEN if setting.mode == "fixed" and one == setting.machines[0] else _need(machine, pool, tasks, setting, kind=kind, past=past, refused=refused, names=names)
+        if not need:
             continue
         found.need[one], answer = need, _wakes(machine, setting, by, need)
         if answer.ok:
@@ -203,7 +204,7 @@ def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting:
             continue
         refused[one] = node_words.say(machine.get("rest") or "silent", answer.text)
         if answer.ask and (answer.code == "ask" or not found.machines):
-            found.ask.append(one)
+            found.ask[one] = answer
     return found
 
 

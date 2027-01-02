@@ -213,6 +213,15 @@ def backing_off(node_id: str) -> bool:
     return time.monotonic() < _failed_until[node_id]
 
 
+def forget_failures(node_id: str) -> None:
+    """起こせなかった覚え（続いた回数・次に試すまでの間・1 日の起きなかった回）を消す。"""
+    _failed_until[node_id] = 0.0
+    nodes.remember(node_id, "wake_fails", 0)
+    rows = (nodes.get(node_id) or {}).get("wake_tries") or []
+    if any(row.get("missed") for row in rows):              # 行は残す（Add-on ごとの回数は、起きなかった回も数える）
+        nodes.remember(node_id, "wake_tries", [{**row, "missed": False} if row.get("missed") else row for row in rows])
+
+
 def _backoff(fails: int) -> float:
     return FAIL_BACKOFF_S[min(max(fails, 1), len(FAIL_BACKOFF_S)) - 1]
 
@@ -280,17 +289,20 @@ def _tried(node_id: str, by: str = "", why: str = "") -> None:
 def _finish(node: dict, result: dict[str, Any]) -> None:
     """起こした結果を機械の覚えに残し、人に知らせる。"""
     node_id, at_once = node["id"], result.pop("at_once", False)
-    fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
+    held = nodes.get(node_id) or {}
+    fails = 0 if result["ok"] else int(held.get("wake_fails") or 0) + 1
     if fails:
         _failed_until[node_id] = time.monotonic() + _backoff(fails)
         nodes.remember(node_id, "wake_failed_at", round(time.time(), 1))
+        nodes.remember(node_id, "wake_fails", fails)
+        if result["method"] not in ("", "none") and (rows := held.get("wake_tries")):          # この回に _tried が足した行
+            nodes.remember(node_id, "wake_tries", [*rows[:-1], {**rows[-1], "missed": True}])
     else:
-        _failed_until[node_id] = 0.0
+        forget_failures(node_id)
         if result["method"] not in ("", "none"):
             if not at_once:                          # 最初の確認で起きていたなら、起きるのにかかった秒ではない（短い秒を覚えると、WoL を早く見切って起きかけの機械を押す）
                 nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」と、WoL の見切りに使う
             node_ops.log_power(node_id, "wake", "here")                            # この機械が起こした回（使い終わったら、この機械が眠らせる）
-    nodes.remember(node_id, "wake_fails", fails)
     _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
     if fails <= 1:                                   # 続けて失敗している間、人への知らせは最初の 1 回だけ
         from app.models_mgmt import node_board

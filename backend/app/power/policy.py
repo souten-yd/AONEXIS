@@ -47,7 +47,8 @@ def auto_sleeps(log: list[dict] | None, now: float) -> int:
 
 
 def today(tries: list[dict] | None, now: float) -> list[dict]:
-    """起こそうとした記録 {at, by} のうち、直近 24 時間の物（起きなかった回・人が押した回も入る。node_wake が機械の覚え wake_tries に書く。by は頼んだ Add-on）。
+    """起こそうとした記録 {at, by} のうち、直近 24 時間の物（人が押した回も入る。node_wake が機械の覚え wake_tries に書く。by は頼んだ Add-on。
+    起きなかった回には missed が付く: 起きているのを見るまで true、見た後は false）。
     起こしてよいか（placement/wake.py）の上限は、休ませる回数と同じ DAILY_LIMIT。"""
     return [row for row in tries or [] if isinstance(row, dict) and since(row.get("at"), now) < DAY_S]
 

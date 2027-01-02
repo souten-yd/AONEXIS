@@ -27,7 +27,7 @@ from tests.test_link_join import API, CODE, KEY, SECRET, Lender, Wire, pc  # noq
 from tests.test_link_offer import desk, me, pair, send  # noqa: F401  (fixture)
 
 MINE = [{"url": "http://100.64.0.9:8765", "address": "100.64.0.9"}]
-ONLY_MODELS = {"addons": [], "teams": False, "work": False, "desk": False, "power": False}
+ONLY_MODELS = {"addons": [], "teams": False, "work": False, "desk": False, "shell": False, "power": False}
 
 
 # ---------------------------------------------------------------- この機械の宛先

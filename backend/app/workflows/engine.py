@@ -1137,6 +1137,7 @@ async def _launch_execution(
         return
 
     async def runner() -> None:
+        _node_router.attend(not context.get("__unattended__"))          # この task の LLM・コマンド・チームは、だれの頼みか
         context.setdefault("__vars__", {})
         _live[execution_id] = context
         status = "SUCCEEDED"
@@ -1302,15 +1303,15 @@ async def run_workflow(
         "__event_hop__": max(0, int(event_hop or 0)),
         "__subflow_lineage__": list(subflow_lineage or []),
         "__secrets__": await asyncio.to_thread(_load_secrets),
+        # 人が始めていない実行（予約・出来事と、その中のサブフロー）の LLM は、背景の仕事（眠っている機械を起こさない）。承認待ち・再起動の後の続きも同じ
+        "__unattended__": _unattended(trigger_type) or _node_router.is_background(),
     }
-    # 人が始めていない実行（予約・出来事・外からの合図）の LLM は、背景の仕事（眠っている機械を起こさない。実行の task がこの印を写す）
-    quiet = _node_router.unattended() if trigger_type.split(":")[0] in UNATTENDED_TRIGGERS else None
-    try:
-        await _launch_execution(execution_id, workflow_id, nodes, edges, context)
-    finally:
-        if quiet is not None:
-            quiet.var.reset(quiet)
+    await _launch_execution(execution_id, workflow_id, nodes, edges, context)
     return execution_id
+
+
+def _unattended(trigger_type: str) -> bool:
+    return trigger_type.split(":")[0] in UNATTENDED_TRIGGERS
 
 
 async def _resume_pause(pause_id: int) -> None:
@@ -1327,6 +1328,7 @@ async def _resume_pause(pause_id: int) -> None:
         response = json.loads(pause.response_json or "{}")
         workflow_id = execution.workflow_id
         execution_id = execution.id
+        quiet = bool(saved_context.get("__unattended__", _unattended(execution.trigger_type)))
         node_id = pause.node_id
         decision_status = pause.status
         execution.status = "RUNNING"
@@ -1342,6 +1344,7 @@ async def _resume_pause(pause_id: int) -> None:
         "__subflow_lineage__": list(saved_context.get("__subflow_lineage__") or []),
         "__secrets__": await asyncio.to_thread(_load_secrets),
         "__pause_decisions__": {node_id: {"status": decision_status, "response": response}},
+        "__unattended__": quiet,
     }
     await _launch_execution(execution_id, workflow_id, nodes, edges, context, resume_completed=True)
 
