@@ -2589,6 +2589,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 handed_over = True
                 buf["content"], buf["thinking"] = buf["content"][:kept[0]], buf["thinking"][:kept[1]]
                 job.log("rewind", content=buf["content"], thinking=buf["thinking"])
+                job.log("stats", phase="retry", detail=f"{str(exc)[:200]}。同じ質問に、もう一度答えています",
+                        tok_per_sec=0, gen_tokens=0, prompt_tokens=None, context_max=None)
                 continue
             except ToolsUnsupported:
                 # このモデル・runtime は道具を受け付けない。覚えて、従来の言い方の判定で探して道具なしで続ける

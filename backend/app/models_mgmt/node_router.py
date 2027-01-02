@@ -1039,7 +1039,8 @@ def _failed_first(chunk: bytes) -> bool:
 
 
 def _error_chunk(reason: str) -> bytes:
-    label = {"gaming": "ゲーム中", "aborted": "別の機械との接続が切れました"}.get(reason, reason)
+    label = {"gaming": "ゲーム中", "aborted": "別の機械との接続が切れました",
+             "gone": "答えていた機械が応答しなくなりました（眠ったか、電源か回線が切れました）"}.get(reason, reason)
     body = {"error": {"message": f"中断・{label}", "code": "node_aborted", "reason": reason}}
     return f"data: {json.dumps(body, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode()
 
@@ -1208,7 +1209,7 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
                     nodes.report_busy(node, "aborted")
                 else:
                     nodes.report_failure(node, exc.__class__.__name__)
-                yield _error_chunk("aborted")
+                yield _error_chunk("gone" if isinstance(exc, nodes.MachineGone) else "aborted")
             finally:
                 await upstream.aclose()
                 await client.aclose()

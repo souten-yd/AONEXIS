@@ -138,7 +138,7 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop,
+    for check in (_self_update, _terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop,
                   lambda: _outside_work(ours=bool(reasons)), _sleep_blockers, _soon):
         try:
             reasons += check()
@@ -146,6 +146,18 @@ def in_use() -> list[str]:
             logger.warning("使用中かを確かめられません: %s", check.__name__, exc_info=True)
             reasons.append("使用中かを確かめられない物がある")
     return reasons
+
+
+def _self_update() -> list[str]:
+    """本体の更新。Job ではない別の仕事なので、busy_reasons には出ない。"""
+    from app.maintenance import self_update
+
+    return ["AONEXIS の更新が動いている"] if self_update.going() else []
+
+
+def lent_out() -> list[str]:
+    """ほかの機械から任された仕事（コマンド・チーム・画面）だけの理由。"""
+    return _lent_work() + _lent_teams() + _desk()
 
 
 def _desk() -> list[str]:
@@ -274,9 +286,11 @@ def _due_soon(due: datetime | None, now: datetime, whose: str) -> list[str]:
 
 
 def _soon() -> list[str]:
-    """この機械が、すぐ後に自分で動かす予約。"""
-    now = datetime.now(timezone.utc)
-    return _due_soon(_next_booking(now), now, "")
+    """この機械が、すぐ後に自分で動かす予約と、オプション機能の自動更新。"""
+    from app.features import auto_update
+
+    now, update = datetime.now(timezone.utc), auto_update.awaited(datetime.now())
+    return _due_soon(_next_booking(now), now, "") + ([update] if update else [])
 
 
 def booked_for(node_id: str) -> list[str]:
