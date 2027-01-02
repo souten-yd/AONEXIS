@@ -26,6 +26,7 @@ FACES = {"aitasks": "AI の使い方 › 入り切り", "usage": "AI の使い�
          "cloud": "AI を動かす場所 › クラウドの AI", "news": "ニュースと Noesis", "extensions": "機能と拡張 › 拡張機能"}
 CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}
 THINK = {"off": "考えない", "low": "低", "medium": "中", "high": "高", "xhigh": "最高", "minimal": "最小", "max": "最大"}
+TIERS = {"explore": "調べる", "implement": "実装", "review": "評価", "hard": "難所", "prove": "証明"}          # 組み込みの役の呼び名（LeaderTimeline.tsx の TIER_LABEL と同じ）
 ENGINES = {"haas": "Haas（日本語）", "haas-v15": "Haas v1.5（日本語）", "parakeet-en": "Parakeet（英語）", "auto-ja-en": "日英を自動で聞き分け", "whisper": "Whisper",
            "supertonic-3": "Supertonic 3", "irodori-mf": "Irodori（GPU）", "irodori-cpu": "Irodori（CPU）"}
 
@@ -82,15 +83,24 @@ class _Look:
         self.tasks = llm_tasks.view()
         self.clouds = {one["id"]: one for one in cloud.status()["providers"]}
         self.runpod, self.runpod_stop, self.zen = runpod.settings(), runpod.block_reason(), zen.configured()
-        self.machines = {LOCAL_ID: {"id": LOCAL_ID, "name": machines.name_here(), "type": "machine", "state": "ready", "note": "", "can_wake": False}}
+        parts = machines.roles()
+        self.machines = {LOCAL_ID: {"id": LOCAL_ID, "name": machines.name_here(), "type": "machine", "role": parts[LOCAL_ID], "state": "ready", "note": "", "can_wake": False}}
         self.playing: set[str] = set()            # ゲーム・配信で空けている機械。終われば戻るので、困りごとに数えない
         for node in machines.others():
             said = machines.brief(node)
             if said["state"] == "gaming":
                 self.playing.add(node["id"])
-            self.machines[node["id"]] = {"id": node["id"], "name": node["name"], "type": "machine", "can_wake": said["can_wake"], "note": said["reason"],
+            self.machines[node["id"]] = {"id": node["id"], "name": node["name"], "type": "machine", "role": parts.get(node["id"], "node"), "can_wake": said["can_wake"], "note": said["reason"],
                                          "state": {"ready": "ready", "working": "ready", "asleep": "asleep", "waking": "asleep", "off": "off"}.get(said["state"], "unreachable")}
-        self.used: set[str] = set()
+        self.clis: dict[str, bool] = {}
+
+    def has_cli(self, cli: str) -> bool:
+        """この CLI が入っているか（OpenCode は確かめるたびに版を聞くプロセスを起こすので、1 回の表で 1 度だけ）。"""
+        from app.commander import accounts
+
+        if cli not in self.clis:
+            self.clis[cli] = cli in accounts.CLIS and accounts.is_installed(accounts.CLIS[cli])
+        return self.clis[cli]
 
     # ---- 名前
 
@@ -247,7 +257,7 @@ class _Look:
         warn = {"kind": "off", "text": off.partition("（")[0]} if off else None if follows else aim.warn()          # 従っている行の困りごとは、従う先の行に 1 回だけ出す
         outside = bool(caller_tier.outside_model(named.removeprefix("controldeck/"))) if named else False
         return _row(ident, label, to or edit("placement", f"[data-usage-row='{usage.partition(':')[0]}']"), **{
-            "enabled": not off if switch else None, "mode": "fixed" if named or own else AUTO, "inherit": follows, "chosen": chosen, "now": aim.now(), "fallback": self._next(chain, placed["last"], aim),
+            "enabled": not off if switch else None, "mode": "fixed" if named or own else AUTO, "inherit": follows, "chosen": chosen, "now": aim.now(), "fallback": self._next(chain, placed["last"], aim) or self._helpers(named, usage, aim),
             "details": aim.details, "outside": "always" if outside else self.may_leave(caller), "limit": self.limit(aim.place), "warn": warn, **more})
 
     def _next(self, chain: list[dict[str, Any]], last: str, aim: Aim) -> list[dict[str, Any]]:
@@ -266,6 +276,15 @@ class _Look:
         if last in (AUTO, "local") and aim.place not in (None, LOCAL_ID) and aim.place in self.machines:
             out.append({"model": (self.auto or {}).get("name") or None, "place": LOCAL_ID, "usable": self.auto is not None and (self.auto.get("alias") in self.local)})
         return out
+
+    def _helpers(self, named: str, usage: str, aim: Aim) -> list[dict[str, Any]]:
+        """「自動」がこの機械で動くとき、埋まっていたら回る先（auto_spread）。"""
+        from app.models_mgmt import auto_spread
+
+        if named or aim.place != LOCAL_ID or not aim.usable:
+            return []
+        rows = [(node["id"], model, nodes.state(node["id"]).healthy is not None) for node, model in auto_spread.helpers(AUTO, usage)]          # まだ一度も確かめていない機械は、分からない
+        return [{"model": self.name(model) if sure else None, "place": ident, "usable": model is not None if sure else None} for ident, model, sure in rows]
 
     def may_leave(self, caller: str) -> str:
         from app.models_mgmt import cloud
@@ -293,7 +312,7 @@ class _Look:
         if self.zen or "zen" in seen:
             out.append(_place("zen", "OpenCode Zen", "cloud", "ready" if self.zen else "no_key", "" if self.zen else "鍵がありません"))
         for cli, name in CLI_NAMES.items():
-            installed = accounts.is_installed(accounts.CLIS[cli])
+            installed = self.has_cli(cli)
             if installed or cli in seen:
                 ready = any(accounts.can_open(cli, one) for one in _accounts(cli)) if installed else False
                 out.append(_place(cli, name, "cli", "ready" if ready else "login" if installed else "off", "" if ready else "ログインが要ります" if installed else "入っていません"))
@@ -304,7 +323,7 @@ class _Look:
 
 
 def _place(ident: str, name: str, kind: str, state: str, note: str) -> dict[str, Any]:
-    return {"id": ident, "name": name, "type": kind, "state": state, "note": note, "can_wake": False}
+    return {"id": ident, "name": name, "type": kind, "role": None, "state": state, "note": note, "can_wake": False}
 
 
 def _accounts(cli: str) -> list[str]:
@@ -340,9 +359,9 @@ def _talk(look: _Look) -> list[dict[str, Any]]:
     from app.commander import accounts
 
     rows = [look.line("assistant", "AI アシスタントの会話", "assistant", caller="assistant"), _titles(look), _eyes(look), *_speech(look)]
-    if accounts.is_installed(accounts.CLIS["opencode"]):
+    if look.has_cli("opencode"):
         rows.append(_opencode(look))
-    return rows + [_cli(look, cli) for cli in ("claude", "codex", "gemini") if accounts.is_installed(accounts.CLIS[cli])]
+    return rows + [_cli(look, cli) for cli in ("claude", "codex", "gemini") if look.has_cli(cli)]
 
 
 def _titles(look: _Look) -> dict[str, Any]:
@@ -441,12 +460,12 @@ def _hands(look: _Look, ends: list[dict[str, Any]]) -> list[tuple[dict[str, Any]
         if cli == "opencode":
             held = next((one for one in accounts.opencode_connections() if one["name"] == account), None)
             aim = look.aim(model or (held or {}).get("model"), "nexarch", "opencode")
-            if not accounts.is_installed(accounts.CLIS["opencode"]):
+            if not look.has_cli("opencode"):
                 aim = Aim(None, aim.place, "OpenCode が入っていません", False, "other", "OpenCode が入っていません")
         elif accounts.can_open(cli, account):
             aim = Aim(model or None, cli, "" if model else "CLI の既定のモデルです", details=(("アカウント", _account_name(cli, account)),))
         else:
-            installed = cli in accounts.CLIS and accounts.is_installed(accounts.CLIS[cli])
+            installed = look.has_cli(cli)
             said = f"{CLI_NAMES.get(cli, cli)} {'にログインしていません' if installed else 'が入っていません'}"
             aim = Aim(None, cli, said, False, "login" if installed else "other", said)
         out.append((end, aim))
@@ -482,7 +501,7 @@ def _team(look: _Look) -> list[dict[str, Any]]:
     rows = [_hand_row(look, "nexarch:leader", "リーダー", to, [leader], fixed=bool(held), note=note)]
     chosen = bool(settings.default_roles())
     for index, role in enumerate(team_roles.new_team_roles()):
-        rows.append(_hand_row(look, f"nexarch:role:{index}", str(role.get("name") or "担い手"), to, team_roles.chain(role), fixed=chosen, count=int(role.get("count") or 1)))
+        rows.append(_hand_row(look, f"nexarch:role:{index}", TIERS.get(str(role.get("name")), str(role.get("name") or "担い手")), to, team_roles.chain(role), fixed=chosen, count=int(role.get("count") or 1)))
     for kind, label in (("team", "チームを動かす機械"), ("check", "確認のコマンドを動かす機械")):
         how = pick.setting_of(kind)
         names = [one for one in how.machines if one in look.machines]

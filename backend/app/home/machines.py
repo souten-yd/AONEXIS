@@ -88,7 +88,7 @@ def _here(uses: list[str], *, standby: bool) -> dict[str, Any]:
     slots = node_status.slots_section(models)
     latest = collector.latest or {}
     memory, mine = latest.get("memory") or {}, current(uses)
-    return {"id": nodes.LOCAL_ID, "name": name_here(), "here": True, "role": "standby" if standby else "command", "kind": host.node_kind,
+    return {"id": nodes.LOCAL_ID, "name": name_here(), "here": True, "role": role_of(None, standby=standby), "kind": host.node_kind,
             "state": "working" if slots["in_use"] or _works(mine) else "ready", "since": None, "reason": "", "can_wake": False,
             "gpu": _gpu(node_status.gpu_section()), "cpu": rounded((latest.get("cpu") or {}).get("percent")),
             "memory": {"used_mb": rounded(memory["used"] / node_status.MB, MEMORY_STEP_MB), "total_mb": int(memory["total"] // node_status.MB)} if memory.get("total") else None,
@@ -130,7 +130,7 @@ def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
     state, reason = _state(node, view, told)
     up = view["status"] == "up"
     loaded = view["model_info"] if isinstance(view["model_info"], list) else [{"id": one} for one in view["loaded"] or []]
-    return {"id": node["id"], "name": node["name"], "here": False, "role": "standby" if standby else "gaming" if nodes.games(node) else "node",
+    return {"id": node["id"], "name": node["name"], "here": False, "role": role_of(node, standby=standby),
             "kind": "mac" if node["kind"] == "mac" else "linux", "state": state, "since": _since(node, state), "reason": reason, "can_wake": nodes.can_wake(view["power"]),
             "gpu": _gpu(view["gpu"]) if up else None, **_system(kept.system if up else None),
             "models": _models([{"loaded": nodes.has_loaded(node, str(row.get("id") or "")), **row} for row in loaded if isinstance(row, dict)]) if up else [],
@@ -144,6 +144,20 @@ def _system(said: dict[str, Any] | None) -> dict[str, Any]:
     said = said or {}
     used, total = said.get("memory_used_mb"), said.get("memory_total_mb")
     return {"cpu": rounded(said.get("cpu_percent")), "memory": {"used_mb": rounded(used, MEMORY_STEP_MB), "total_mb": int(total)} if total and used is not None else None}
+
+
+def role_of(node: dict[str, Any] | None, *, standby: bool) -> str:
+    """機械の役（None はこの機械）。"""
+    return "standby" if standby else "command" if node is None else "gaming" if nodes.games(node) else "node"
+
+
+def roles() -> dict[str, str]:
+    """機械の id → 役（ホームと AI の早見表で同じ絵と色を使うため）。"""
+    from app.standby import role
+
+    held = role.load()
+    mirror = _mirror(held)
+    return {nodes.LOCAL_ID: role_of(None, standby=held["role"] == "standby"), **{node["id"]: role_of(node, standby=node["id"] == mirror) for node in others()}}
 
 
 def brief(node: dict[str, Any]) -> dict[str, Any]:

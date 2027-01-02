@@ -187,7 +187,7 @@ def test_team_member_falls_to_the_next_usable_hand(world, monkeypatch):
              "secondary": [{"kind": "headless", "cli": "claude", "account": "default", "model": "opus", "effort": ""}, {"kind": "headless", "cli": "opencode", "account": "default", "model": "", "effort": ""}], "count": 2}
     monkeypatch.setattr(commander_settings, "default_roles", lambda: [hands])
     row = _rows()["nexarch:role:0"]
-    assert (row["label"], row["now"]["place"], row["now"]["model"], row["warn"]["kind"]) == ("implement", "claude", "opus", "login")
+    assert (row["label"], row["now"]["place"], row["now"]["model"], row["warn"]["kind"]) == ("実装", "claude", "opus", "login")
     assert row["fallback"] == [{"model": "m-here", "place": "local", "usable": True}] and row["outside"] == "always"
 
 
@@ -229,7 +229,7 @@ def test_a_machine_in_a_game_is_not_a_warning(world, monkeypatch, last, where):
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "model": "auto", "child_mode": "model", "child_model": "m-game"})
     out = ai_map.collect()
     rows, place = _all(out), next(one for one in out["places"] if one["id"] == "game")
-    assert (place["state"], place["note"]) == ("unreachable", "ゲーム中です") and set(place) == {"id", "name", "type", "state", "note", "can_wake"}
+    assert (place["state"], place["note"]) == ("unreachable", "ゲーム中です") and set(place) == {"id", "name", "type", "role", "state", "note", "can_wake"}
     assert rows["assistant"]["warn"] is None and rows["assistant"]["now"]["place"] == where and "ゲーム中" in rows["assistant"]["now"]["reason"]
     for ident in ("nexarch:team", "nexarch:check", "addon:paint"):
         assert rows[ident]["warn"] is None and "ゲーム中" in rows[ident]["now"]["reason"], ident
@@ -240,6 +240,67 @@ def test_a_machine_in_a_game_is_not_a_warning(world, monkeypatch, last, where):
     held.busy, held.healthy = False, False
     rows = _rows()
     assert {rows[ident]["warn"]["kind"] for ident in ("assistant", "nexarch:team", "addon:paint")} == {"unreachable"} and rows["opencode:child"]["warn"]
+
+
+def test_auto_shows_where_it_spills_over(world, monkeypatch):
+    """自動がこの機械で動く行は、埋まったときに回る手元の機械を次の候補に出す。受けられない機械は、モデルを言わず usable=false で後ろ。
+    名指し・「1 台で」・外の機械では出さない。候補は、本番の分け方（auto_spread.widen）が実際に回す先と同じ。"""
+    from app.models_mgmt import auto_spread
+
+    monkeypatch.setattr(nodes, "is_hand", lambda node: node["trust"] == "home_lan")
+    assert {one["usable"] for one in _rows()["assistant"]["fallback"]} == {None}          # まだ一度も確かめていない
+    world.down("infer")
+    world.down("game")
+    away = [{"model": None, "place": "infer", "usable": False}, {"model": None, "place": "game", "usable": False}]
+    assert _rows()["assistant"]["fallback"] == away
+    world.up("game")
+    nodes.state("game").loaded = ["m-game"]
+    monkeypatch.setattr(nodes, "fact_of", lambda node, model: {"ctx": 65_536, "tools": True})
+    row = _rows()["assistant"]
+    assert row["now"]["place"] == "local" and row["fallback"] == [{"model": "m-game", "place": "game", "usable": True}, away[0]]
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_: [{**HERE, "loaded": False}])
+    monkeypatch.setattr(gateway, "resolve_instance", lambda *a, **k: {**HERE, "loaded": False})
+    plan = auto_spread.widen({"model": "auto", "messages": [{"role": "user", "content": "x"}]}, None, asked="auto", usage="assistant")
+    auto_spread.reset()
+    assert (plan[0].id, plan[0].model) == ("game", "m-game")
+    world.nodes_[0]["trust"] = "external"
+    assert [one["place"] for one in _rows()["assistant"]["fallback"]] == ["game"]
+    world.place("assistant", "local", last="local")
+    assert _rows()["assistant"]["fallback"] == []
+    world.placement.clear()
+    monkeypatch.setattr(auto_spread, "enabled", lambda: False)
+    assert _rows()["assistant"]["fallback"] == []
+
+
+def test_places_tell_the_same_role_as_the_home(world, monkeypatch):
+    """場所の役は、ホームの機械の区画と同じ。機械でない物は null。"""
+    from app.home import machines
+    from app.standby import role
+
+    monkeypatch.setattr(role, "load", lambda: {**role.DEFAULT, "peer": {"node": "infer", "name": "推論機", "state": "approved"}})
+    places = {one["id"]: one["role"] for one in ai_map.collect()["places"]}
+    assert {ident: places[ident] for ident in ("local", "infer", "game")} == {"local": "command", "infer": "standby", "game": "gaming"} == {row["id"]: row["role"] for row in machines.collect([])["items"]}
+    assert places["openrouter"] is None and places["claude"] is None
+
+
+def test_builtin_team_roles_use_the_words_of_the_screen(world, monkeypatch):
+    """組み込みの役は、チームの画面と同じ呼び名。利用者が付けた名前はそのまま。"""
+    source = (REPO / "frontend/src/features/commander/LeaderTimeline.tsx").read_text(encoding="utf-8")
+    assert dict(re.findall(r'(\w+): "([^"]+)"', re.search(r"const TIER_LABEL = \{(.+?)\}", source).group(1))) == ai_map.TIERS
+    monkeypatch.setattr(commander_settings, "default_roles", lambda: [{"name": name, "primary": None, "secondary": [], "count": 1} for name in ("explore", "hard", "清書の係")])
+    rows = _rows()
+    assert [rows[f"nexarch:role:{index}"]["label"] for index in range(3)] == ["調べる", "難所", "清書の係"]
+
+
+def test_opencode_is_looked_up_once_per_table_and_never_kept(world, monkeypatch):
+    """OpenCode が入っているかは確かめるたびにプロセスが起きるので、1 回の表で 1 度だけ聞く。次の表では聞き直す（入れた・外した直後に古い様子を出さない）。"""
+    asked, there = [], [True]
+    monkeypatch.setattr(accounts, "is_installed", lambda cli: asked.append(cli.id) or (cli.id != "opencode" or there[0]))
+    hand = {"kind": "headless", "cli": "opencode", "account": "default", "model": "", "effort": ""}
+    monkeypatch.setattr(commander_settings, "default_roles", lambda: [{"name": "explore", "primary": hand, "secondary": [dict(hand, model="m-here")], "count": 1}])
+    assert "opencode" in _rows() and asked.count("opencode") == 1
+    there[0] = False
+    assert "opencode" not in _rows() and asked.count("opencode") == 2
 
 
 def test_no_secrets_and_only_admins(world, monkeypatch, tmp_path, client, admin_client):

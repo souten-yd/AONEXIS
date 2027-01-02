@@ -92,11 +92,16 @@ def _fits(payload: dict, node: dict, model: str) -> bool:
     return not (payload.get("tools") and not fact.get("tools") or node_router._has_images(payload) and not fact.get("vision"))  # noqa: SLF001
 
 
+def _may_take(node: dict) -> bool:
+    """「自動」の依頼を回してよい、手元のほかの機械か（いま使えるかは見ない）。"""
+    return not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
+
+
 def _elsewhere(payload: dict, *, unloaded: bool = False) -> list[Candidate]:
     """回してよい、手元の機械のモデル（1 台に 1 つ）。読み込み済みで、空いていて速い順。unloaded なら、まだ読み込んでいないモデルも（読み込み済みの後ろ）。"""
     found = []
     for node in nodes.list_nodes():
-        if node.get("provider") or not nodes.is_hand(node) or nodes.on_this_machine(node) or not nodes.is_available(node):
+        if not _may_take(node) or not nodes.is_available(node):
             continue
         fitting = [model for model in node.get("models") or [] if _fits(payload, node, model)]
         for model in sorted(fitting, key=lambda name: not nodes.has_loaded(node, name)):
@@ -151,6 +156,16 @@ def _open(asked: str, usage: str) -> bool:
         return False
     placed = usage_placement.resolve(usage or "other")
     return not placed["chain"] and placed["last"] == "auto"
+
+
+def helpers(model: str, usage: str) -> list[tuple[dict, str | None]]:
+    """「自動」の仕事を、この機械が埋まっている・まだ読み込んでいないときに受ける手元の機械 (機械, そこでのモデル)。見るだけ。
+    いま受けられない機械（寝ている・ゲーム中・読み込み済みの空きが無い）は、モデルを None にして後ろへ並べる。"""
+    if not _open(model, usage):
+        return []
+    able = [(cand.node, cand.model) for cand in _elsewhere({"messages": []}, unloaded=_heavy(usage)) if cand.node is not None]
+    known = {node["id"] for node, _ in able}
+    return [*able, *((node, None) for node in nodes.list_nodes() if node["id"] not in known and node.get("enabled", True) and node.get("models") and _may_take(node))]
 
 
 def spare(model: str, usage: str) -> int:
