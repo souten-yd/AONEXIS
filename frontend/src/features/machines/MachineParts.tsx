@@ -8,7 +8,7 @@ import { HERE_NAME, useMachines, useMachineView, useRests, useWakeMachine, type 
 import { MOOD, agoWords, moodOf, moodText, type Mood, type MoodFacts, type Rest } from "./mood";
 import { recall, type SeenRow } from "./seen";
 
-export { MOOD, WAKE_DAILY_LIMIT, moodOf, moodSentence, moodText, wakeNote, type Mood, type MoodFacts, type Rest, type WakeFacts } from "./mood";
+export { MOOD, moodOf, moodSentence, moodText, type Mood, type MoodFacts, type Rest, type WakeFacts } from "./mood";
 
 /** 様子の形。色だけで伝えない: 使える = 塗りの点／休んでいる・更新待ち = 輪／応答が無い = 破線の輪／届かない = 欠けた輪（注意の色）／
  *  起こしている = 脈打つ点／ゲーム中 = 四角。色は親の文字色（機械の色を付けるなら、親に color を）。動きは「動きを減らす」で止まる。 */

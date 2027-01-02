@@ -9,7 +9,6 @@ import { ApiError } from "../../api/client";
 import { OUTSIDE_LABEL, WAKE_LABEL, usePrefs, useSavePrefs, type OutsidePref, type PlacementPrefs, type WakePref } from "../../api/placement";
 import { Skeleton } from "../../components/ui";
 import { useAuth } from "../../stores";
-import { WAKE_DAILY_LIMIT } from "../machines/mood";
 import { DETAIL_LABEL, SETTINGS_CATEGORIES, facesOf } from "../settings/registry";
 import { settingsCardClass, settingsHintClass } from "../settings/primitives";
 import { Pins } from "./Pins";
@@ -109,7 +108,7 @@ export function PrefsSettings() {
             <summary className="-ml-1 inline-flex min-h-11 cursor-pointer items-center rounded-lg px-1 font-semibold text-zinc-600 dark:text-zinc-300"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden className="mr-1 transition-transform [details[open]_&]:rotate-90"><path d="m9 6 6 6-6 6" /></svg>どれを選んでも同じ決まり</summary>
             <ul className="list-disc space-y-1 pb-1 pl-5">
               <li>「起こす」を押した時は、必ず起こします。予約した仕事と、控えへの写しも起こします（ゲームをする機械を除く）。</li>
-              <li>起こすのは、機械ごとに 24 時間で {WAKE_DAILY_LIMIT} 回まで（機械を傷めないため）。超えた分は、人の頼みなら聞きます。</li>
+              {data.wake_limit ? <li>起こすのは、機械ごとに 24 時間で {data.wake_limit} 回まで（機械を傷めないため）。使い切った機械は、聞かずに断ります。「起こす」を押せば起きます。</li> : null}
               <li>ゲームをする機械は最後に使い、ほかの機械では足りない時だけ起こします。ゲーム中は使いません。ゲームをする機械か分からない間は、起こすのを控えます。</li>
             </ul>
           </details>}>

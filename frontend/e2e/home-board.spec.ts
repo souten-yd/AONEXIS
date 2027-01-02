@@ -82,8 +82,8 @@ test("盤: 機械を押すと開き（スマホはシート）、この機械は
   await open(page, 390, 844, "dark", { board: "quiet" }, { motion: "calm" });
   await page.getByTestId("home-machine-pc").click();
   const detail = page.getByTestId("home-machine-detail");
-  await expect(detail).toContainText("02:14 から寝ています");
-  await expect(detail.getByRole("button", { name: "起こしてみる" })).toBeVisible();      // 休ませた記録が無い間は「休んでいます」と言い切らない
+  await expect(detail).toContainText("02:14 から休んでいます");
+  await expect(detail.getByRole("button", { name: "起こす", exact: true })).toBeVisible();      // 休ませた記録（rest = resting）がある
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
   await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
   await page.getByTestId("home-machine-local").click();

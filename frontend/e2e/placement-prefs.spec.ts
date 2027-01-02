@@ -18,7 +18,7 @@ import { presetExpert } from "./support/expert";
 const SHOTS = "test-results/stage2";      // 写真の置き場（見た目を人が確かめる）
 const SIZES = [[1440, 900, "pc"], [390, 844, "sp"]] as const;
 
-type Prefs = { wake: string; outside: string; chosen: { wake: boolean; outside: boolean }; outside_available: boolean; outside_limit: { set: boolean; where: string } };
+type Prefs = { wake: string; outside: string; chosen: { wake: boolean; outside: boolean }; outside_available: boolean; outside_limit: { set: boolean; where: string }; wake_limit: number };
 const pins = () => [
   { id: "usage:news", title: "ニュースのまとめ", text: "あかり（小さいモデル） で動かします。戻すと、この機械を先に使い、埋まっていれば空いている機械へ回します", where: "/settings/usage",
     reset: { method: "PUT", path: "/models/usage-placement/news", body: { mode: "auto" } } },
@@ -35,7 +35,7 @@ const node = (id: string, name: string, extra: Record<string, unknown>) => ({
 const nodes = () => ({
   local: node("local", "あかり", { kind: "mac", trust: "local", effective_trust: "local", power: { ...power, wake: "none" } }),
   nodes: [
-    node("kura", "くら", { status: "asleep", rest: "resting", rest_text: "休んでいます" }),
+    node("kura", "くら", { status: "asleep", rest: "resting", rest_text: "休んでいます", wake_on: true }),
     node("asobi", "あそび", { status: "asleep", rest: "silent", rest_text: "応答がありません（休んでいるか、電源が切れています）" }),
     node("hanare", "はなれ", { status: "asleep", rest: "unreachable", rest_text: "届きません（起こしましたが、応答しませんでした）", last_error: "connect timeout" }),
     node("niwa", "にわ", { status: "waking", warming: true, wake_why: "この長さの頼みが収まるモデルが、起きている機械にありません" }),
@@ -46,13 +46,13 @@ const facts = { wakeable: true, waking: false, failing: false, games: false as b
 const machines = [
   { id: "local", name: "あかり", here: true, os: "mac", arch: "arm64", awake: true, wakeable: false, wake_s: null, cores: 10, load: 1.2, memory_free_gb: 18, memory_total_gb: 64,
     slots: { total: 2, busy: 0 }, tools: {}, allows: { work: true, teams: true, addons: [] }, hand: true, permission: "approved", reason: "" },
-  { id: "kura", name: "くら", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: 41.6, cores: 32, load: null, memory_free_gb: null, memory_total_gb: 128, rest: "resting", facts,
+  { id: "kura", name: "くら", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: 41.6, cores: 32, load: null, memory_free_gb: null, memory_total_gb: 128, rest: "resting", rest_text: "休んでいます", seen_at: 1_800_000_000, wake_note: "使う前に、起こしてよいか聞きます", facts,
     slots: null, tools: {}, allows: { work: true, teams: true, addons: [] }, hand: true, permission: "approved", reason: "" },
-  { id: "asobi", name: "あそび", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: null, cores: 16, load: null, memory_free_gb: null, memory_total_gb: 32, rest: "silent", facts: { ...facts, games: true },
+  { id: "asobi", name: "あそび", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: null, cores: 16, load: null, memory_free_gb: null, memory_total_gb: 32, rest: "silent", rest_text: "応答がありません（休んでいるか、電源が切れています）", seen_at: 1_800_000_000, wake_note: "ゲームをする機械なので、起こすのは、人の待つ仕事がほかの機械では足りないときだけです", facts: { ...facts, games: true },
     slots: null, tools: {}, allows: { work: true, teams: false, addons: [] }, hand: true, permission: "approved", reason: "" },
-  { id: "hanare", name: "はなれ", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: null, cores: 8, load: null, memory_free_gb: null, memory_total_gb: 16, rest: "silent", facts: { ...facts, games: null },
+  { id: "hanare", name: "はなれ", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: null, cores: 8, load: null, memory_free_gb: null, memory_total_gb: 16, rest: "silent", rest_text: "応答がありません（休んでいるか、電源が切れています）", seen_at: null, wake_note: "ゲームをする機械かを、まだ確かめていないので、起こすのを控えます（その機械の AONEXIS を更新して 1 度つなぐと分かります）", facts: { ...facts, games: null },
     slots: null, tools: {}, allows: { work: true, teams: false, addons: [] }, hand: true, permission: "approved", reason: "" },
-  { id: "niwa", name: "にわ", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: 30, cores: 8, load: null, memory_free_gb: null, memory_total_gb: 16, rest: "resting", facts: { ...facts, count: 12 },
+  { id: "niwa", name: "にわ", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: 30, cores: 8, load: null, memory_free_gb: null, memory_total_gb: 16, rest: "resting", rest_text: "休んでいます", seen_at: null, wake_note: "この 24 時間に 12 回起こそうとしたので、自動ではもう起こしません（機械を傷めないため）", facts: { ...facts, count: 12 },
     slots: null, tools: {}, allows: { work: true, teams: false, addons: [] }, hand: true, permission: "approved", reason: "" },
 ];
 const here = { machine: "local", ok: true, reason: "" }, kura = { machine: "kura", ok: true, reason: "" };
@@ -60,12 +60,12 @@ const kinds = () => [
   { kind: "check", modes: ["auto", "fixed"], label: "試験・確認のコマンド", setting: { mode: "auto", machines: [] as string[], spread: "auto", wake: true }, now: { machines: ["local"], why: "空き枠があり、すぐ始められます", ask: ["kura"] }, choices: [here, kura] },
 ];
 const ask = (what: "wake" | "outside") => ({ id: what === "wake" ? "a1" : "b1", what, target: what === "wake" ? "kura" : "big-model", name: what === "wake" ? "くら" : "big-model",
-  text: what === "wake" ? "くら を起こして使いますか（起こす前に聞く設定です）" : "この頼みを、家の外の AI（big-model）へ送りますか。送るのは今回だけです", turn: "", at: 1_800_000_000, until: 1_800_000_600 });
+  text: what === "wake" ? "くら を起こして使いますか（起こす前に聞く設定です）" : "この頼みを、家の外の AI（big-model）へ送りますか。送るのは今回だけです", code: "ask", answerable: true, who: "", wake_s: what === "wake" ? 41.6 : null, turn: "", at: 1_800_000_000, until: 1_800_000_600 });
 
 /** 作り物のサーバー。state を変えると、次の答えが変わる。 */
 async function fake(page: Page, start: Partial<Prefs> = {}) {
   const state = {
-    prefs: { wake: "never", outside: "ask", chosen: { wake: false, outside: false }, outside_available: true, outside_limit: { set: false, where: "/settings/runpod" }, ...start } as Prefs,
+    prefs: { wake: "never", outside: "ask", chosen: { wake: false, outside: false }, outside_available: true, outside_limit: { set: false, where: "/settings/runpod" }, wake_limit: 12, ...start } as Prefs,
     pins: pins(), kinds: kinds(), puts: [] as Record<string, unknown>[], resets: [] as string[], answers: [] as string[], listed: [] as ReturnType<typeof ask>[],
     refuse: null as null | { message: string; where: string },
     /** 次の「配り方を変える」頼みに返す問い（1 回だけ）と、送り直しの見出し・送り直しを止める栓 */
@@ -103,7 +103,7 @@ async function fake(page: Page, start: Partial<Prefs> = {}) {
   await page.route("**/api/v1/placement/asks", (r) => r.fulfill({ json: { asks: state.listed } }));
   await page.route("**/api/v1/placement/asks/*", (r) => {
     const id = new URL(r.request().url()).pathname.split("/").pop()!;
-    if (state.forbid) return r.fulfill({ status: 403, json: { detail: "この問いに答える権限がありません" } });
+    if (state.forbid) return r.fulfill({ status: 403, json: { detail: "くら: 答えられるのは、設定を管理できる人です" } });
     const yes = (r.request().postDataJSON() as { yes: boolean }).yes;
     state.answers.push(`${id}:${yes}`);
     state.listed = state.listed.filter((one) => one.id !== id);
@@ -159,7 +159,7 @@ for (const [width, height, name] of SIZES) {
     await expect(wake.getByRole("button", { name: /自動で起こす/ })).toContainText("おすすめ");
     // どれを選んでも同じ決まり（上限・ゲームをする機械）は、畳んで 1 か所に
     await wake.locator("[data-pref-rules] summary").click();
-    await expect(wake.locator("[data-pref-rules]")).toContainText("機械ごとに 24 時間で 12 回まで");
+    await expect(wake.locator("[data-pref-rules]")).toContainText("機械ごとに 24 時間で 12 回まで（機械を傷めないため）。使い切った機械は、聞かずに断ります");
     await expect(wake.locator("[data-pref-rules]")).toContainText("ゲームをする機械は最後に使い、ほかの機械では足りない時だけ起こします");
     await wake.locator("[data-pref-rules] summary").click();
     const outside = prefs.locator('[data-pref="outside"]');
@@ -297,7 +297,7 @@ test("様子の言葉は 1 つの表から: 休ませた記録がある時だけ
   // 選ぶ前でも変わらない決まりが、機械の行で分かる: ゲームをする機械は最後・分からない機械は控える・24 時間の上限
   await expect(page.locator('[data-placement-machine="asobi"]')).toContainText("ゲームをする機械なので、起こすのは、人の待つ仕事がほかの機械では足りないときだけです");
   await expect(page.locator('[data-placement-machine="hanare"]')).toContainText("ゲームをする機械かを、まだ確かめていないので、起こすのを控えます");
-  await expect(page.locator('[data-placement-machine="niwa"]')).toContainText("この 24 時間に 12 回起こそうとしたので、自動ではもう起こしません（機械を傷めないため）。「起こす」を押せば起きます");
+  await expect(page.locator('[data-placement-machine="niwa"]')).toContainText("この 24 時間に 12 回起こそうとしたので、自動ではもう起こしません（機械を傷めないため）");
   // 聞けば使える機械は、今頼むとどうなるかの行に出る
   await expect(page.locator('[data-placement-kind="check"] [data-placement-asks]')).toContainText("くら は、使う前に起こしてよいか聞きます");
   await expect(page.locator("body")).not.toContainText(/寝ています|寝ている|眠っている|眠っています|スリープ中/);
@@ -394,7 +394,7 @@ test("聞く形: 自分では答えられない問い（管理者だけが答え
   const kind = page.locator('[data-placement-kind="check"]');
   const dock = page.getByTestId("ask-dock");
   // はじめから答えられないと分かっている問い: 「はい・いいえ」を出さない
-  state.needs = { ...ask("wake"), answerable: false } as ReturnType<typeof ask>;
+  state.needs = { ...ask("wake"), code: "kept", answerable: false, who: "設定を管理できる人" };
   await kind.getByRole("button", { name: "くら", exact: true }).click();
   await expect(dock.locator("[data-ask-else]")).toHaveText("くら を起こしてよいかは、設定を管理できる人が決めます。その人に頼んでください。");
   await expect(dock.locator("[data-ask-yes]")).toHaveCount(0);
@@ -406,8 +406,30 @@ test("聞く形: 自分では答えられない問い（管理者だけが答え
   Object.assign(state, { asked: false, needs: ask("wake"), forbid: true });
   await kind.getByRole("button", { name: "この機械", exact: true }).click();
   await dock.locator("[data-ask-yes]").click();
-  await expect(dock.locator("[data-ask-else]")).toContainText("設定を管理できる人が決めます");
+  await expect(dock.locator("[data-ask-else]")).toHaveText("くら: 答えられるのは、設定を管理できる人です");      // サーバーの訳を、そのまま
   await dock.locator("[data-ask-close]").click();
+  await expect(kind.getByRole("alert")).toContainText("くら: 答えられるのは、設定を管理できる人です。この頼みは進めていません。");
   await expect(dock).toHaveCount(0);
   expect(state.resent).toEqual([]);
 });
+
+for (const [width, height] of [[390, 844], [320, 568]] as const) {
+  test(`聞く形: スマホの 1 画面のホームでも、問いは下の端に収まり、はみ出さない（${width}×${height}）`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const state = await fake(page, { wake: "ask", chosen: { wake: true, outside: true } });
+    state.listed = [ask("wake")];
+    await page.goto("/");
+    const dock = page.getByTestId("ask-dock");
+    await expect(dock.locator("[data-ask-yes]")).toHaveText("起こす（約 42 秒）");
+    const box = (await dock.locator("section").boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(height);
+    expect(box.height).toBeLessThanOrEqual(height * 0.45);                      // ホームの上の半分（待っている事・機械）は見えたまま
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await shot(page, `sp-home-ask-${width}`);
+    await dock.locator("[data-ask-no]").click();
+    await expect(dock).toHaveCount(0);
+    await shot(page, `sp-home-${width}`);
+  });
+}

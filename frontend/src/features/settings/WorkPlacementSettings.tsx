@@ -10,8 +10,7 @@ import { WAKE_LABEL, machineLabel, placementKey, usePrefs, useWorkPlacement, use
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useAuth } from "../../stores";
 import { ASK, BorrowSheet } from "../addons/BorrowedAddons";
-import { MoodDot, moodOf, moodText, wakeNote } from "../machines/MachineParts";
-import { useRests } from "../machines/machines";
+import { MoodDot, moodOf, moodText } from "../machines/MachineParts";
 import { UsagePlacementList } from "./UsagePlacementSettings";
 import { ChoiceButtons, FoldButton, RelatedLinks, SettingsCard, SwitchRow, foldBodyClass, settingsHintClass } from "./primitives";
 
@@ -91,11 +90,9 @@ const gb = (value: number) => (value >= 10 ? Math.round(value) : Math.round(valu
 function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; kinds: PlacementKind[]; onAsk?: () => void }) {
   const expert = useExpert();
   // 応答しない機械の言葉と形は、様子の表から（休ませた記録がある時だけ「休んでいます」）。起こすかどうかは「まかせ方」の今の値で言う
-  const known = useRests(!m.awake).get(m.id);
-  const prefs = usePrefs().data;
-  const mood = m.awake ? "ready" : m.facts?.waking ? "waking" : moodOf("asleep", m.rest || known?.rest);
-  const wakes = !m.wakeable ? "" : wakeNote(m.facts, prefs?.chosen.wake ? prefs.wake : null);
-  const state = m.awake ? "起きている" : [moodText(mood, { rest_text: known?.rest_text, wake_s: m.wakeable ? m.wake_s : null, seen_at: mood === "resting" ? null : known?.seen_at, now: Date.now() / 1000 }), wakes].filter(Boolean).join("。");
+  const mood = m.awake ? "ready" : m.facts?.waking ? "waking" : moodOf("asleep", m.rest);
+  const wakes = m.wake_note ?? "";      // 使うとどうなるか（起こす・聞く・起こさない訳）は、サーバーの一言
+  const state = m.awake ? "起きている" : [moodText(mood, { rest_text: m.rest_text, wake_s: m.wakeable ? m.wake_s : null, seen_at: mood === "resting" ? null : m.seen_at, now: Date.now() / 1000 }), wakes].filter(Boolean).join("。");
   const free = m.slots ? Math.max(0, m.slots.total - m.slots.busy) : null;
   const facts = m.awake ? [
     free !== null && <>枠の空き <b className="font-semibold">{free}</b> / {m.slots!.total}</>,

@@ -1,10 +1,7 @@
 /** 「聞いてから」の問いに、頼んだその場で 1 押しで答える部品（会話・開発・調査・チーム・試験のどこでも、この 1 つ）。
  *  スマートフォンでは指の届く下の端に、PC では頼む欄のある下の中央に出す。画面を奪わない（後ろは触れる）。問いの文は、サーバーの言葉のまま。
  *  起こしている間は、待ちの帯と「待たずに、いまある力で」。問いの台は asks.ts。 */
-import { useQuery } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
-import { api } from "../../api/client";
-import { placementKey, type Placement } from "../../api/placement";
 import { MOOD, WakingBar } from "../machines/MachineParts";
 import { useAskRows, type AskRow } from "./asks";
 
@@ -21,10 +18,8 @@ export function AskDock() {
   const rows = useAskRows();
   const row = rows[0];
   const waking = row?.ask.what === "wake";
-  // 起こすのにかかる秒は、機械の一覧（前に起こした時の実績）から。問いが出た時に 1 回だけ読む
-  const { data } = useQuery({ queryKey: placementKey, queryFn: () => api<Placement>("/placement"), enabled: waking, staleTime: 60_000, retry: false });
   if (!row) return null;
-  const wake_s = waking ? data?.machines.find((one) => one.id === row.ask.target)?.wake_s : null;
+  const wake_s = waking ? row.ask.wake_s : null;      // 前に起こした時の実績（無ければ、秒を言わない）
   const labels = askLabels(row, wake_s);
   const busy = row.phase === "sending";
   return createPortal(

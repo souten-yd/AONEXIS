@@ -15,7 +15,9 @@ import { shellClient } from "../../api/queryClient";
 import { useAuth, useToasts } from "../../stores";
 
 /** answerable が false の問いは、この人には答えられない（管理者だけが答えられる物）。who は、だれに頼むか（サーバーの言葉。無ければ「設定を管理できる人」）。 */
-export interface Ask { id: string; what: "wake" | "outside"; target: string; name: string; text: string; turn?: string; at?: number; until?: number; answerable?: boolean; who?: string }
+export interface Ask { id: string; what: "wake" | "outside"; target: string; name: string; text: string; turn?: string; at?: number; until?: number; answerable?: boolean; who?: string;
+  /** 聞く訳（ask = 聞いてからの設定 / kept = この機械は自動で起こさない / games・unsure = ゲームをする機械）と、起きるまでの見込み（実績が無ければ null）。 */
+  code?: string; wake_s?: number | null }
 /** asking = 答えを待っている / sending = 答えを送っている / waiting = 起きるのを待っている（skip で、待たずに進める）。held は、止めている頼みがある。 */
 export interface AskRow { ask: Ask; phase: "asking" | "sending" | "waiting"; held: boolean; answer: (yes: boolean) => void; skip?: () => void;
   /** 答えられない問い: だれに頼むかの 1 文（ボタンは「閉じる」だけ。answer は、閉じる）。 */ blocked?: string }
@@ -41,7 +43,8 @@ export function askOf(detail: unknown): Ask | null {
   const ask = (one.ask ?? one.error?.ask ?? one.data?.ask) as Partial<Ask> | undefined;
   return ask && typeof ask.id === "string" && (ask.what === "wake" || ask.what === "outside")
     ? { id: ask.id, what: ask.what, target: String(ask.target ?? ""), name: String(ask.name ?? ask.target ?? ""), text: String(ask.text ?? ""), turn: ask.turn, at: ask.at, until: ask.until,
-      answerable: ask.answerable !== false, who: typeof ask.who === "string" ? ask.who : undefined } : null;
+      answerable: ask.answerable !== false, who: typeof ask.who === "string" ? ask.who : undefined, code: typeof ask.code === "string" ? ask.code : undefined,
+      wake_s: typeof ask.wake_s === "number" ? ask.wake_s : null } : null;
 }
 
 /** 同じ問いを待っている頼み（同時に 2 つの頼みが同じ問いを受けることがある。答えは 1 回だけ送る）。 */
@@ -55,10 +58,10 @@ function answered(ask: Ask): Promise<boolean> {
   const made = new Promise<boolean>((resolve, reject) => {
     const done = (keep = false) => { pending.delete(ask.id); if (!keep) drop(ask.id); };
     // 答えられない問い（はじめから分かっている・答えたら断られた）: だれに頼むかを出し、閉じたら、進めていないと伝える
-    const block = () => put({ ask, phase: "asking", held: true, blocked: askElse(ask), answer: () => { done(); reject(new ApiError(403, `${askElse(ask)}この頼みは進めていません。`, { code: "needs_ask", declined: true, ask })); } });
+    const block = (said = askElse(ask)) => put({ ask, phase: "asking", held: true, blocked: said, answer: () => { done(); reject(new ApiError(403, `${said.replace(/。?$/, "。")}この頼みは進めていません。`, { code: "needs_ask", declined: true, ask })); } });
     const answer = (yes: boolean) => {
       put({ ask, phase: "sending", held: true, answer: () => undefined });
-      send(ask, yes).then(() => { done(yes && ask.what === "wake"); resolve(yes); }, (error) => { if (forbidden(error)) block(); else { done(); reject(error); } });
+      send(ask, yes).then(() => { done(yes && ask.what === "wake"); resolve(yes); }, (error) => { if (forbidden(error)) block((error as ApiError).message || undefined); else { done(); reject(error); } });      // 403 と 409 の訳は、サーバーの文のまま
     };
     if (ask.answerable === false) block(); else put({ ask, phase: "asking", held: true, answer });
   });
@@ -135,7 +138,7 @@ export function useAskRows(): AskRow[] {
     ask, phase: "asking", held: false,
     answer: (yes) => void send(ask, yes).then(
       () => { if (yes) show(ask.what === "wake" ? `${ask.name} を起こしています。起きたら、もう一度頼んでください` : "もう一度頼むと、家の外の AI へ送ります"); },
-      (error) => { if (forbidden(error)) setClosed((ids) => [...ids, ask.id]); show(forbidden(error) ? askElse(ask) : error instanceof Error ? error.message : "答えを送れませんでした", "error"); }),
+      (error) => { if (forbidden(error)) setClosed((ids) => [...ids, ask.id]); show(error instanceof Error && error.message ? error.message : forbidden(error) ? askElse(ask) : "答えを送れませんでした", "error"); }),
   });
   return [...held, ...listed];
 }

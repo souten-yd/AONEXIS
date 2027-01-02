@@ -125,8 +125,8 @@ for (const state of DENSE_STATES) for (const size of SIZES) for (const scheme of
       expect(rows).toBe(0);
       await expect(page.getByTestId("home-work-counts")).toHaveCount(0);      // 空の作業の欄を出さない
       await expect(page.getByTestId("home-heads").getByRole("link").first()).toBeVisible();
-      await expect(page.getByTestId("home-tiles").getByRole("button", { name: "起こす" })).toBeVisible();
-      await expect(page.getByTestId("home-machine-pc")).toContainText("寝ている");
+      await expect(page.getByTestId("home-tiles").getByRole("button", { name: /^(起こす|起こしてみる|もう一度起こす)$/ })).toBeVisible();
+      await expect(page.getByTestId("home-machine-pc")).toContainText("休んでいます");
     } else {
       expect(rows).toBeGreaterThanOrEqual(3);
       const more = page.getByTestId("home-more");
@@ -144,8 +144,8 @@ for (const state of DENSE_STATES) for (const size of SIZES) for (const scheme of
       await expect(page.getByTestId("home-todo")).toContainText("許可");
       await expect(page.getByTestId("home-track").filter({ hasText: "資料の取り込み" })).toContainText("失敗");      // 失敗は色だけでなく言葉でも
       await expect(page.getByTestId("home-app-failed")).toContainText("Tidewatch が止まりました");
-      await expect(page.getByTestId("home-machine-pc")).toHaveAttribute("aria-label", /つながらない/);
-      await expect(page.getByTestId("home-machine-pc")).toContainText("つながらない");
+      await expect(page.getByTestId("home-machine-pc")).toHaveAttribute("aria-label", /応答がありません/);
+      await expect(page.getByTestId("home-machine-pc")).toContainText("応答がありません");
     }
     if (SHOTS && size === SAFARI) await page.screenshot({ path: `${SHOTS}/after-${state}${scheme === "dark" ? "-dark" : ""}.png` });
     if (SHOTS && size === PWA && scheme === "light") await page.screenshot({ path: `${SHOTS}/pwa-${state}.png` });
@@ -194,7 +194,7 @@ test("1 画面: 機械を押すとシートで詳しい値が開く（温度・�
   expect((await measure(page)).x).toBeLessThanOrEqual(0);
   await here.getByRole("button", { name: "閉じる" }).click();
   await page.getByTestId("home-machine-game").click();
-  await expect(page.getByRole("dialog", { name: "ゲーム PC" })).toContainText("21:40 から寝ています");
+  await expect(page.getByRole("dialog", { name: "ゲーム PC" })).toContainText("21:40 から休んでいます");
 });
 
 test("1 画面: 320×568 でも横にはみ出さず、何も捨てない（4 つの様子）", async ({ page, context }) => {

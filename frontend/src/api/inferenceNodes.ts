@@ -67,6 +67,8 @@ export interface InferenceNode {
   homehub_suggest?: string;
   /** 最後に起こした訳（ゲームをする機械を、要ると決めて起こした時の 1 文。無ければ空）。 */
   wake_why?: string;
+  /** 機械ごとの「休んでいたら自動で起こす」は、いま入か（切り替えが見せる値。サーバーが、決まりと同じ物から出す）。 */
+  wake_on?: boolean;
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
   /** 代理（node-agent）の遠隔操作の状態。paired でなければ reason に理由。 */
   remote?: NodeRemote;

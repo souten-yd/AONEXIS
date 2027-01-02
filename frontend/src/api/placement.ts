@@ -9,7 +9,9 @@ export interface PlacementMachine {
   id: string; name: string; here: boolean; os: "linux" | "mac" | ""; arch: string;
   awake: boolean; wakeable: boolean; wake_s: number | null;
   /** 応答しない機械の見分け（起きていれば ""）と、起こしてよいかに効く事。 */
-  rest?: Rest; facts?: WakeFacts;
+  rest?: Rest; rest_text?: string; seen_at?: number | null; facts?: WakeFacts;
+  /** 休んでいる機械を人が使うとどうなるかの一言（起こす・聞く・起こさない訳。サーバーの言葉）。 */
+  wake_note?: string;
   cores: number | null; load: number | null; memory_free_gb: number | null; memory_total_gb: number | null;
   slots: { total: number; busy: number } | null;
   tools: Record<string, string>;
@@ -70,6 +72,8 @@ export type OutsidePref = "never" | "ask" | "auto";
 export interface PlacementPrefs {
   wake: WakePref; outside: OutsidePref; chosen: { wake: boolean; outside: boolean };
   outside_available: boolean; outside_limit: { set: boolean; where: string };
+  /** 機械ごとに、24 時間に起こす回数の上限。 */
+  wake_limit?: number;
 }
 /** 既定から変えてある指定の 1 行。reset は、おまかせに戻す口（path は /api/v1 の下）。null なら、where の設定で人が決め直す。 */
 export interface PlacementPin { id: string; title: string; text: string; where: string; reset: { method: string; path: string; body: unknown } | null }

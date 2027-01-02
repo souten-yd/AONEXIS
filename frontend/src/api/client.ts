@@ -102,6 +102,7 @@ export async function requestJson<T = unknown>(base: string, path: string, optio
     init.body = JSON.stringify(json);
   }
   const writes = !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase());
+  if (!writes) headers["X-Placement-Wake"] ??= "no";      // 読むだけの頼みでは、休んでいる機械を起こさない・聞かない（サーバーの placement/prefs.py の見出し）
   if (writes && !init.keepalive && Date.now() - lastReply > QUIET_MS) {
     await Promise.race([reach(), whenAborted(init.signal)]);     // 待つ間に呼び手がやめたら、つながっても送らない
   }
