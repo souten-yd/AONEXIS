@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8083 テスト（目的の未記入 7 ファイル）
-- E2E: 276 spec、860 テスト
+- backend: 636 ファイル、8106 テスト（目的の未記入 7 ファイル）
+- E2E: 277 spec、861 テスト
 
 ## backend（backend/tests）
 
@@ -2767,6 +2767,22 @@
 - `test_a_broken_store_restricts_instead_of_opening` — 印の控えが壊れたら、だれが触ったか分からない。新しく出す鍵も、端末を許していない機械がある間は制限する（書き直しても解けない）。
 - `test_deleting_the_conversation_does_not_free_a_team_started_from_it`
 
+### backend/tests/test_desk_seen.py
+
+目的: ほかの機械の作業の一覧を、相手が休んでも残す（app/addons/desk_seen.py・/llm/v1/lend/desk/work・app/home/work.py）。 目的: 司令塔のホームに、作業場の端末・CLI・実行・会話が並び、作業場が休んでも消えず「最後に見た様子」で残る。読むために起こさない・使用中にしない。 画面の文字・打ったコマンド・会話の題・秘密の名前が、控えにも一覧にも入らない。 評価: 相手の口は、1 つのアプリを 2 台の役にして本物の通信で読む。休む・戻る・消えるは、作り物の答えと時計で確かめる。 対象: file:backend/app/addons/desk_seen.py, file:backend/app/home/work.py, api:GET /api/v1/llm/v1/lend/desk/work 根拠: 2027-01-02 利用者「基本 Mac 側で JOB を管理したい」（docs/design-remote-dev.md 4）。それまで、遠くの作業はホームに出ず、相手が休むと何が開いていたか分からなかった。
+
+- `test_rows_have_names_only` — 題は、種類の言葉・プログラム・フォルダーの名前だけ。会話の題・Job の題と進みの文・フォルダーの道・秘密らしい名前は渡さない。鍵つきの会話・ほかの種類の仕事は、行そのものが無い。
+- `test_terminals_need_their_own_permit_and_reading_is_not_using` — 端末の許可が無ければ端末の行は無い。見るだけの口なので、読んでも「使用中」にならない（読まれ続けて眠れなくならない）。許可が無ければ断る。
+- `test_the_reader_takes_the_real_answer` — 手元の側が、本物の口の答えをそのまま読める（両側の形が合っている）。
+- `test_rows_stay_while_the_machine_rests` — 休むと、行は最後に見た様子と時刻のまま残る。休んでいる間は 1 度も頼まない。戻って読めたら、いまの様子に戻る。司令塔を起動し直しても残る。
+- `test_an_old_reading_is_told_even_when_the_machine_answers` — 機械は起きているのに読めない時も、古い様子を「いま」と言わない。
+- `test_rows_that_vanished_while_resting` — 休んでいる間に消えた行は「終わった」として 1 日残す（再起動なら、そう言う）。起きている間に消えた行は、終わるのを見ていたので、ただ消す。
+- `test_it_writes_only_when_something_changed` — 同じ様子なら、何度読んでも書かない。続けて変わっても 1 分に 1 回まで。休んだのを見た時は、時刻も 1 回書く。
+- `test_sleeping_reads_once_more_first` — 眠らせる・電源を切る前に、1 回読んで覚える。読めなくても、眠らせるのは止めない。
+- `test_rows_go_with_the_permission` — 登録を消した・許可が無くなった・相手が断ったら、控えも捨てる。
+- `test_what_the_other_side_says_is_checked` — 形の違う行は捨てる（ほかの行は残す）。長い題は切り、多すぎる行は読まない。
+- `test_home_shows_them_to_admins_only` — ホームには管理者だけに出る。いまの様子は数え、古い様子は数えず後ろに置く。
+
 ### backend/tests/test_desk_shell.py
 
 目的: ほかの機械に許す物のうち、端末だけを別に選べる（docs/one-desk.md の「許可」）。 目的: 画面の許可（desk）だけの相手に、この機械の端末は 1 つも開かないこと。前から許してある相手は、人が選ぶまで前のまま（黙って広げない・黙って切らない）で、版を戻しても広がらないこと。 評価: 通す道の表の全部の行を、許しの 4 通り（無し・desk だけ・desk と端末・取り消した後）× OpenCode を箱で動かすか の 2 通りで、本物の HTTP の口から叩く。端末を作る関数を呼ぶ所の数を固定し、増えたら落ちる。 記録は、前の版のコードそのもの（タグがある所では git show で取り出した物、無ければ同じ読み方の写し）にも読ませる。 対象: file:backend/app/addons/desk.py, file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py, file:backend/app/addons/desk_started.py, file:backend/app/addons/at.py, file:backend/app/cli.py, feature:one-desk 根拠: 2027-01-02 の改修の段 S1（ほかの機械に許す物から、端末を分ける）。利用者は、司令塔の画面から推論 PC の端末とプロジェクトを毎日使っている。
@@ -4091,7 +4107,7 @@
 - `test_work_run_splits_by_machine` — 配ったコマンドは、仕事ごとに動いている機械が付く。まだ決まっていない仕事の機械は空。
 - `test_team_parts_and_remote_team` — チームは仕事ごとに枝・モデルを持つ。手元の枝は変わった数まで読み、ほかの機械で動くチームは、その機械と枝の名前だけ（数は null）。
 - `test_lent_team_and_secret_team` — ほかの機械から任されたチームは管理者にだけ lent で出す。秘密の会話から作ったチームは、名前も仕事の題も出さない。
-- `test_terminals_skip_idle_consoles` — 端末は管理者にだけ見せる。開いたままの AI の CLI は、画面が動いている間だけ数える。道は出さない。
+- `test_terminals_tell_working_from_waiting` — 端末は管理者にだけ見せる。返事を待っているだけの AI の CLI は、消さずに idle で出し、「待っている」には数えない。静かなエディターは出さない。道は出さない。
 - `test_git_is_reused_and_bounded` — git は 60 秒使い回し、1 回の時間切れは 2 秒。時間を使い切ったら、残りは読まない。
 - `test_one_broken_source_keeps_the_rest` — 1 つの元が壊れていても、ほかの作業は出る。形の壊れた会話の記録は、題を伏せて残す。
 - `test_outside_model_is_told` — 機械の外で動くモデルは、機械を偽らず、どこの物か（via）を添える。
@@ -10282,6 +10298,23 @@
 - `test_send_passes_the_kind_to_the_channel`
 - `test_team_notification_opens_the_conversation_or_the_team` — 目的: チームの通知を押すと、会話から頼んだチームはその会話、ほかはチームの画面のそのチームを開く（CT2・2026-11-29）。
 
+### backend/tests/test_terminal_activity.py
+
+目的: 端末の CLI が「動いている」か「返事待ち」か（app/terminals/activity.py）と、それを使う 3 か所。 目的: 返事を待っているだけの CLI が機械を起こし続けない。働いている CLI・確かめられない CLI の途中では、決して眠らせない。 評価: 作り物のプロセスの一覧・会話の記録・画面の文字で、3 つの印（CPU・記録・画面）の有無 8 通りと、読めない時を 1 つずつ確かめる。時計は差し替えて進める。 対象: file:backend/app/terminals/activity.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/home/work.py, file:backend/app/power/lent.py 根拠: 2027-01-02 利用者「Mac しか起動しなくとも、推論 PC を起こして従来通りに開発ができるように」（docs/design-remote-dev.md 3）。 それまで、眠らせない理由はシェル以外の端末を全部数え（返事待ちの CLI 1 つで一晩起きたまま）、ホームは画面が 60 秒動かないと消していた。
+
+- `test_any_one_sign_means_working` — 3 つの印の有無 8 通り。1 つでもあれば動いている。全部無い時だけ返事待ち。
+- `test_work_of_a_child_counts_and_a_resting_tool_server_does_not` — CLI が始めた道具の仕事は数える。子として持ち続ける道具のサーバーが静かなら、子がいるだけでは数えない。終わって一覧から消えた子の分も、窓の間は残る。
+- `test_just_opened_or_just_started_watching_is_working` — 見始めたばかりでは、静かだと言えない。
+- `test_what_cannot_be_read_is_working` — 1 つでも読めなければ、動いているに倒す。
+- `test_records_of_accounts_and_other_clis` — アカウントごとの置き場の記録も、node で動く Codex・OpenCode の記録も見る。
+- `test_other_programs_and_shells` — 終わるまで動く物（make）は静かでも動いている。待っているだけのシェルは数えず、スクリプトの途中のシェルは数える。開いたままのエディターは、画面が動かなければ返事待ち。
+- `test_a_cli_inside_another_job_is_that_job` — make の下で動く CLI は、対話の CLI ではない。make が終わるまで動いている。
+- `test_a_cli_waiting_for_its_limit_keeps_the_machine` — 上限で止まり、この機械が時刻に続ける CLI は LIMITED（眠ると続けられない）。自動の再開を切ってあれば、ただの返事待ち。
+- `test_outside_clis` — AONEXIS の外（SSH の tmux など）の CLI。働いていれば理由に出し、返事待ちは出さない。AONEXIS の端末の中・常駐の serve・CLI が呼んだ CLI・CLI でない物は数えない。
+- `test_waiting_lets_the_machine_sleep_but_not_power_off` — 返事待ちだけなら、眠らせない理由は空。電源を切ると消えるので、切る前にだけ理由にする（頼まれた側・頼む側のどちらでも）。
+- `test_unreadable_terminals_keep_the_machine` — 端末の一覧そのものを読めない時は、電源を切る前に理由を出す。
+- `test_looking_twice_reads_once` — ホームと眠らせない理由が続けて聞いても、プロセスの一覧は 1 回だけ読む。
+
 ### backend/tests/test_terminal_attachments.py
 
 目的: ターミナルへ渡す一時画像の置き場。溜め込まないことを確かめる。
@@ -12075,6 +12108,12 @@
 - 1 画面: PC（1440）とタブレット（768）の形は変えない・エキスパートでは細かい計器が下に続く
 - 1 画面: 動きを控える設定では繰り返しの動きが無く、流れる 1 行は止めて省略表示。動かす設定でも 1 画面のまま
 
+### frontend/e2e/home-far-work.spec.ts
+
+目的: 目的: ほかの機械で開いた CLI・端末の行が、その機械が休んでもホームに残り、「いま」の様子と間違えないこと。 - 休ませた推論 PC の行は「休んでいます・38 分前の様子」。進行中・質問・返事待ちの数にも、見出しにも数えない。押すと、その機械の端末を開く。 - 開いたままの CLI（この機械）は「返事待ち」。「質問」とは言わない。 - 動いている途中で応答が無くなった機械の行は「止まったかもしれません」と言い、見出しで知らせる。見ていない間に終わった行は、完了とも失敗とも言わない。 - 320・390（スマホ）と 1440（PC）× 明るい・暗い: 横にはみ出さない。スマホの行は、ほかの行と同じく高さ 44px から。 対象: frontend/src/features/home/board/（model.ts・Board.tsx・Dense.tsx・Graph.tsx）。 根拠: 2027-01-02 利用者「基本 Mac 側で JOB を管理したい」、docs/design-remote-dev.md 4。要約は作り物（覚える側は backend/tests/test_desk_seen.py）。 写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、far-<様子>-<幅>-<明暗>.png を撮る（コミットしない）。
+
+- ほかの機械の作業: ${state} ${w}x${h} ${scheme}
+
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
 目的: ホームのテロップを「実機のモバイルに近い条件」（390x844・DPR 3・タッチ・CPU を遅く）で 15 秒測る。API・WebSocket はモック。 目的: 3 秒ごとのメトリクス更新と重なっても、①テロップの DOM が 1 件も作り直されない（mutation 0・animate の付け直し 0） ②長いコマ（> 33ms）の数と最大が小さい ③transform が流れの途中で巻き戻らない。結果は test-results/home-marquee-mobile-*.json。 根拠: 2026-11-25 利用者「まだ 3 秒ごとっていうのが直ってない気がする」（モバイルでだけカクつく）。 */
@@ -13505,8 +13544,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8943・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 490 件
+- 試験ファイル 913・試験 8967・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 491 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13977,6 +14016,7 @@
   - `frontend/e2e/home-dense-mobile.spec.ts`: `frontend/src/features/home/board/Dense.tsx・dense.css`（ファイルが無い）
   - `frontend/e2e/home-dense-mobile.spec.ts`: `NewHome.tsx の切り替え`（ファイルが無い）
   - `frontend/e2e/home-dense-mobile.spec.ts`: `model.ts の pickRows。`（ファイルが無い）
+  - `frontend/e2e/home-far-work.spec.ts`: `frontend/src/features/home/board/（model.ts・Board.tsx・Dense.tsx・Graph.tsx）。`（ファイルが無い）
   - `frontend/e2e/lux-desktop.spec.ts`: `feature:home`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
@@ -14003,7 +14043,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 42 |
+| `addons` | 39 | 43 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
@@ -14014,17 +14054,17 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
 | `distributed-work` | 5 | 8 |
-| `features-registry` | 16 | 37 |
+| `features-registry` | 16 | 38 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 11 |
+| `hardware-tuning` | 1 | 12 |
 | `knowledge` | 29 | 78 |
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 163 |
+| `models` | 25 | 165 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 60 |
+| `nexarch` | 8 | 61 |
 | `one-desk` | 10 | 0 |
 | `opencode` | 5 | 41 |
 | `patents` | 1 | 10 |
@@ -14032,14 +14072,14 @@
 | `project-lab` | 7 | 29 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 137 |
+| `self-update` | 7 | 138 |
 | `settings` | 2 | 29 |
-| `shell` | 5 | 3 |
+| `shell` | 5 | 4 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `standby` | 7 | 5 |
 | `system` | 6 | 15 |
-| `terminal` | 12 | 11 |
+| `terminal` | 12 | 14 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 98 |
 

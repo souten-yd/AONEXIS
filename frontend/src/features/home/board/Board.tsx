@@ -108,11 +108,16 @@ export function MachineDetail({ m, standby, now, full }: { m: HomeMachine; stand
   );
 }
 
+/** 様子の短い言葉 */
+const WAS: Record<string, string> = { running: "進行中", waiting: "質問待ち", queued: "順番待ち", idle: "返事待ち", done: "完了", failed: "失敗", gone: "終わった" };
 export function Right({ t }: { t: Track }) {
   if (t.status === "waiting") return <span className="hb-chip">質問</span>;
   if (t.status === "done") return <span className="hb-pg ok"><HomeIcon name="check" />{t.part ? "合流" : "完了"}</span>;
   if (t.status === "failed") return <span className="hb-pg bad">失敗</span>;
   if (t.status === "queued") return <span className="hb-pg q">待機</span>;
+  if (t.status === "idle") return <span className="hb-pg q">返事待ち</span>;
+  if (t.status === "gone") return <span className="hb-pg q">終わった</span>;
+  if (t.status === "seen") return <span className="hb-pg q">{t.was === "running" ? "動いていた" : WAS[t.was]}</span>;
   const p = t.progress;
   if (p?.total) return <span className="hb-pg"><span className="num">{p.done ?? 0}/{p.total}</span><i><b style={{ transform: `scaleX(${Math.min(1, (p.done ?? 0) / p.total).toFixed(3)})` }} /></i></span>;
   return null;
@@ -122,7 +127,7 @@ export function Meta({ t, now, machine, short }: { t: Track; now: number; machin
   return <span className="hb-meta">{x.machine && <span>{x.machine}</span>}{x.model && !(short && x.branch) && <code>{x.model}</code>}{x.branch && <code>{x.branch}</code>}<span>{x.tail}</span></span>;
 }
 export const rowClass = (t: Track) => `${t.trunk ? "trunk" : ""} ${t.solo ? "solo" : ""} ${t.status}`;
-export const rowLabel = (t: Track) => `${t.title}（${t.status === "running" ? "進行中" : t.status === "waiting" ? "質問待ち" : t.status === "queued" ? "順番待ち" : t.status === "done" ? "完了" : "失敗"}）`;
+export const rowLabel = (t: Track) => `${t.title}（${t.status === "seen" ? "最後に見た時は" : ""}${WAS[t.was]}）`;
 
 export interface BoardProps { board: Board; standby: HomeStandby | null; now: number; openId: string | null; onOpen: (id: string | null) => void;
   /** 機械ごとの隠した行の数・開いている機械・開け閉め（作業が多い時） */ hidden?: Record<string, number>; hiddenFailed?: Record<string, number>; more?: ReadonlySet<string>; onMore?: (id: string) => void }

@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from app.home import branches, work
 from app.jobs import service as jobs
 from app.models import ChatMessage, Conversation, ProjectRun, User, Workflow, WorkflowExecution, utcnow
 from app.models_mgmt import node_router, nodes, usage_placement
+from app.terminals import activity
 from app.terminals.manager import manager
 from app.work import run
 from tests.conftest import only_in
@@ -207,14 +209,17 @@ def test_lent_team_and_secret_team(me, tmp_path, monkeypatch):
     assert item["title"] == "秘密の会話のチーム" and {part["title"] for part in item["parts"]} == {"仕事 1", "仕事 2"}
 
 
-def test_terminals_skip_idle_consoles(me, monkeypatch):
-    """端末は管理者にだけ見せる。開いたままの AI の CLI は、画面が動いている間だけ数える。道は出さない。"""
+def test_terminals_tell_working_from_waiting(me, monkeypatch):
+    """端末は管理者にだけ見せる。返事を待っているだけの AI の CLI は、消さずに idle で出し、「待っている」には数えない。静かなエディターは出さない。道は出さない。"""
     row = {"alive": True, "pid": 0, "created_at": time.time(), "cwd": "/srv/private/my-app"}
-    monkeypatch.setattr(manager, "list_sessions", lambda: [{**row, "id": "a", "program": "make"}, {**row, "id": "b", "program": "claude", "activity_at": time.time()},
-                                                           {**row, "id": "c", "program": "codex", "activity_at": time.time() - 900}])
-    found = _items(me)
-    assert {(item["id"], item["kind"], item["title"]) for item in found} == {("terminal:a", "terminal", "make（my-app）"), ("terminal:b", "code", "claude（my-app）")}
-    assert "/srv/private" not in json.dumps(found) and _items(me, admin=False) == []
+    monkeypatch.setattr(manager, "list_sessions", lambda: [{**row, "id": ident, "program": program} for ident, program in (("a", "make"), ("b", "claude"), ("c", "node"), ("d", "vim"), ("e", "claude"))])
+    monkeypatch.setattr(activity, "look", lambda: activity.Look({"a": "working", "b": "working", "c": "waiting", "d": "waiting", "e": "limited"}, {"b": "claude", "c": "codex", "e": "claude"}, Counter()))
+    answer = work.collect(me, admin=True)
+    assert {(item["id"], item["kind"], item["title"], item["status"]) for item in answer["items"]} == {
+        ("terminal:a", "terminal", "make（my-app）", "running"), ("terminal:b", "code", "claude（my-app）", "running"),
+        ("terminal:c", "code", "codex（my-app）", "idle"), ("terminal:e", "code", "claude（my-app）", "idle")}
+    assert (answer["running"], answer["waiting"]) == (2, 0) and "上限" in json.dumps(answer, ensure_ascii=False)
+    assert "/srv/private" not in json.dumps(answer) and _items(me, admin=False) == []
 
 
 def test_git_is_reused_and_bounded(tmp_path, monkeypatch):

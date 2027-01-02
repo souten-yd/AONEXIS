@@ -1469,8 +1469,10 @@ async def health_loop() -> None:
     while True:
         try:
             await probe_all()          # 起動の直後にも 1 回（CA の検証済みの印はメモリだけなので）
+            from app.addons import desk_seen
             from app.models_mgmt import node_ops
 
+            await desk_seen.tick()     # 起きている機械の、作業の一覧を覚える（休んだ後も、ホームに残すため）
             await node_ops.idle_tick()  # 使われていないノードを止める（power.idle_action のノードだけ。既定はそのまま）
         except asyncio.CancelledError:
             raise

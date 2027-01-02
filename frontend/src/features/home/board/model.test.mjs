@@ -286,3 +286,52 @@ test("スマホの 1 画面: 行を n 本に絞る時、質問待ち → 失敗 
   assert.equal(M.pickRows(b, 5).ids.join(), "t,p0,p1,f,r");
   assert.equal(Object.keys(b.tracks).length, 7, "元の盤は変えない");
 });
+
+test("返事待ちの CLI: 行は残すが、質問・進行中・動いている機械に数えない。多い時は終わった物の次に隠す", async () => {
+  const { busyMachines, capBoard, pickRows, runningMachines, trackMeta } = await import("./model.ts");
+  const idle = work("cli", "pc", NOW - 3600, [], null, { kind: "code", status: "idle" });
+  const b = buildBoard(three, [idle], {}, NOW);
+  assert.equal(b.active, false);
+  assert.equal(busyMachines(b).size + runningMachines(b).size, 0);
+  const lead = leadOf({ attention: [], attentionTotal: 0, board: b, running: 0, startTo: "/a" });
+  assert.equal(lead.count, 0);
+  assert.notEqual(lead.tone, "wait");
+  assert.equal(trackMeta(b.tracks.cli, NOW).tail, "1 時間前に開きました");
+  const many = buildBoard([machine("pc")], [idle, work("ask", "pc", 1, [], null, { status: "waiting" }), work("run", "pc", 2), work("q", "pc", 3, [], null, { status: "queued" }), work("old", "pc", 4, [], 50)], {}, NOW);
+  assert.deepEqual(pickRows(many, 3).ids, ["ask", "run", "q"]);
+  assert.deepEqual(Object.keys(capBoard(many, 4).board.tracks).sort(), ["ask", "q", "run"]);
+});
+
+test("休んでいる機械の行: 最後に見た様子と時刻で残る。進行中・質問・順番待ちに数えず、様子の言葉は表のまま", async () => {
+  const { runningMachines, trackMeta } = await import("./model.ts");
+  const rest = [machine("local"), machine("pc", { state: "asleep", rest: "resting", can_wake: true })];
+  const rows = ["idle", "waiting", "queued"].map((status, i) => work(`w${i}`, "pc", NOW - 3600 - i, [], null, { kind: "code", status, seen_at: NOW - 600 }));
+  const b = buildBoard(rest, rows, {}, NOW);
+  assert.equal(b.active, false);
+  assert.equal(runningMachines(b).size, 0);
+  assert.equal(trackMeta(b.tracks.w0, NOW).tail, "休んでいます・10 分前の様子");
+  const lead = leadOf({ attention: [], attentionTotal: 0, board: b, running: 0, startTo: "/a" });
+  assert.equal(lead.count, 0);
+  assert.ok(!["wait", "warn"].includes(lead.tone));
+});
+
+test("動いていた機械が応答しなくなった行: 止まったかもしれないと言い、機械の心配に残す。起きているのに読めない時は、時刻だけ", async () => {
+  const { busyMachines, trackMeta } = await import("./model.ts");
+  const row = work("run", "pc", NOW - 3600, [], null, { kind: "terminal", seen_at: NOW - 600 });
+  const lost = buildBoard([machine("local"), machine("pc", { state: "unreachable", rest: "silent" })], [row], {}, NOW);
+  assert.equal(trackMeta(lost.tracks.run, NOW).tail, "止まったかもしれません・10 分前");
+  assert.ok(busyMachines(lost).has("pc"));
+  const lead = leadOf({ attention: [], attentionTotal: 0, board: lost, running: 0, startTo: "/a" });
+  assert.equal(lead.tone, "warn");
+  assert.ok(lead.sub.includes("動いている作業が残っています"));
+  const up = buildBoard([machine("local"), machine("pc")], [row], {}, NOW);
+  assert.equal(trackMeta(up.tracks.run, NOW).tail, "10 分前の様子");
+});
+
+test("見ていない間に終わった行は、完了とも失敗とも言わない", async () => {
+  const { trackMeta } = await import("./model.ts");
+  const b = buildBoard(three, [work("g", "pc", NOW - 3600, [], NOW - 120, { status: "gone", progress: { done: null, total: null, text: "機械が再起動しました" } })], {}, NOW);
+  assert.equal(trackMeta(b.tracks.g, NOW).tail, "機械が再起動しました・2 分前");
+  assert.equal(b.tracks.g.end, NOW - 120);
+  assert.equal(b.active, false);
+});

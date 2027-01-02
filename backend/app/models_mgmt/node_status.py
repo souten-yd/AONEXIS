@@ -139,7 +139,7 @@ def in_use() -> list[str]:
 
     reasons = busy_reasons(titles=False)
     for check in (_self_update, _terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop,
-                  lambda: _outside_work(ours=bool(reasons)), _sleep_blockers, _soon):
+                  _outside_clis, lambda: _outside_work(ours=bool(reasons)), _sleep_blockers, _soon):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
@@ -180,12 +180,25 @@ def _standby() -> list[str]:
 
 
 def _terminal_work() -> list[str]:
-    """端末で動いている作業。シェルのスクリプトは tmux の表示が「bash」のままなので、シェルに子のプロセスがいるかも見る。"""
-    from app.terminals.manager import IDLE_COMMANDS, manager
+    """端末で動いている作業。返事を待っているだけの CLI と、開いたままのエディターは数えない（見分けは terminals/activity.py の 1 つ）。"""
+    from app.terminals import activity
 
-    count = sum(1 for s in manager.list_sessions()
-                if s.get("alive", True) and (str(s.get("program") or "") not in IDLE_COMMANDS or not host.shell_idle(int(s.get("pid") or 0))))
-    return [f"端末で動いている作業 {count} 件"] if count else []
+    states = list(activity.look().terminals.values())
+    working, limited = states.count(activity.WORKING), states.count(activity.LIMITED)
+    return ([f"端末で動いている作業 {working} 件"] if working else []) + ([f"上限が戻るのを待っている CLI {limited} 件"] if limited else [])
+
+
+def left_open() -> list[str]:
+    """眠らせても残るが、電源を切ると消える物（返事を待っているだけの端末と CLI）。電源を切る前にだけ、in_use に足して見る。"""
+    from app.terminals import activity
+
+    try:
+        seen = activity.look()
+    except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
+        logger.warning("開いたままの端末を確かめられません", exc_info=True)
+        return ["開いたままの端末を確かめられない"]
+    count = list(seen.terminals.values()).count(activity.WAITING) + seen.outside[activity.WAITING]
+    return [f"返事待ちで開いたままの端末 {count} 件"] if count else []
 
 
 def _project_runs() -> list[str]:
@@ -235,12 +248,20 @@ def _lent_work() -> list[str]:
     return lent.in_use()
 
 
-OUTSIDE = "AONEXIS の外で、"      # _outside_work の理由の頭。理由はこの文のまま、ほかの機械へも渡る
+OUTSIDE = "AONEXIS の外で、"      # _outside_clis と _outside_work の理由の頭。理由はこの文のまま、ほかの機械へも渡る
 
 
 def is_outside(reason: str) -> bool:
-    """使用中の理由が、AONEXIS の知らない仕事（_outside_work が作った物）か。"""
+    """使用中の理由が、AONEXIS の知らない仕事（_outside_clis・_outside_work が作った物）か。"""
     return reason.startswith(OUTSIDE)
+
+
+def _outside_clis() -> list[str]:
+    """SSH の tmux や画面の前の端末で開いた AI の CLI のうち、動いている物。答えを待つ間は CPU も通信もわずかなので、下の機械全体の量では分からない。"""
+    from app.terminals import activity
+
+    count = activity.look().outside[activity.WORKING]
+    return [f"{OUTSIDE}AI の CLI {count} 件が動いている"] if count else []
 
 
 def _outside_work(*, ours: bool = False) -> list[str]:
@@ -377,6 +398,7 @@ def build(usage: dict | None = None) -> dict:
         "power": {**{name: answer == "yes" for name, answer in lent.abilities().items()}, "wake": "none"},
         "network": network_section(),
         "in_use": in_use(),
+        "left_open": left_open(),             # 電源を切ると消える物（眠らせるのは妨げない）
         "stayed": lent.stayed(),              # 止める頼みを受けた後で、使い始めたのでやめた（その頼みの番号）
         "time": time.time(),
     }
