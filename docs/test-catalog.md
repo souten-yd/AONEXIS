@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 624 ファイル、7876 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7888 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
@@ -624,6 +624,23 @@
 
 - `test_agent_tool_job_kind_carries_the_addon_and_tool` — kind は `addon.agent_tool.{addon_id}.{contribution_id}`。
 - `test_listing_filters_agent_tool_jobs_by_prefix` — 前方一致で add-on ツールだけを取り出せること。
+
+### backend/tests/test_ai_map.py
+
+目的: AI の早見表（GET /api/v1/models/ai-map・app/models_mgmt/ai_map.py）。 目的: 作業ごとに「いま頼むと、どこの何で動くか」が、本番の選び方のとおりに出ること。読むだけで、起動・通信・起こすことをしないこと。秘密が混ざらないこと。 評価: 機械・モデル・割り当て・クラウドの設定を作り物で置き、行と場所の形を確かめる。機械への通信・起こす・モデルの起動は、呼んだら落ちる物に替える。 対象: feature:ai-gateway, api:GET /api/v1/models/ai-map, file:backend/app/models_mgmt/ai_map.py 根拠: 2027-01-02 利用者「サマリーとして表形式で設定事項をまとめるよう依頼しているができているか」（docs/design-ai-map.md）。自動の行き先を書き写すと本番とずれる、 開くだけで寝ている機械が起きる、鍵やアカウントの名前が出る、変える所が開かない、を落とす。
+
+- `test_every_group_is_built_and_counts_warnings` — 6 つのまとまりのうち、拡張機能の無い「作る」以外が全部でき、warnings は困りごとのある行の数。id は重ならず、従う先の行は必ずある。
+- `test_auto_goes_where_the_gateway_would_send_it` — 「自動」は、いま選ばれるモデルの名前・文脈・並列まで出す。行き先は本番の選び方（node_router.destination）の答えで、用途を渡して聞く。
+- `test_sleeping_machine_says_whether_it_wakes_or_is_replaced` — 寝ている機械を指定した行は、起こして使う決まりなら困りごとにせず、起こさない機械なら「この機械で動く」と言って印を付ける。
+- `test_children_follow_the_parent_row` — 割り当ての無い用途は親の行に従い、困りごとは従う先の行にだけ出る（同じ 1 つの原因を何件にも数えない）。自分の割り当てがあれば指定になる。
+- `test_same_usage_rows_follow_and_lost_machines_are_told` — 同じ用途の中の作業（翻訳・ニュースの各作業）は、用途の割り当てに「従う」。登録を消した機械を指したままの割り当ては、困りごとに数える。
+- `test_opencode_roles_and_cloud_limits` — OpenCode は役ごとの子を持つ。外のモデルを選んだ役は、場所・上限・外へ出る印が付く。許可を外すと、未指定と同じに動くことと、その理由が出る。
+- `test_missing_key_login_and_model` — 鍵が無い・ログインしていない・登録の無いモデルは、それぞれの種類の印になり、場所の札もそう見える。
+- `test_team_member_falls_to_the_next_usable_hand` — 役は、使える最初の担い手で動く。最初の担い手が使えなければ次へ移り、理由と印が付く。
+- `test_switched_off_usage_is_a_warning_but_one_task_is_a_choice` — 用途を切ると印が付く。自動の作業を 1 つだけ切ってあるのは利用者の選択なので、切とだけ見せて数えない。
+- `test_addon_rows_come_from_the_registry` — 拡張機能は登録から読む。AI を使う物は割り当て、使わない物は動かす機械だけを出す。AI も GPU も使わない物は出さない。
+- `test_no_secrets_and_only_admins` — 鍵・MAC・宛先・アカウントのフォルダの名前を返さない。アカウントは付けた呼び名、無ければ番号。設定の権限が無い人には返さない。
+- `test_edit_targets_exist_in_the_settings_registry` — 「変える」で開く面と名前が、設定の目次（registry.ts）にあり、送り先の枠が画面のどこかにある。
 
 ### backend/tests/test_alerts.py
 
@@ -13170,8 +13187,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 895・試験 8683・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 464 件
+- 試験ファイル 896・試験 8695・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 465 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13250,6 +13267,7 @@
   - `backend/tests/test_addon_screen.py`: `addons/at.py の _said・told`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/screen.py の state。根拠: 2027-01-01 の評価（ゲーム中に「つながりません」と出た）。`（ファイルが無い）
   - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
+  - `backend/tests/test_ai_map.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
   - `backend/tests/test_assistant_anywhere.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -13642,13 +13660,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 38 |
+| `addons` | 39 | 39 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 8 | 68 |
-| `auth-access` | 15 | 81 |
+| `auth-access` | 15 | 82 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
@@ -13661,17 +13679,17 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 24 | 156 |
+| `models` | 24 | 157 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 58 |
+| `nexarch` | 8 | 59 |
 | `one-desk` | 8 | 0 |
-| `opencode` | 4 | 40 |
+| `opencode` | 4 | 41 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
 | `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 134 |
+| `self-update` | 7 | 135 |
 | `settings` | 2 | 27 |
 | `shell` | 5 | 1 |
 | `skills` | 2 | 8 |

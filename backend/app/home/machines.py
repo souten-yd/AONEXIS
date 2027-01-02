@@ -139,6 +139,13 @@ def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
             "seen_at": rounded(kept.answered_at, SEEN_STEP_S) if kept.answered_at else None}
 
 
+def brief(node: dict[str, Any]) -> dict[str, Any]:
+    """機械 1 台の様子だけ（AI の早見表の場所の札が、ホームと同じ言葉を使うため）。"""
+    view = nodes.view(node)
+    state, reason = _state(node, view, current(nodes.state(node["id"]).in_use))
+    return {"state": state, "reason": reason, "can_wake": nodes.can_wake(view["power"])}
+
+
 def others() -> list[dict[str, Any]]:
     """登録した、ほかの機械（この機械の中の実行環境と、クラウドの GPU は機械に数えない）。"""
     return [node for node in nodes.list_nodes() if not node.get("provider") and not nodes.on_this_machine(node)]
