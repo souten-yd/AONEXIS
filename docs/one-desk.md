@@ -55,7 +55,7 @@
 | `POST /lend/desk/tree` `{upload_id, path}` | 預かった tar を `path` のフォルダの中へ広げる。`{state, completed, total, error, result}`。10 秒で終わらなければ `running` を返すので、同じ頼みで聞き直す |
 | `DELETE /lend/desk/tree?name=` | 送るのをやめた。その写しの預かり（名前は `aonexis-copy-<印>.tar`）と、広げかけを捨てる。片づけなので、許可が切れた後・版が違うときも受ける |
 | `GET /lend/desk/look?path=&text=&offset=&limit=` | 道具 `machine_files` 用。フォルダの一覧・ファイルの文字・（`text` があれば）名前と中身の検索 |
-| `GET /lend/desk/work` | 作業の、名前と様子だけの一覧 `{boot, rows}`（端末は `shell` も要る。会話と Job の題・進みの文・画面の文字は入れない）。司令塔が健康確認のたびに読み、`addons/desk_seen.py` が覚えて、相手が休んでもホームに残す。**「使用中」に数えず、監査にも書かない**。版が違っても読む |
+| `GET /lend/desk/work` | 作業の、名前と様子だけの一覧 `{boot, rows, cut, terminals}`（`cut` は全部を返せなかった印、`terminals` は端末の行も返したか。端末は `shell` も要る。会話と Job の題・進みの文・画面の文字は入れない）。司令塔が健康確認のたびに読み、`addons/desk_seen.py` が覚えて、相手が休んでもホームに残す。**「使用中」に数えず、監査にも書かない**。版が違っても読む |
 - 道を URL に入れないのは、代理が `/v1/lend/` の下を、英数字の 5 区切りまでしか通さないため（日本語・空白・`%` の入る道や、深い道が 404 になる）。
 - 変更の本文は、相手の側でも読み終えてから中へ渡す。届き終わらなければ 408 `body_too_slow`、途中で切れたら 400 `body_cut`、待つ間に許可が変わったら 403 `lend_not_allowed`。
 - WebSocket は、借り手ごとに同時に 32 本まで。超えたら 429 `too_many_sockets`。
