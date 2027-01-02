@@ -21,7 +21,7 @@
 `SERVER_MODE_UNITS` の表で固定し、backend の `SYSTEM_UNITS` と一致することを試験が見る。
 
 ### 入れ直しの手順（この PR をマージして本番が更新されたあと・利用者が行う）
-本番の置き場の端末（tmux・SSH でよい）で `sudo ./deck.sh service` を 1 回（helper・sudoers が入り、AONEXIS が再起動する）。
+本番の置き場の端末（tmux・SSH でよい）で `./deck.sh service` を 1 回（helper・sudoers が入り、AONEXIS が再起動する）。
 それまで画面のスイッチは「一度だけの設定が要ります」で押せない。
 
 ## 見える化・診断

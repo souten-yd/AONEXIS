@@ -122,6 +122,17 @@ def test_nothing_is_left_running_after_a_box(box, places):
 
 
 @mac_only
+@pytest.mark.parametrize(("given", "said"), [((), "localhost,127.0.0.1 None"), (("-e", "https_proxy=http://127.0.0.1:9"), "None http://127.0.0.1:9")])
+def test_a_box_does_not_ask_the_os_for_its_proxy(box, places, given, said):
+    """目的: 箱の中のプログラムが、代理の設定を OS へ聞きに行かない。評価: 環境変数だけで答えが出る。頼んだ側が代理を決めていれば、それを変えない。
+    対象: mac_tool の podman run。根拠: Python は代理の環境変数が 1 つも無いと OS の設定を読みに行く。箱の中でその返事が来ず、試験 1 組が止まり続けた（2027-01-02）。"""
+    work, _outside = places
+    done = box("podman", "run", "--rm", "--network", "none", *given, "-v", f"{work}:{work}:rw", "-w", str(work), "--rootfs", "/x",
+               sys.executable, "-c", "import os,urllib.request as r; assert r.getproxies_environment(); print(os.environ.get('no_proxy'), os.environ.get('https_proxy'))")
+    assert done.stdout.strip() == said, done.stderr
+
+
+@mac_only
 def test_a_pod_gives_its_boxes_private_dev_ports(box, places, ports):
     """関所つきの pod: 中継の port と、箱に割り当てた開発用の port だけへつながる。`/tmp` は専用の場所になる。"""
     work, outside = places

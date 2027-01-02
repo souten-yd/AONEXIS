@@ -476,23 +476,24 @@ def control_system_service(action: str, service_id: str) -> None:
 DISPLAY_MANAGER_UNITS = ("gdm.service", "gdm3.service", "lightdm.service", "sddm.service")
 
 
+def _display_manager() -> str:
+    """この機械のディスプレイマネージャ。OS が決めている 1 つ（display-manager.service の本名）が、上の表にあるときだけ。"""
+    shown = _systemctl("show", "-p", "LoadState", "-p", "Id", "--", "display-manager.service", timeout=15)
+    said = set(shown.stdout.split()) if shown.returncode == 0 else set()
+    for unit in DISPLAY_MANAGER_UNITS:
+        if {"LoadState=loaded", f"Id={unit}"} <= said:
+            return unit
+    fail("ディスプレイマネージャを 1 つに決められません")
+
+
 def control_display(action: str) -> None:
     if action not in ("on", "off") or not SYSTEMCTL.is_file() or SYSTEMCTL.is_symlink():
         fail("不正な画面表示の操作です")
-    present = []
-    for unit in DISPLAY_MANAGER_UNITS:
-        shown = subprocess.run(
-            [str(SYSTEMCTL), "--no-ask-password", "show", "-p", "LoadState", "--value", "--", unit],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15, check=False,
-        )
-        if shown.returncode == 0 and shown.stdout.strip() == "loaded":
-            present.append(unit)
-    if len(present) != 1:
-        fail("ディスプレイマネージャを 1 つに決められません")
+    manager = _display_manager()
     verb = "start" if action == "on" else "stop"
     try:
         result = subprocess.run(
-            [str(SYSTEMCTL), "--no-ask-password", verb, "--", present[0]],
+            [str(SYSTEMCTL), "--no-ask-password", verb, "--", manager],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=60, check=False,
         )
@@ -500,7 +501,7 @@ def control_display(action: str) -> None:
         fail("systemctlを実行できません")
     if result.returncode != 0:
         fail(f"systemctl {verb}が失敗しました（終了コード {result.returncode}）")
-    print(json.dumps({"ok": True, "display": action, "unit": present[0]}))
+    print(json.dumps({"ok": True, "display": action, "unit": manager}))
 
 
 # ---- サーバーモード（推論 PC。デスクトップを止めて RAM を空ける）----
@@ -534,16 +535,6 @@ def _server_mode_unit_state(unit: str) -> dict:
     return {"unit": unit, "loaded": loaded, "enabled": enabled, "active": active}
 
 
-def _server_mode_manager() -> str:
-    present = []
-    for unit in DISPLAY_MANAGER_UNITS:
-        if _server_mode_unit_state(unit)["loaded"]:
-            present.append(unit)
-    if len(present) != 1:
-        fail("ディスプレイマネージャを 1 つに決められません")
-    return present[0]
-
-
 def _server_mode_read_state() -> dict:
     try:
         data = json.loads(SERVER_MODE_STATE.read_text(encoding="utf-8"))
@@ -559,7 +550,7 @@ def _server_mode_allowed_units() -> set[str]:
 def control_server_mode(action: str) -> None:
     if action not in ("on", "off", "status") or not SYSTEMCTL.is_file() or SYSTEMCTL.is_symlink():
         fail("不正なサーバーモードの操作です")
-    manager = _server_mode_manager()
+    manager = _display_manager()
     if action == "status":
         default = _systemctl("get-default", timeout=15).stdout.strip()
         print(json.dumps({"ok": True, "default": default, "display_manager": manager,
