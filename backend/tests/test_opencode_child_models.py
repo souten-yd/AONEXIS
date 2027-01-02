@@ -207,3 +207,15 @@ def test_waiting_state_reports_queue(monkeypatch):
     assert child_models.waiting_state("maya") == {"slots": 1, "busy": 3, "waiting": 2}
     monkeypatch.setattr(live_stats, "snapshot", lambda port: {"busy": 1})
     assert child_models.waiting_state("maya") is None
+
+
+def test_card_names_the_machine_the_placement_sends_children_to(world, monkeypatch):
+    """子のカードの機械は、「子エージェント」の割り当ての行き先。割り当てが無い時・外部のモデルは、今までどおり。"""
+    from app.models_mgmt import node_router, nodes, usage_placement
+
+    monkeypatch.setattr(node_router, "destination", lambda model, usage="": ({"id": "pc", "name": "推論 PC"}, model) if usage == "subagent" else None)
+    monkeypatch.setattr(nodes, "is_hand", lambda node: True)
+    assert child_models.card_info("maya", "maya")["machine"] == "この PC"
+    monkeypatch.setattr(usage_placement, "wants_nodes", lambda usage: usage == "subagent")
+    assert child_models.card_info("maya", "maya") == {"machine": "推論 PC", "external": False, "note": ""}
+    assert child_models.card_info("cloud:openrouter/x/y", "maya")["external"] is True

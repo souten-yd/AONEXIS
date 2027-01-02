@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7925 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7929 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、839 テスト
 
 ## backend（backend/tests）
@@ -5096,6 +5096,7 @@
 - `test_defaults_everything_on_and_no_header`
 - `test_usage_off_refuses_at_every_door_and_only_that_usage`
 - `test_addon_all_off_covers_each_addon`
+- `test_opencode_off_covers_its_children` — OpenCode を切ると、子エージェントの依頼も断る（子を分けて数える前と同じ）。子だけを切っても、親は止めない。
 - `test_pause_stops_only_automatic_work_and_keeps_each_switch`
 - `test_translate_queue_waits_while_off`
 - `test_news_values_live_in_news_settings_and_bad_patch_changes_nothing`
@@ -6859,6 +6860,7 @@
 - `test_plugin_denies_second_child_on_one_slot_model_but_not_on_other_machine`
 - `test_plugin_has_no_limit_without_state`
 - `test_waiting_state_reports_queue`
+- `test_card_names_the_machine_the_placement_sends_children_to` — 子のカードの機械は、「子エージェント」の割り当ての行き先。割り当てが無い時・外部のモデルは、今までどおり。
 
 ### backend/tests/test_opencode_confidential_boundary.py
 
@@ -10468,7 +10470,7 @@
 
 ### backend/tests/test_usage_placement.py
 
-目的: 用途ごとの「どの機械で動かすか」の割り当て（models_mgmt/usage_placement.py）。 目的: (1) 用途ごとに候補の順番が変わる（local・prefer・only）。auto と割り当て無しは今の動きのまま (2) prefer は先頭の機械が使えなければ今の動き（この PC）へ、only は理由つきの 503（Retry-After）で、この PC へ落とさない (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403） (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: test_inference_nodes と同じ模擬ノード。
+目的: 用途ごとの「どの機械で動かすか」の割り当て（models_mgmt/usage_placement.py）。 目的: (1) 用途ごとに候補の順番が変わる（local・prefer・only）。auto と割り当て無しは今の動きのまま (2) prefer は先頭の機械が使えなければ今の動き（この PC）へ、only は理由つきの 503（Retry-After）で、この PC へ落とさない (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403） (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない (6) OpenCode の子エージェントの依頼は、OpenCode が自分で付ける親の会話の番号で見分け、「子エージェント」の割り当てへ行く。割り当てが無ければ OpenCode と同じ 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: test_inference_nodes と同じ模擬ノード。
 
 - `test_unassigned_and_auto_keep_todays_order`
 - `test_order_changes_per_usage`
@@ -10485,6 +10487,8 @@
 - `test_child_usage_inherits_parent_and_defaults_unchanged`
 - `test_stale_ledger_value_blocks_conditional_candidate`
 - `test_subagent_usage_follows_opencode_then_assistant`
+- `test_opencode_child_is_told_from_its_parent_by_the_session_header` — 子の会話の依頼だけが subagent。名乗り（Nexarch の担い手など）が先で、OpenCode と名乗らない相手の同じ見出しは見ない。
+- `test_opencode_child_goes_to_its_own_machine` — ゲートウェイの口から: 親と子が、それぞれの割り当ての機械へ行き、答えた機械の記録も分かれる。子の割り当てを外すと、親と同じ機械へ戻る。
 - `test_machine_name_is_display_only_and_ledger_prefers_newer_card`
 - `test_abort_posts_a_state_card_only`
 
@@ -13266,7 +13270,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8764・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 試験ファイル 898・試験 8768・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

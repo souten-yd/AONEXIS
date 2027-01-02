@@ -8,6 +8,8 @@
   assistant 会話 / opencode OpenCode（コード・子エージェント）/ nexarch Nexarch の担い手 / research Deep Research・知識・ニュースなどサーバー内の処理 /
   workflow ワークフロー / news ニュース（親は noesis）/ noesis Noesis（ X-LLM-Usage: noesis か識別ヘッダ noesis。名乗りが無ければ X-LLM-Priority: background の要求） / addon（全 Add-on）・addon:<id>（Add-on ごと。Add-on の id から自動）/ other そのほか（既定）
 名乗り方: ゲートウェイは `X-LLM-Usage`、無ければ `X-Control-Deck-Client`（opencode・assistant・workflows・news）から。
+  OpenCode の子エージェントは、OpenCode（確かめた版は 2.7.0）が子の会話の依頼にだけ付ける「親の会話の番号」（PARENT_SESSION_HEADER）で subagent と分ける。
+  親の依頼・会話の題名・分岐した会話には付かない。この見出しを付けない古い版では、子も opencode のまま。名乗り（X-LLM-Usage。Nexarch の担い手など）があれば、そちらが先。
   ControlDeck 内部の生成は、呼び出しの階層（llm_trace.infer_caller）から決めて `X-LLM-Usage` を付ける。Add-on 用 AI は addon id から。
 
 場所（mode）:
@@ -30,6 +32,7 @@ from app.models_mgmt import nodes
 MODES = ("auto", "local", "prefer", "only")
 LASTS = ("auto", "local", "wait", "refuse")   # 最後の手段: 今の動き / この PC だけ / 待つ（503 + Retry-After）/ 断る（待たずに 503）
 USAGE_HEADER = "x-llm-usage"
+PARENT_SESSION_HEADER = "x-opencode-parent-session-id"      # OpenCode が自分で付ける。子エージェントの会話の依頼だけにある
 _USAGE_RE = re.compile(r"[a-z0-9][a-z0-9_:\-]{0,63}")
 _ADDON_RE = re.compile(r"addon:[A-Za-z0-9][A-Za-z0-9._\-]{0,63}")
 _SETTING = "usage_placement"
@@ -47,7 +50,7 @@ USAGES: tuple[dict, ...] = (
      "expert": False, "clients": ("noesis",), "features": (), "priority_background": True},
     {"id": "news", "parent": "noesis", "label": "ニュース", "description": "AONEXIS のニュースのまとめ・要約・下ごしらえ。無指定なら「Noesis」に従う",
      "expert": False, "clients": ("news",), "features": ("news",)},
-    {"id": "subagent", "parent": "opencode", "label": "AI アシスタント › 子エージェント", "description": "OpenCode が起こす子エージェント（レビュー・評価など）。無指定なら「OpenCode」に従う。名乗り（X-LLM-Usage: subagent）が付いた要求だけが当たる", "expert": False,
+    {"id": "subagent", "parent": "opencode", "label": "AI アシスタント › 子エージェント", "description": "OpenCode が起こす子エージェント（レビュー・評価など）。無指定なら「OpenCode」に従う", "expert": False,
      "clients": (), "features": ()},
     {"id": "research", "parent": "assistant", "label": "AI アシスタント › 調査・知識の処理", "description": "Deep Research・調べもの・知識の要約・特許など、サーバー内の処理。無指定なら「AI アシスタントの会話」に従う", "expert": False,
      "clients": (), "features": ("deep_research", "rag", "knowledge", "patents", "project_lab", "memory", "skills")},
@@ -150,11 +153,13 @@ def wants_nodes(usage: str) -> bool:
 
 
 def usage_of_headers(headers: Any) -> str:
-    """ゲートウェイの要求ヘッダから用途を決める。X-LLM-Usage（形が正しいものだけ）→ 識別ヘッダ → other。"""
+    """ゲートウェイの要求ヘッダから用途を決める。X-LLM-Usage（形が正しいものだけ）→ 識別ヘッダ（OpenCode は親と子を分ける）→ other。"""
     named = str(headers.get(USAGE_HEADER) or "").strip()
     if named and (valid_usage(named) or _USAGE_RE.fullmatch(named)):
         return named if valid_usage(named) else "other"
     client = str(headers.get("x-control-deck-client") or "").strip().lower()
+    if client == "opencode" and str(headers.get(PARENT_SESSION_HEADER) or "").strip():
+        return "subagent"
     if client in _CLIENT_TO_USAGE:
         return _CLIENT_TO_USAGE[client]
     if not client and str(headers.get("x-llm-priority") or "").strip().lower() == "background":

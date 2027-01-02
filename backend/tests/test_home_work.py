@@ -343,14 +343,16 @@ def test_running_auto_is_drawn_where_it_runs(me, monkeypatch):
 
     assert seen() == ["local", "local", "local"]
     node_router.note_answer("opencode", "auto", "infer")
+    assert seen() == ["infer", "local", "local"]
+    node_router.note_answer("subagent", "auto", "infer")          # 子の依頼は、親とは別の用途で記録される
     assert seen() == ["infer", "infer", "local"]
     node_router.note_answer("assistant", "auto", "infer")
     assert seen() == ["infer", "infer", "infer"]
     next_one[0] = node_router.Outlook(INFER, "m-far")
-    for usage in ("opencode", "assistant"):
+    for usage in ("opencode", "subagent", "assistant"):
         node_router.note_answer(usage, "auto", "local")
     assert seen() == ["local", "local", "local"]
-    monkeypatch.setattr(node_router, "_answers", {("opencode", "auto"): (now - 600, "local"), ("assistant", "auto"): (now - 600, "local")})
+    monkeypatch.setattr(node_router, "_answers", {(usage, "auto"): (now - 600, "local") for usage in ("opencode", "subagent", "assistant")})
     assert seen() == ["infer", "infer", "infer"]
     next_one[0] = node_router.Outlook(None, "", "refuse")
     assert seen() == ["", "", ""]

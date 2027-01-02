@@ -257,9 +257,20 @@ def waiting_state(model: str) -> dict | None:
     return {"slots": slots, "busy": busy, "waiting": waiting}
 
 
+def _placed_child(model: str) -> dict | None:
+    """用途の割り当て（設定 › AI を動かす場所）で、子がこの機械の外へ行くときの機械。割り当てが無い・外部のモデルなら None。"""
+    from app.models_mgmt import node_router, usage_placement
+
+    if model.startswith(("cloud:", "opencode-go/", "opencode/")) or not usage_placement.wants_nodes("subagent"):
+        return None
+    found = node_router.destination(model, "subagent")
+    return found[0] if found else None
+
+
 def card_info(model: str, parent_model: str) -> dict:
     """子のカードに出す、機械・外部の印・親へ戻した理由。{machine, external, note}。"""
     from app.integrations.opencode import provider
+    from app.models_mgmt import nodes
     from app.security import caller_tier
 
     value = str(model or "").removeprefix("controldeck/")
@@ -268,6 +279,8 @@ def card_info(model: str, parent_model: str) -> dict:
         decision = plan(provider.get_settings(), parent_model, confidential=provider._confidential())
         if decision.get("fallback"):
             info["note"] = decision["reason"]
+        if found := _placed_child(value):
+            info.update(machine=str(found.get("name") or found["id"]), external=not nodes.is_hand(found))
     except Exception:  # noqa: BLE001 - 表示だけ
         pass
     return info
