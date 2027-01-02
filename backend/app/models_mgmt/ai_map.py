@@ -83,8 +83,11 @@ class _Look:
         self.clouds = {one["id"]: one for one in cloud.status()["providers"]}
         self.runpod, self.runpod_stop, self.zen = runpod.settings(), runpod.block_reason(), zen.configured()
         self.machines = {LOCAL_ID: {"id": LOCAL_ID, "name": machines.name_here(), "type": "machine", "state": "ready", "note": "", "can_wake": False}}
+        self.playing: set[str] = set()            # ゲーム・配信で空けている機械。終われば戻るので、困りごとに数えない
         for node in machines.others():
             said = machines.brief(node)
+            if said["state"] == "gaming":
+                self.playing.add(node["id"])
             self.machines[node["id"]] = {"id": node["id"], "name": node["name"], "type": "machine", "can_wake": said["can_wake"], "note": said["reason"],
                                          "state": {"ready": "ready", "working": "ready", "asleep": "asleep", "waking": "asleep", "off": "off"}.get(said["state"], "unreachable")}
         self.used: set[str] = set()
@@ -102,6 +105,19 @@ class _Look:
 
     def machine(self, ident: str) -> str:
         return self.machines.get(ident, {}).get("name") or "選んだ機械"
+
+    def trouble(self, ident: str) -> str:
+        """使えない機械の、困りごとの種類（ゲーム中は空）。"""
+        return "" if ident in self.playing else "asleep" if self.machines.get(ident, {}).get("state") == "asleep" else "unreachable"
+
+    def only_playing(self, model: str | None) -> bool:
+        """このモデルを持つ機械が、どれもゲーム中か。"""
+        holders = [node["id"] for node in nodes.nodes_serving(str(model or "").removeprefix("controldeck/"))]
+        return bool(holders) and self.playing.issuperset(holders)
+
+    def because(self, ident: str) -> str:
+        why = str(self.machines[ident]["note"]).removesuffix("です") if ident in self.playing else ""
+        return f"{self.machine(ident)} が{why}なので" if why else f"{self.machine(ident)} が使えないので"
 
     def place_of(self, node: dict[str, Any]) -> str:
         return "runpod" if node.get("provider") else LOCAL_ID if nodes.on_this_machine(node) else node["id"]
@@ -152,12 +168,15 @@ class _Look:
             return aim
         who, state = self.machine(first["id"]), self.machines.get(first["id"], {})
         said = f"{who}：{state.get('note') or '使えません'}"
-        trouble = "asleep" if state.get("state") == "asleep" else "unreachable"
+        trouble, held = self.trouble(first["id"]), placed["chain"][0]["model"]
+        if first["id"] in self.playing and held and first.get("models") and held not in first["models"]:          # ゲームが終わっても使えない
+            trouble, said = "no_model", f"{who} に、選んだモデルがありません"
         if state.get("state") == "ready":                 # 機械は起きているが、選んだモデルを持っていない・時間などの条件に合わない
             trouble, said = ("", "") if placed["chain"][0]["when"] else ("no_model", f"{who} に、選んだモデルがありません")
         if placed["last"] in ("wait", "refuse"):
-            return Aim(None, first["id"], "使えるようになるまで待ちます" if placed["last"] == "wait" else "使えない間は断ります", False, trouble or "other", said or f"{who} を使えません")
-        aim.reason = f"{who} が使えないので、この機械で動きます" if trouble else aim.reason
+            then, playing = "使えるようになるまで待ちます" if placed["last"] == "wait" else "使えない間は断ります", first["id"] in self.playing
+            return Aim(None, first["id"], f"{said}。{then}" if playing else then, False, trouble or ("" if playing else "other"), said or f"{who} を使えません")
+        aim.reason = f"{self.because(first['id'])}、この機械で動きます" if said else aim.reason
         if not aim.kind:
             aim.kind, aim.said = trouble, said
         return aim
@@ -170,7 +189,7 @@ class _Look:
         if first is not None and first["id"] != node["id"]:
             who, state = self.machine(first["id"]), self.machines.get(first["id"], {})
             if state.get("state") != "ready":
-                aim.reason, aim.kind = f"{who} が使えないので、次の候補です", "asleep" if state.get("state") == "asleep" else "unreachable"
+                aim.reason, aim.kind = f"{self.because(first['id'])}、次の候補です", self.trouble(first["id"])
                 aim.said = f"{who}：{state.get('note') or '使えません'}"
         if nodes.is_available(node):
             return aim
@@ -178,12 +197,12 @@ class _Look:
         if nodes.is_wakeable(node) and node_wake.wakes_on_use(node):          # 起こして使うのが決まりの動き。困ってはいない
             aim.reason = f"{who} は眠っています。頼むと起こして使います"
             return aim
-        kind, said = "asleep" if state.get("state") == "asleep" else "unreachable", f"{who}：{state.get('note') or '使えません'}"
+        kind, said = self.trouble(node["id"]), f"{who}：{state.get('note') or '使えません'}"
         stand = node_router.standing(asked, usage)
         if stand is not None:
             here = self._here(str(stand.get("alias") or AUTO))
-            return Aim(here.model, LOCAL_ID, f"{who} が使えないので、この機械が代わりに答えます", True, kind, said, here.details)
-        return Aim(None, place, f"{who} が使えないので、答えられません", False, kind, said)
+            return Aim(here.model, LOCAL_ID, f"{self.because(node['id'])}、この機械が代わりに答えます", True, kind, said, here.details)
+        return Aim(None, place, f"{self.because(node['id'])}、答えられません", False, kind, said)
 
     def _here(self, name: str) -> Aim:
         """この機械で動くとき。"""
@@ -387,7 +406,7 @@ def _opencode(look: _Look) -> dict[str, Any]:
                       warn=helper["warn"] if helper["enabled"] is False else None)
     if child["mode"] == "model" and child["fallback"]:
         helper.update(mode="fixed", chosen={"model": look.name(settings.get("child_model")), "place": look.aim(settings.get("child_model"), "subagent", "opencode").place},
-                      warn={"kind": "other", "text": child["reason"]})
+                      warn=None if look.only_playing(settings.get("child_model")) else {"kind": "other", "text": child["reason"]})
     if child["mode"] == AUTO:
         helper["mode"] = AUTO
     if child["reason"] and helper["now"]:
@@ -474,7 +493,7 @@ def _team(look: _Look) -> list[dict[str, Any]]:
         reason = said or ("眠っています。頼むと起こして使います" if top and top["state"] == "asleep" else "") if fixed else "頼むたびに、空いている機械を選びます"
         rows.append(_row(f"nexarch:{kind}", label, edit("placement", "[data-testid='placement-kinds']"), mode="fixed" if fixed else AUTO, chosen={"model": None, "place": top["id"]} if top else None,
                          now={"model": None, "place": top["id"] if top else None, "reason": reason}, fallback=[{"model": None, "place": one, "usable": look.machines[one]["state"] == "ready"} for one in names[1:]],
-                         warn={"kind": "asleep" if top and top["state"] == "asleep" else "unreachable", "text": said} if said else None))
+                         warn={"kind": look.trouble(top["id"] if top else ""), "text": said} if said and not (top and top["id"] in look.playing) else None))
     whole = look.line("nexarch", "ローカルのモデルが担う役", "nexarch")
     off = llm_tasks.off_reason("nexarch")
     return [*rows[:-2], whole, *rows[-2:]] if not off else [whole, *rows]
@@ -598,7 +617,11 @@ def _make(look: _Look) -> list[dict[str, Any]]:
                         now={"model": None, "place": machine, "reason": "モデルは、この拡張機能の中で選びます"}, details=[where])
         line["enabled"] = on and line["enabled"] is not False
         if on and not line["warn"] and said.get("state") not in ("ready", None) and not said.get("can_wake"):
-            line["warn"] = {"kind": "asleep" if said["state"] == "asleep" else "unreachable", "text": f"{said['name']}：{said['note'] or '使えません'}"}
+            text = f"{said['name']}：{said['note'] or '使えません'}"
+            if machine not in look.playing:
+                line["warn"] = {"kind": look.trouble(machine), "text": text}
+            elif line["now"]:
+                line["now"]["reason"] = f"{text}。終わると使えます"
         if not on:
             line["warn"] = None
         rows.append(line)

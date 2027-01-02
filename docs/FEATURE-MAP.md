@@ -56,7 +56,7 @@
 | 控えと交代（`standby`） | - | 17 | 14 | 11 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 21 | 46 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 81 | 54 | 67 | 0 | 9 | 54 |
-| 仕事の配り方（`distributed-work`） | - | 3 | 25 | 11 | 0 | 1 | 5 |
+| 仕事の配り方（`distributed-work`） | - | 3 | 25 | 12 | 0 | 1 | 5 |
 | ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 20 | 0 | 0 | 1 | 6 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 18 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
@@ -403,7 +403,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（3 本）: `/placement`（1）、`/placement/preview`（1）、`/placement/{kind}`（1）
 - ファイル（25 件）: `backend/app/`（1）、`backend/app/addons/`（1）、`backend/app/placement/`（7）、`backend/app/work/`（14）、`frontend/src/api/`（1）、`frontend/src/features/settings/`（1）
-- 試験（backend 11 件）: `test_auto_spread.py`、`test_box_limits.py`、`test_home_work.py`、`test_lent_work.py`、`test_placement.py`、`test_project_lab_far_runs.py`、`test_project_lab_run_box.py`、`test_work_box.py`、`test_work_cli.py`、`test_work_run.py`、`test_work_uses.py`
+- 試験（backend 12 件）: `test_ai_map.py`、`test_auto_spread.py`、`test_box_limits.py`、`test_home_work.py`、`test_lent_work.py`、`test_placement.py`、`test_project_lab_far_runs.py`、`test_project_lab_run_box.py`、`test_work_box.py`、`test_work_cli.py`、`test_work_run.py`、`test_work_uses.py`
 - 資料: `docs/distributed-work.md`
 - ルートマップ（5 本）: `work-run`、`ui-placement`、`work-lend`、`work-box`、`mcp-work`
 

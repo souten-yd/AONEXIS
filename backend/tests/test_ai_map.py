@@ -215,6 +215,33 @@ def test_addon_rows_come_from_the_registry(world, monkeypatch):
     assert rows["addon:paint"]["now"]["place"] == "game" and rows["addon:paint"]["warn"]["kind"] == "unreachable" and "addon:clock" not in rows
 
 
+@pytest.mark.parametrize("last, where", [("auto", "local"), ("local", "local"), ("wait", "game"), ("refuse", "game")])
+def test_a_machine_in_a_game_is_not_a_warning(world, monkeypatch, last, where):
+    """ゲーム中の機械を選んだ行は、終われば使えるので困りごとに数えず、どうなるかを理由で言う。選んだモデルが無い・電源が切れているは、これまでどおり印が付く。"""
+    from app.addons import registry
+    from app.placement import pick
+
+    held = nodes.state("game")
+    held.healthy, held.busy, held.busy_reason = True, True, "gaming"
+    world.place("assistant", "game", "m-game", last)
+    monkeypatch.setattr(pick, "setting_of", lambda kind: pick.Setting(mode="fixed", machines=("game",)))
+    monkeypatch.setattr(registry, "list_addons", lambda: [{"id": "paint", "name": "絵の拡張", "machine": "game", "enabled": True, "host_capabilities": ["gpu.lease"]}])
+    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "model": "auto", "child_mode": "model", "child_model": "m-game"})
+    out = ai_map.collect()
+    rows, place = _all(out), next(one for one in out["places"] if one["id"] == "game")
+    assert (place["state"], place["note"]) == ("unreachable", "ゲーム中です") and set(place) == {"id", "name", "type", "state", "note", "can_wake"}
+    assert rows["assistant"]["warn"] is None and rows["assistant"]["now"]["place"] == where and "ゲーム中" in rows["assistant"]["now"]["reason"]
+    for ident in ("nexarch:team", "nexarch:check", "addon:paint"):
+        assert rows[ident]["warn"] is None and "ゲーム中" in rows[ident]["now"]["reason"], ident
+    assert rows["opencode:child"]["warn"] is None and rows["opencode:child"]["now"]["reason"]
+    world.place("assistant", "game", "m-none", last)
+    assert _rows()["assistant"]["warn"]["kind"] == "no_model"
+    world.place("assistant", "game", "m-game", last)
+    held.busy, held.healthy = False, False
+    rows = _rows()
+    assert {rows[ident]["warn"]["kind"] for ident in ("assistant", "nexarch:team", "addon:paint")} == {"unreachable"} and rows["opencode:child"]["warn"]
+
+
 def test_no_secrets_and_only_admins(world, monkeypatch, tmp_path, client, admin_client):
     """鍵・MAC・宛先・アカウントのフォルダの名前を返さない。アカウントは付けた呼び名、無ければ番号。設定の権限が無い人には返さない。"""
     monkeypatch.setattr(accounts, "accounts_root", lambda: tmp_path)

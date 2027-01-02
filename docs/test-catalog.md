@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7888 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7895 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
@@ -639,6 +639,7 @@
 - `test_team_member_falls_to_the_next_usable_hand` — 役は、使える最初の担い手で動く。最初の担い手が使えなければ次へ移り、理由と印が付く。
 - `test_switched_off_usage_is_a_warning_but_one_task_is_a_choice` — 用途を切ると印が付く。自動の作業を 1 つだけ切ってあるのは利用者の選択なので、切とだけ見せて数えない。
 - `test_addon_rows_come_from_the_registry` — 拡張機能は登録から読む。AI を使う物は割り当て、使わない物は動かす機械だけを出す。AI も GPU も使わない物は出さない。
+- `test_a_machine_in_a_game_is_not_a_warning` — ゲーム中の機械を選んだ行は、終われば使えるので困りごとに数えず、どうなるかを理由で言う。選んだモデルが無い・電源が切れているは、これまでどおり印が付く。
 - `test_no_secrets_and_only_admins` — 鍵・MAC・宛先・アカウントのフォルダの名前を返さない。アカウントは付けた呼び名、無ければ番号。設定の権限が無い人には返さない。
 - `test_edit_targets_exist_in_the_settings_registry` — 「変える」で開く面と名前が、設定の目次（registry.ts）にあり、送り先の枠が画面のどこかにある。
 
@@ -3946,6 +3947,9 @@
 - `test_stale_values_are_hidden_when_not_answering` — 答えていない機械の GPU・モデル・仕事は、前に見た値が残っていても出さない。
 - `test_nothing_private_in_the_answer` — 宛先・IP・MAC・鍵は、どの様子でも出さない。
 - `test_small_changes_keep_the_etag` — 使用率や温度の小さな揺れ・数秒の時間では、本文が変わらない（ETag が効く）。
+- `test_cpu_and_memory_of_the_others` — ほかの機械の CPU・メモリは、相手の AONEXIS が言った物だけ。言わない古い版・欠けた値・答えていない間は null。
+- `test_the_game_and_its_start` — ゲーム中だけ、代理が言った名前と始まった時刻を出す。名前が分からなければ null。モデルの読み込み中は、ゲーム中と言わない。
+- `test_order_is_here_standby_others_games` — 並びは 手元 → 控え → ほか → ゲーム。登録の順や様子が変わっても動かない。
 - `test_standby_copy_age` — 写しは、間隔の 2 倍を過ぎたら遅れ。控えが寝ている間は写せないので、1 日まで待つ。まだ写していなければ none、控えが無ければ null。
 - `test_health_answer_keeps_the_uses` — /node の in_use は、健康確認の答えから読む（新しく聞きに行かない）。形の違う物は捨て、長さを切る。
 - `test_standing_reasons_match_the_real_words` — 「仕事ではない」理由の見分けは、node_status が本当に言う文に当たる（文が変わったら、ここで気づく）。
@@ -6483,6 +6487,9 @@
 - `test_build_survives_missing_gpu_and_models`
 - `test_endpoint_requires_the_gateway_key`
 - `test_probe_reads_full_controldeck_node`
+- `test_the_machine_tells_its_cpu_and_memory_from_what_it_remembers` — system は、監視が覚えている標本だけから作る（cpu は 5 きざみ）。標本がまだ無ければ null で、測りに行かない。
+- `test_probe_remembers_the_system_and_the_game` — 健康確認は、相手の AONEXIS の system と、ゲーム中の代理のゲームの名前・始まった時刻を覚え、終わったら忘れる。古い版は None のまま。
+- `test_odd_game_answers_are_dropped` — 代理の game と since は、形が違えば捨てる。配信の名前は、ゲームの名前にしない。
 - `test_probe_still_reads_node_agent_shape`
 - `test_probe_old_node_without_any_status_still_up`
 - `test_probe_reads_ctx_of_v1_models_as_context_length` — 目的: 代理の /v1/models の ctx（約束の名前）が model_info の context_length に入り、Add-on の一覧の context_tokens に出る。
@@ -13187,7 +13194,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 896・試験 8695・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 896・試験 8702・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 465 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13670,7 +13677,7 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
-| `distributed-work` | 4 | 7 |
+| `distributed-work` | 4 | 8 |
 | `features-registry` | 16 | 35 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |

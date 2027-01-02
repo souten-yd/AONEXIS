@@ -301,7 +301,7 @@ class FakeNode:
 
     def __init__(self, full: bool):
         outer = self
-        self.full, self.paths = full, []
+        self.full, self.paths, self.extra = full, [], {}
 
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -325,13 +325,13 @@ class FakeNode:
                                             "network": {"interfaces": [], "preferred_wake": {"interface": "eth0", "mac": "AA:BB:CC:DD:EE:01", "broadcast": "192.168.1.255"}},
                                             "gpu": {"name": "R9700", "busy_percent": 5, "vram_used_mb": 100, "vram_total_mb": 1000, "vram_free_mb": 900, "temperature_c": 50.0},
                                             "server": {"state": "running", "loaded": ["chat-a"], "available": ["chat-a", "embed-a"], "slots": {"total": 4, "in_use": 1}},
-                                            "models": [{"id": "chat-a", "kind": "chat", "loaded": True, "context_length": 4096, "embedding_dim": None}]})
+                                            "models": [{"id": "chat-a", "kind": "chat", "loaded": True, "context_length": 4096, "embedding_dim": None}], **outer.extra})
                 if outer.full is False and self.path == "/health":
-                    return self._json(200, {"status": "ok", "busy": False, "reason": None, "game": None})
+                    return self._json(200, {"status": "ok", "busy": False, "reason": None, "game": None, **{k: v for k, v in outer.extra.items() if k != "since"}})
                 if outer.full is False and self.path == "/status":
                     return self._json(200, {"schema": "controldeck-node/1", "node": {"id": "deck", "kind": "steamos", "agent_version": "1"}, "busy": False, "reason": None,
                                             "gpu": {"vendor": "amd", "busy_percent": 9, "vram_used_mb": 200, "vram_total_mb": 2000},
-                                            "server": {"state": "running", "loaded": ["chat-a"], "available": ["chat-a", "m2"], "slots": {"total": 2, "in_use": 1}}})
+                                            "server": {"state": "running", "loaded": ["chat-a"], "available": ["chat-a", "m2"], "slots": {"total": 2, "in_use": 1}}, **outer.extra})
                 self._json(404, {})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -359,8 +359,8 @@ def fresh_nodes():
         m.close()
 
 
-def _probe(fake):
-    node = nodes.create(name="n", base_url=fake.url, api_key="k", trust="home_lan", trust_ack=True)
+def _probe(fake, name="n"):
+    node = nodes.create(name=name, base_url=fake.url, api_key="k", trust="home_lan", trust_ack=True)
     result = asyncio.run(nodes.probe(node))
     return result, nodes.view(nodes.get(node["id"]))
 
@@ -375,6 +375,42 @@ def test_probe_reads_full_controldeck_node(fresh_nodes):
     assert view["info"]["os"] == "linux" and view["model_info"][0]["context_length"] == 4096
     assert view["wake_seen"]["mac"] == "aa:bb:cc:dd:ee:01" and view["wake_seen"]["broadcast"] == "192.168.1.255"      # 起こし方の欄を自動で埋める値
     assert view["models"] == ["chat-a"]            # 埋め込みの役は会話のモデルに数えない（役の一覧は infer_models が持つ）
+
+
+def test_the_machine_tells_its_cpu_and_memory_from_what_it_remembers(fake_machine, monkeypatch):
+    """system は、監視が覚えている標本だけから作る（cpu は 5 きざみ）。標本がまだ無ければ null で、測りに行かない。"""
+    from app.monitoring.collector import collector
+
+    assert node_status.build()["system"] == {"cpu_percent": None, "memory_used_mb": None, "memory_total_mb": None}
+    monkeypatch.setattr(collector, "latest", {"cpu": {"percent": 42.9}, "memory": {"used": 10 * 1024 ** 3, "total": 64 * 1024 ** 3}})
+    assert node_status.build()["system"] == {"cpu_percent": 45, "memory_used_mb": 10240, "memory_total_mb": 65536}
+
+
+def test_probe_remembers_the_system_and_the_game(fresh_nodes):
+    """健康確認は、相手の AONEXIS の system と、ゲーム中の代理のゲームの名前・始まった時刻を覚え、終わったら忘れる。古い版は None のまま。"""
+    full, agent = FakeNode(full=True), FakeNode(full=False)
+    fresh_nodes.extend([full, agent])
+    _, view = _probe(full)
+    assert nodes.state(view["id"]).system is None
+    full.extra = {"system": {"cpu_percent": 35, "memory_used_mb": 9000, "memory_total_mb": 32000, "other": "x"}}
+    asyncio.run(nodes.probe(nodes.get(view["id"])))
+    assert nodes.state(view["id"]).system == {"cpu_percent": 35, "memory_used_mb": 9000, "memory_total_mb": 32000}
+
+    agent.extra = {"busy": True, "reason": "gaming", "since": 1_790_000_000.0, "game": {"app_id": "1", "name": "作り物の冒険", "source": "reaper", "pids": [1]}}
+    _, view = _probe(agent, "agent")
+    held = nodes.state(view["id"])
+    assert view["status"] == "busy" and (held.game, held.busy_since) == ("作り物の冒険", 1_790_000_000.0)
+    agent.extra = {}
+    asyncio.run(nodes.probe(nodes.get(view["id"])))
+    assert (held.busy, held.game, held.busy_since) == (False, None, 0.0)
+
+
+@pytest.mark.parametrize("body, want", [
+    ({"game": None, "since": None}, {}), ({"game": {"name": None, "app_id": "1"}}, {}), ({"game": "文字"}, {}), ({"game": {"name": " 冒険 "}}, {"game": "冒険"}),
+    ({"game": {"name": "配信中", "source": "steamshine"}}, {}), ({"since": "2026-12-31T00:00:00+00:00"}, {"busy_since": 1_798_675_200.0}), ({"since": "きのう"}, {}), ({"since": 9e12}, {}), ({"since": True}, {})])
+def test_odd_game_answers_are_dropped(body, want):
+    """代理の game と since は、形が違えば捨てる。配信の名前は、ゲームの名前にしない。"""
+    assert nodes.parse_status({"busy": True, "reason": "gaming", **body}) == {"busy": True, "reason": "gaming", **want}
 
 
 def test_probe_still_reads_node_agent_shape(fresh_nodes):

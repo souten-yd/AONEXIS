@@ -70,7 +70,7 @@ def _since(node: dict[str, Any], state: str) -> int | None:
     else:
         last = log[-1] if log and isinstance(log[-1], dict) else {}          # 電源の記録は、この AONEXIS が再起動しても残る
         known = last.get("at") if last.get("what") == "sleep" and state == "asleep" or last.get("what") in ("wake", "up") and state in ("ready", "working") else None
-        at = kept.turned_at or known
+        at = state == "gaming" and kept.busy_since or kept.turned_at or known
     return int(at) if at else None
 
 
@@ -132,11 +132,18 @@ def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
     loaded = view["model_info"] if isinstance(view["model_info"], list) else [{"id": one} for one in view["loaded"] or []]
     return {"id": node["id"], "name": node["name"], "here": False, "role": "standby" if standby else "gaming" if nodes.games(node) else "node",
             "kind": "mac" if node["kind"] == "mac" else "linux", "state": state, "since": _since(node, state), "reason": reason, "can_wake": nodes.can_wake(view["power"]),
-            "gpu": _gpu(view["gpu"]) if up else None, "cpu": None, "memory": None,           # CPU と RAM は、相手の答えに無い
+            "gpu": _gpu(view["gpu"]) if up else None, **_system(kept.system if up else None),
             "models": _models([{"loaded": nodes.has_loaded(node, str(row.get("id") or "")), **row} for row in loaded if isinstance(row, dict)]) if up else [],
             "slots": {"total": view["slots_total"], "busy": view["slots_busy"] if up else 0},
-            "uses": [theirs(node, one) for one in told] if up else [], "game": None,          # どのゲームかは、相手が言わない
+            "uses": [theirs(node, one) for one in told] if up else [], "game": kept.game if state == "gaming" else None,
             "seen_at": rounded(kept.answered_at, SEEN_STEP_S) if kept.answered_at else None}
+
+
+def _system(said: dict[str, Any] | None) -> dict[str, Any]:
+    """相手の AONEXIS が言った CPU とメモリ。古い版の AONEXIS と、代理だけの機械は言わないので null。"""
+    said = said or {}
+    used, total = said.get("memory_used_mb"), said.get("memory_total_mb")
+    return {"cpu": rounded(said.get("cpu_percent")), "memory": {"used_mb": rounded(used, MEMORY_STEP_MB), "total_mb": int(total)} if total and used is not None else None}
 
 
 def brief(node: dict[str, Any]) -> dict[str, Any]:
@@ -147,8 +154,18 @@ def brief(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def others() -> list[dict[str, Any]]:
-    """登録した、ほかの機械（この機械の中の実行環境と、クラウドの GPU は機械に数えない）。"""
-    return [node for node in nodes.list_nodes() if not node.get("provider") and not nodes.on_this_machine(node)]
+    """登録した、ほかの機械を、控え → ふつう → ゲームの順で（この機械の中の実行環境と、クラウドの GPU は機械に数えない）。"""
+    from app.standby import role
+
+    mirror = _mirror(role.load())
+    rows = [node for node in nodes.list_nodes() if not node.get("provider") and not nodes.on_this_machine(node)]
+    return sorted(rows, key=lambda node: 0 if node["id"] == mirror else 2 if nodes.games(node) else 1)
+
+
+def _mirror(held: dict[str, Any]) -> str:
+    """控えの機械の id（無ければ空）。"""
+    peer = held["peer"] or {}
+    return str(peer.get("node") or "") if peer.get("state") == "approved" else ""
 
 
 def _standby(rows: list[dict[str, Any]], held: dict[str, Any]) -> dict[str, Any] | None:
@@ -175,6 +192,6 @@ def collect(uses: list[str]) -> dict[str, Any]:
     from app.standby import role
 
     held = role.load()
-    mirror = str((held["peer"] or {}).get("node") or "") if (held["peer"] or {}).get("state") == "approved" else ""
+    mirror = _mirror(held)
     rows = [_here(uses, standby=held["role"] == "standby"), *(_there(node, standby=node["id"] == mirror) for node in others())]
     return {"items": rows, "standby": _standby(rows, held)}

@@ -108,6 +108,16 @@ def _inside_nodes(known: set[str]) -> list[dict]:
     return list(out.values())
 
 
+def system_section() -> dict:
+    """CPU とメモリ。監視が覚えている標本だけを読む（測り直さない。無ければ null）。cpu は 5 きざみ。"""
+    from app.monitoring.collector import collector
+
+    latest = collector.latest or {}
+    memory = latest.get("memory") or {}
+    cpu, used, total = _num((latest.get("cpu") or {}).get("percent")), _num(memory.get("used")), _num(memory.get("total"))
+    return {"cpu_percent": round(cpu / 5) * 5 if cpu is not None else None, "memory_used_mb": int(used // MB) if used is not None else None, "memory_total_mb": int(total // MB) if total else None}
+
+
 def slots_section(items: list[dict]) -> dict:
     """空き枠（total・in_use）。数え方は /models の枠の見積り（parallel_slots）とスケジューラの実行中の数を使い回す。"""
     from app.models_mgmt import local_llm, nodes, parallel_slots
@@ -330,7 +340,7 @@ def build(usage: dict | None = None) -> dict:
                  "version": _app_version(), "roles": sorted(set(kinds) | {"chat"}),
                  "games": get_config().guard.enabled},        # ゲームをする機械（番人が入）。Add-on の頼みでは起こさない（addons/wants.py）
         "busy": False, "reason": None,        # フルの AONEXIS は代理のように使わせない状態（ゲーム中など）を持たない
-        "gpu": gpu_section(),
+        "gpu": gpu_section(), "system": system_section(),
         "server": {"state": "running", "loaded": loaded, "available": sorted(m["id"] for m in models), "slots": slots_section(models)},
         "models": models,
         "inflight": fg + bg,
