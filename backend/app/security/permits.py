@@ -1,6 +1,7 @@
 """ほかの機械へ出す許可（6 桁の番号を見くらべて、頼まれた側の人が許可する）。Add-on の貸し出し（addons/lending.py）と控え（standby）が使う。
 
-記録は 0600 の JSON 1 つ。秘密の値は頼んだ相手に 1 回だけ返し、こちらはハッシュだけを持つ。待ちの行は 10 分で消え、同時に 5 件まで。
+記録は 0600 の JSON 1 つ。秘密の値は頼んだ相手に 1 回だけ返し、こちらはハッシュだけを持つ。待ちの行は 10 分で消え、鍵ごとに 1 件・全部で 5 件まで
+（1 つの鍵の頼みが、ほかの機械の頼みの場所を取らない）。
 番号を先に見せて、相手に入れてもらうとき（link/offer.py）は grant で許可済みの行を作る。trial_until を持つ行は、その時刻までの仮の許可。
 """
 from __future__ import annotations
@@ -47,16 +48,19 @@ class Permits:
         secret = secrets.token_urlsafe(32)
         return {"id": uuid.uuid4().hex, "name": name, "instance_id": instance_id, "secret_hash": digest(secret), "created_at": time.time(), **more}, secret
 
-    def ask(self, name: str, instance_id: str, **more: Any) -> tuple[dict[str, Any], str]:
-        """頼みを待ちの行にする。(行, 秘密の値) を返す。同じ機械の前の待ちは置き換える。"""
+    def ask(self, name: str, instance_id: str, *, key: str, **more: Any) -> tuple[dict[str, Any], str]:
+        """頼みを待ちの行にする。(行, 秘密の値) を返す。key は頼みに使ったゲートウェイの鍵。
+        同じ鍵の同じ機械の前の待ちは置き換える。同じ鍵でも名乗る機械が違えば、前の待ちが片づくまで断る。"""
+        by = digest(key)
         with self.lock:
-            rows = [row for row in self.rows() if row["state"] == "approved" or row["instance_id"] != instance_id]
-            codes = {row["code"] for row in rows if row["state"] == "pending"}
-            if len(codes) >= MAX_PENDING:
+            rows = [row for row in self.rows() if row["state"] == "approved" or (row["instance_id"], row.get("asked_by")) != (instance_id, by)]
+            waiting = [row for row in rows if row["state"] == "pending"]
+            codes = {row["code"] for row in waiting}
+            if len(waiting) >= MAX_PENDING or by in {row.get("asked_by") for row in waiting}:
                 raise TooMany
             while (code := f"{secrets.randbelow(10 ** 6):06d}") in codes:
                 pass
-            row, secret = self._new(name, instance_id, code=code, state="pending", **more)
+            row, secret = self._new(name, instance_id, code=code, state="pending", asked_by=by, **more)
             self.save([*rows, row])
         return row, secret
 

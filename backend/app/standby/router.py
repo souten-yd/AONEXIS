@@ -19,6 +19,7 @@ from app.addons.remote import RemoteError
 from app.audit import service as audit
 from app.database import SessionLocal
 from app.models import User
+from app.news.hub_main import bearer_of
 from app.security.deps import get_current_user, require_permission
 from app.standby import facts, incoming, leftover, link, manifest, peer, role, snapshot, swap
 from app.standby.snapshot import BLOCK, Changed
@@ -55,7 +56,7 @@ class BlocksBody(Strict):
 @router.post("/ask", status_code=201)
 async def ask(request: Request) -> dict[str, Any]:
     body = BorrowerRequest.model_validate_json(await _read(request, 16 * 1024))
-    return await asyncio.to_thread(peer.ask, body.name, body.instance_id)
+    return await asyncio.to_thread(peer.ask, body.name, body.instance_id, bearer_of(request))
 
 
 @router.get("/who")

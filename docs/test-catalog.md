@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 626 ファイル、7949 テスト（目的の未記入 7 ファイル）
+- backend: 626 ファイル、7950 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -335,6 +335,7 @@
 - `test_nothing_is_lent_before_the_administrator_compares_the_number`
 - `test_a_wrong_or_missing_secret_is_refused_everywhere`
 - `test_pending_requests_are_few_and_short_lived`
+- `test_one_key_holds_only_one_waiting_request` — 1 つの鍵が名前を変えて何度頼んでも、待ちは 1 件。ほかの機械の頼みは届き、ほかの鍵の待ちを消すこともできない。
 - `test_the_same_machine_connecting_again_replaces_its_old_permission`
 - `test_only_lent_addons_can_be_seen_and_used`
 - `test_the_page_needs_the_administrator`
@@ -13296,7 +13297,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 899・試験 8789・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 899・試験 8790・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 468 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

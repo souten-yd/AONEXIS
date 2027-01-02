@@ -40,11 +40,11 @@ def audit_as(action: str, row: dict[str, Any], **metadata: Any) -> None:
 
 
 # ---- 許可
-def ask(name: str, instance_id: str) -> dict[str, Any]:
+def ask(name: str, instance_id: str, key: str = "") -> dict[str, Any]:
     try:
-        row, secret = permits.ask(name, instance_id)
+        row, secret = permits.ask(name, instance_id, key=key)
     except TooMany:
-        raise StandbyError(429, "too_many_pending", "許可を待っている頼みが多すぎます。控えの画面で片づけてください") from None
+        raise StandbyError(429, "too_many_pending", "許可を待っている頼みが、もうあります。控えの画面で片づけてから、頼み直してください") from None
     audit_as("standby.request", row)
     from app.alerts.events import notify_event
 
