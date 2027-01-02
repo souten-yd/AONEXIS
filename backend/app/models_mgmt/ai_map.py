@@ -26,6 +26,7 @@ FACES = {"aitasks": "AI の使い方 › 入り切り", "usage": "AI の使い�
          "cloud": "AI を動かす場所 › クラウドの AI", "news": "ニュースと Noesis", "extensions": "機能と拡張 › 拡張機能"}
 CLI_NAMES = {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}
 THINK = {"off": "考えない", "low": "低", "medium": "中", "high": "高", "xhigh": "最高", "minimal": "最小", "max": "最大"}
+TIERS = {"explore": "調べる", "implement": "実装", "review": "評価", "hard": "難所", "prove": "証明"}          # 組み込みの役の呼び名（LeaderTimeline.tsx の TIER_LABEL と同じ）
 ENGINES = {"haas": "Haas（日本語）", "haas-v15": "Haas v1.5（日本語）", "parakeet-en": "Parakeet（英語）", "auto-ja-en": "日英を自動で聞き分け", "whisper": "Whisper",
            "supertonic-3": "Supertonic 3", "irodori-mf": "Irodori（GPU）", "irodori-cpu": "Irodori（CPU）"}
 
@@ -82,12 +83,24 @@ class _Look:
         self.tasks = llm_tasks.view()
         self.clouds = {one["id"]: one for one in cloud.status()["providers"]}
         self.runpod, self.runpod_stop, self.zen = runpod.settings(), runpod.block_reason(), zen.configured()
-        self.machines = {LOCAL_ID: {"id": LOCAL_ID, "name": machines.name_here(), "type": "machine", "state": "ready", "note": "", "can_wake": False}}
+        parts = machines.roles()
+        self.machines = {LOCAL_ID: {"id": LOCAL_ID, "name": machines.name_here(), "type": "machine", "role": parts[LOCAL_ID], "state": "ready", "note": "", "can_wake": False}}
+        self.playing: set[str] = set()            # ゲーム・配信で空けている機械。終われば戻るので、困りごとに数えない
         for node in machines.others():
             said = machines.brief(node)
-            self.machines[node["id"]] = {"id": node["id"], "name": node["name"], "type": "machine", "can_wake": said["can_wake"], "note": said["reason"],
+            if said["state"] == "gaming":
+                self.playing.add(node["id"])
+            self.machines[node["id"]] = {"id": node["id"], "name": node["name"], "type": "machine", "role": parts.get(node["id"], "node"), "can_wake": said["can_wake"], "note": said["reason"],
                                          "state": {"ready": "ready", "working": "ready", "asleep": "asleep", "waking": "asleep", "off": "off"}.get(said["state"], "unreachable")}
-        self.used: set[str] = set()
+        self.clis: dict[str, bool] = {}
+
+    def has_cli(self, cli: str) -> bool:
+        """この CLI が入っているか（OpenCode は確かめるたびに版を聞くプロセスを起こすので、1 回の表で 1 度だけ）。"""
+        from app.commander import accounts
+
+        if cli not in self.clis:
+            self.clis[cli] = cli in accounts.CLIS and accounts.is_installed(accounts.CLIS[cli])
+        return self.clis[cli]
 
     # ---- 名前
 
@@ -102,6 +115,19 @@ class _Look:
 
     def machine(self, ident: str) -> str:
         return self.machines.get(ident, {}).get("name") or "選んだ機械"
+
+    def trouble(self, ident: str) -> str:
+        """使えない機械の、困りごとの種類（ゲーム中は空）。"""
+        return "" if ident in self.playing else "asleep" if self.machines.get(ident, {}).get("state") == "asleep" else "unreachable"
+
+    def only_playing(self, model: str | None) -> bool:
+        """このモデルを持つ機械が、どれもゲーム中か。"""
+        holders = [node["id"] for node in nodes.nodes_serving(str(model or "").removeprefix("controldeck/"))]
+        return bool(holders) and self.playing.issuperset(holders)
+
+    def because(self, ident: str) -> str:
+        why = str(self.machines[ident]["note"]).removesuffix("です") if ident in self.playing else ""
+        return f"{self.machine(ident)} が{why}なので" if why else f"{self.machine(ident)} が使えないので"
 
     def place_of(self, node: dict[str, Any]) -> str:
         return "runpod" if node.get("provider") else LOCAL_ID if nodes.on_this_machine(node) else node["id"]
@@ -152,12 +178,15 @@ class _Look:
             return aim
         who, state = self.machine(first["id"]), self.machines.get(first["id"], {})
         said = f"{who}：{state.get('note') or '使えません'}"
-        trouble = "asleep" if state.get("state") == "asleep" else "unreachable"
+        trouble, held = self.trouble(first["id"]), placed["chain"][0]["model"]
+        if first["id"] in self.playing and held and first.get("models") and held not in first["models"]:          # ゲームが終わっても使えない
+            trouble, said = "no_model", f"{who} に、選んだモデルがありません"
         if state.get("state") == "ready":                 # 機械は起きているが、選んだモデルを持っていない・時間などの条件に合わない
             trouble, said = ("", "") if placed["chain"][0]["when"] else ("no_model", f"{who} に、選んだモデルがありません")
         if placed["last"] in ("wait", "refuse"):
-            return Aim(None, first["id"], "使えるようになるまで待ちます" if placed["last"] == "wait" else "使えない間は断ります", False, trouble or "other", said or f"{who} を使えません")
-        aim.reason = f"{who} が使えないので、この機械で動きます" if trouble else aim.reason
+            then, playing = "使えるようになるまで待ちます" if placed["last"] == "wait" else "使えない間は断ります", first["id"] in self.playing
+            return Aim(None, first["id"], f"{said}。{then}" if playing else then, False, trouble or ("" if playing else "other"), said or f"{who} を使えません")
+        aim.reason = f"{self.because(first['id'])}、この機械で動きます" if said else aim.reason
         if not aim.kind:
             aim.kind, aim.said = trouble, said
         return aim
@@ -170,7 +199,7 @@ class _Look:
         if first is not None and first["id"] != node["id"]:
             who, state = self.machine(first["id"]), self.machines.get(first["id"], {})
             if state.get("state") != "ready":
-                aim.reason, aim.kind = f"{who} が使えないので、次の候補です", "asleep" if state.get("state") == "asleep" else "unreachable"
+                aim.reason, aim.kind = f"{self.because(first['id'])}、次の候補です", self.trouble(first["id"])
                 aim.said = f"{who}：{state.get('note') or '使えません'}"
         if nodes.is_available(node):
             return aim
@@ -178,12 +207,12 @@ class _Look:
         if nodes.is_wakeable(node) and node_wake.wakes_on_use(node):          # 起こして使うのが決まりの動き。困ってはいない
             aim.reason = f"{who} は眠っています。頼むと起こして使います"
             return aim
-        kind, said = "asleep" if state.get("state") == "asleep" else "unreachable", f"{who}：{state.get('note') or '使えません'}"
+        kind, said = self.trouble(node["id"]), f"{who}：{state.get('note') or '使えません'}"
         stand = node_router.standing(asked, usage)
         if stand is not None:
             here = self._here(str(stand.get("alias") or AUTO))
-            return Aim(here.model, LOCAL_ID, f"{who} が使えないので、この機械が代わりに答えます", True, kind, said, here.details)
-        return Aim(None, place, f"{who} が使えないので、答えられません", False, kind, said)
+            return Aim(here.model, LOCAL_ID, f"{self.because(node['id'])}、この機械が代わりに答えます", True, kind, said, here.details)
+        return Aim(None, place, f"{self.because(node['id'])}、答えられません", False, kind, said)
 
     def _here(self, name: str) -> Aim:
         """この機械で動くとき。"""
@@ -228,7 +257,7 @@ class _Look:
         warn = {"kind": "off", "text": off.partition("（")[0]} if off else None if follows else aim.warn()          # 従っている行の困りごとは、従う先の行に 1 回だけ出す
         outside = bool(caller_tier.outside_model(named.removeprefix("controldeck/"))) if named else False
         return _row(ident, label, to or edit("placement", f"[data-usage-row='{usage.partition(':')[0]}']"), **{
-            "enabled": not off if switch else None, "mode": "fixed" if named or own else AUTO, "inherit": follows, "chosen": chosen, "now": aim.now(), "fallback": self._next(chain, placed["last"], aim),
+            "enabled": not off if switch else None, "mode": "fixed" if named or own else AUTO, "inherit": follows, "chosen": chosen, "now": aim.now(), "fallback": self._next(chain, placed["last"], aim) or self._helpers(named, usage, aim),
             "details": aim.details, "outside": "always" if outside else self.may_leave(caller), "limit": self.limit(aim.place), "warn": warn, **more})
 
     def _next(self, chain: list[dict[str, Any]], last: str, aim: Aim) -> list[dict[str, Any]]:
@@ -247,6 +276,15 @@ class _Look:
         if last in (AUTO, "local") and aim.place not in (None, LOCAL_ID) and aim.place in self.machines:
             out.append({"model": (self.auto or {}).get("name") or None, "place": LOCAL_ID, "usable": self.auto is not None and (self.auto.get("alias") in self.local)})
         return out
+
+    def _helpers(self, named: str, usage: str, aim: Aim) -> list[dict[str, Any]]:
+        """「自動」がこの機械で動くとき、埋まっていたら回る先（auto_spread）。"""
+        from app.models_mgmt import auto_spread
+
+        if named or aim.place != LOCAL_ID or not aim.usable:
+            return []
+        rows = [(node["id"], model, nodes.state(node["id"]).healthy is not None) for node, model in auto_spread.helpers(AUTO, usage)]          # まだ一度も確かめていない機械は、分からない
+        return [{"model": self.name(model) if sure else None, "place": ident, "usable": model is not None if sure else None} for ident, model, sure in rows]
 
     def may_leave(self, caller: str) -> str:
         from app.models_mgmt import cloud
@@ -274,7 +312,7 @@ class _Look:
         if self.zen or "zen" in seen:
             out.append(_place("zen", "OpenCode Zen", "cloud", "ready" if self.zen else "no_key", "" if self.zen else "鍵がありません"))
         for cli, name in CLI_NAMES.items():
-            installed = accounts.is_installed(accounts.CLIS[cli])
+            installed = self.has_cli(cli)
             if installed or cli in seen:
                 ready = any(accounts.can_open(cli, one) for one in _accounts(cli)) if installed else False
                 out.append(_place(cli, name, "cli", "ready" if ready else "login" if installed else "off", "" if ready else "ログインが要ります" if installed else "入っていません"))
@@ -285,7 +323,7 @@ class _Look:
 
 
 def _place(ident: str, name: str, kind: str, state: str, note: str) -> dict[str, Any]:
-    return {"id": ident, "name": name, "type": kind, "state": state, "note": note, "can_wake": False}
+    return {"id": ident, "name": name, "type": kind, "role": None, "state": state, "note": note, "can_wake": False}
 
 
 def _accounts(cli: str) -> list[str]:
@@ -321,9 +359,9 @@ def _talk(look: _Look) -> list[dict[str, Any]]:
     from app.commander import accounts
 
     rows = [look.line("assistant", "AI アシスタントの会話", "assistant", caller="assistant"), _titles(look), _eyes(look), *_speech(look)]
-    if accounts.is_installed(accounts.CLIS["opencode"]):
+    if look.has_cli("opencode"):
         rows.append(_opencode(look))
-    return rows + [_cli(look, cli) for cli in ("claude", "codex", "gemini") if accounts.is_installed(accounts.CLIS[cli])]
+    return rows + [_cli(look, cli) for cli in ("claude", "codex", "gemini") if look.has_cli(cli)]
 
 
 def _titles(look: _Look) -> dict[str, Any]:
@@ -387,7 +425,7 @@ def _opencode(look: _Look) -> dict[str, Any]:
                       warn=helper["warn"] if helper["enabled"] is False else None)
     if child["mode"] == "model" and child["fallback"]:
         helper.update(mode="fixed", chosen={"model": look.name(settings.get("child_model")), "place": look.aim(settings.get("child_model"), "subagent", "opencode").place},
-                      warn={"kind": "other", "text": child["reason"]})
+                      warn=None if look.only_playing(settings.get("child_model")) else {"kind": "other", "text": child["reason"]})
     if child["mode"] == AUTO:
         helper["mode"] = AUTO
     if child["reason"] and helper["now"]:
@@ -422,12 +460,12 @@ def _hands(look: _Look, ends: list[dict[str, Any]]) -> list[tuple[dict[str, Any]
         if cli == "opencode":
             held = next((one for one in accounts.opencode_connections() if one["name"] == account), None)
             aim = look.aim(model or (held or {}).get("model"), "nexarch", "opencode")
-            if not accounts.is_installed(accounts.CLIS["opencode"]):
+            if not look.has_cli("opencode"):
                 aim = Aim(None, aim.place, "OpenCode が入っていません", False, "other", "OpenCode が入っていません")
         elif accounts.can_open(cli, account):
             aim = Aim(model or None, cli, "" if model else "CLI の既定のモデルです", details=(("アカウント", _account_name(cli, account)),))
         else:
-            installed = cli in accounts.CLIS and accounts.is_installed(accounts.CLIS[cli])
+            installed = look.has_cli(cli)
             said = f"{CLI_NAMES.get(cli, cli)} {'にログインしていません' if installed else 'が入っていません'}"
             aim = Aim(None, cli, said, False, "login" if installed else "other", said)
         out.append((end, aim))
@@ -463,7 +501,7 @@ def _team(look: _Look) -> list[dict[str, Any]]:
     rows = [_hand_row(look, "nexarch:leader", "リーダー", to, [leader], fixed=bool(held), note=note)]
     chosen = bool(settings.default_roles())
     for index, role in enumerate(team_roles.new_team_roles()):
-        rows.append(_hand_row(look, f"nexarch:role:{index}", str(role.get("name") or "担い手"), to, team_roles.chain(role), fixed=chosen, count=int(role.get("count") or 1)))
+        rows.append(_hand_row(look, f"nexarch:role:{index}", TIERS.get(str(role.get("name")), str(role.get("name") or "担い手")), to, team_roles.chain(role), fixed=chosen, count=int(role.get("count") or 1)))
     for kind, label in (("team", "チームを動かす機械"), ("check", "確認のコマンドを動かす機械")):
         how = pick.setting_of(kind)
         names = [one for one in how.machines if one in look.machines]
@@ -474,7 +512,7 @@ def _team(look: _Look) -> list[dict[str, Any]]:
         reason = said or ("眠っています。頼むと起こして使います" if top and top["state"] == "asleep" else "") if fixed else "頼むたびに、空いている機械を選びます"
         rows.append(_row(f"nexarch:{kind}", label, edit("placement", "[data-testid='placement-kinds']"), mode="fixed" if fixed else AUTO, chosen={"model": None, "place": top["id"]} if top else None,
                          now={"model": None, "place": top["id"] if top else None, "reason": reason}, fallback=[{"model": None, "place": one, "usable": look.machines[one]["state"] == "ready"} for one in names[1:]],
-                         warn={"kind": "asleep" if top and top["state"] == "asleep" else "unreachable", "text": said} if said else None))
+                         warn={"kind": look.trouble(top["id"] if top else ""), "text": said} if said and not (top and top["id"] in look.playing) else None))
     whole = look.line("nexarch", "ローカルのモデルが担う役", "nexarch")
     off = llm_tasks.off_reason("nexarch")
     return [*rows[:-2], whole, *rows[-2:]] if not off else [whole, *rows]
@@ -598,7 +636,11 @@ def _make(look: _Look) -> list[dict[str, Any]]:
                         now={"model": None, "place": machine, "reason": "モデルは、この拡張機能の中で選びます"}, details=[where])
         line["enabled"] = on and line["enabled"] is not False
         if on and not line["warn"] and said.get("state") not in ("ready", None) and not said.get("can_wake"):
-            line["warn"] = {"kind": "asleep" if said["state"] == "asleep" else "unreachable", "text": f"{said['name']}：{said['note'] or '使えません'}"}
+            text = f"{said['name']}：{said['note'] or '使えません'}"
+            if machine not in look.playing:
+                line["warn"] = {"kind": look.trouble(machine), "text": text}
+            elif line["now"]:
+                line["now"]["reason"] = f"{text}。終わると使えます"
         if not on:
             line["warn"] = None
         rows.append(line)
