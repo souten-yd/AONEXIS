@@ -26,6 +26,7 @@ import uuid
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, quote, urlsplit
 
 import pytest
@@ -672,6 +673,24 @@ def test_sleeping_machine_is_woken_and_used(world, monkeypatch):
     sent = _wakes(world, monkeypatch)
     done = world.tool(prompt="a")
     assert done["output"]["ok"] is True and len(sent) == 1 and "起こしています" in done["seen"]
+
+
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_machine_that_fell_asleep_just_now_is_woken(world, monkeypatch, gone):
+    """目的: 眠った直後（健康確認がまだ「起きている」と覚えている間）に頼んでも、起こして続けること。機械が動いていて返事だけが悪いなら、起こす合図を送らないこと。
+    評価: 健康の覚えを起きているままにして頼み、合図の数を見る。対象: remote.rouse。根拠: 眠った 8 秒後に頼むと、起こさずに約 3 分待って失敗した（2027-01-02 の通しの試し）。"""
+    from app.addons import remote
+    from app.models_mgmt import nodes
+
+    world.borrow(power=WAKE)
+    world.sleep()
+    state = nodes.state("pc")
+    state.healthy, state.fails = True, 0
+    sent = _wakes(world, monkeypatch)
+    said = []
+    monkeypatch.setattr(nodes, "machine_alive", AsyncMock(return_value=not gone))        # 偽の機械は、寝ていても TCP だけは受ける
+    world.call(remote.rouse, nodes.get("pc"), "応答がありません", said.append)
+    assert (len(sent), said) == ((1, ["起こしています"]) if gone else (0, []))
 
 
 def test_machine_that_cannot_wake_gives_the_reason(world, monkeypatch):

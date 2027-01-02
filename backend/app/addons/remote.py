@@ -44,6 +44,7 @@ HEALTH_TIMEOUT_S = 10.0        # 様子の確認で、ほかの Add-on の確認
 CATALOG_TTL_S = 10.0           # 様子の確認（Add-on ごとに 15 秒おき）を、機械ごとに 1 回の問い合わせへまとめる
 WAITING_S, LAPSED_S = 3.0, 30.0        # 許可を待っている間・番号の期限が過ぎた後に、相手へ聞き直す間
 WAITING_ASK_S = 4.0            # その 1 回にかけてよい長さ
+ALIVE_S = 1.5                  # 機械そのものが動いているかを見る長さ（寝ている機械をつなぐ時間切れまで待たない）
 WAITING_LOOK_S = 0.5           # 読む口がその答えを待つ長さ（遅い相手の答えは、次に読んだときに効く）
 JSON_LIMIT = 8 * 1024 * 1024
 MAX_SCHEMAS = 256
@@ -411,11 +412,12 @@ async def lender(machine: str) -> dict:
 
 async def rouse(node: dict, reason: str, say: Callable[[str], None]) -> None:
     """応答しない機械を、寝ていれば起こす。使用中・起こせないなら理由を上げる。"""
-    await nodes.probe(node)
+    probed = await nodes.probe(node)
     state = nodes.state(node["id"])
     if state.busy:
         raise busy_error(node["name"], state.busy_reason)
-    if not state.healthy:
+    # healthy は 2 回続けて失敗するまで変わらない。眠った直後の機械を「起きている」と読むと、起こさずに待ち続ける
+    if not state.healthy or not probed.get("ok") and not await nodes.machine_alive(node, ALIVE_S):
         if not nodes.can_wake(nodes.normalize_power(None, node.get("power"))):
             raise RemoteError("lender_unreachable", f"{reason}。寝ているなら起こしてください（この機械から起こす設定はありません）", 503)
         if node_wake.backing_off(node["id"]):
