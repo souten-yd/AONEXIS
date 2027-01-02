@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 631 ファイル、8016 テスト（目的の未記入 7 ファイル）
-- E2E: 274 spec、843 テスト
+- E2E: 274 spec、844 テスト
 
 ## backend（backend/tests）
 
@@ -13236,6 +13236,7 @@
 目的: 目的: - 携帯幅で、左から右へのフリックでメニューが開き、右から左で閉じる。設定 → 操作性で切ると働かない。 縦のスクロール・横にスクロールできる所（設定のカテゴリの並び）で始めた指では開かない。 - 題名を押すと本文の先頭へ戻る。 - ホームのグラフ: 受け取りが途切れたら（画面を閉じていた間）、サーバーの履歴を読み直して埋める。 v0.98 の後: 真ん中からゆっくり引いても指に付いて開く。左右の端の指は iPhone の「戻る」「進む」にさせない。 根拠: 2026-11-20 利用者「左から右へフリックでメニューを出し、右から左で閉じたい。オンオフは設定で」 v0.98 の後「Claude は真ん中から右へ引いても出る。いまは左端からだと戻る、右端からだと進むになる」 「ブラウザを閉じてまた開くと、閉じていた間のグラフが更新されない」。
 
 - flick opens and closes the menu, and can be turned off
+- the menu follows the finger and settles without a jump
 - tapping the title scrolls back to the top
 - home graph reloads server history after the stream was interrupted
 
@@ -13396,7 +13397,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 905・試験 8859・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 410）
+- 試験ファイル 905・試験 8860・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 481 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

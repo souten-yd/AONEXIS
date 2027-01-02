@@ -737,7 +737,7 @@ function NavDrawer({ open, peek = false, onClose, children }: { open: boolean; p
         aria-hidden
         data-nav-backdrop
         onClick={onClose}
-        className={`absolute inset-0 bg-black/45 backdrop-blur-[2px] transition-opacity duration-200 motion-reduce:transition-none ${shown ? "opacity-100" : "opacity-0"}`}
+        className={`absolute inset-0 bg-black/45 transition-opacity duration-200 motion-reduce:transition-none ${shown ? "opacity-100" : "opacity-0"}`}
       />
       <div
         ref={panelRef}
@@ -767,7 +767,7 @@ function NavDrawer({ open, peek = false, onClose, children }: { open: boolean; p
           touchRef.current = null;
           setDragX(0);
         }}
-        style={shown && dragX ? { transform: `translateX(${dragX}px)`, transition: "none" } : undefined}
+        style={shown && dragX ? { translate: `${dragX}px`, transition: "none" } : undefined}
         className={`absolute inset-y-0 left-0 w-[min(19rem,calc(100vw-3rem))] touch-pan-y border-r border-zinc-200/80 bg-zinc-50 shadow-2xl transition-transform duration-200 ease-out motion-reduce:transition-none dark:border-zinc-800 dark:bg-zinc-900 ${
           shown ? "translate-x-0" : "-translate-x-full"
         }`}

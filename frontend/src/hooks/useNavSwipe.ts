@@ -92,14 +92,15 @@ export function useNavSwipe({ enabled, open, onOpen, onClose, onPeek }: {
       done?.();
     };
 
-    /** 指の位置に合わせてドロワーを置く。dx はドロワーが開いている量（0..幅）で表す */
+    /** 指の位置に合わせてドロワーを置く。dx はドロワーが開いている量（0..幅）で表す。
+     *  動かすのは translate（閉じた位置の class と同じ物）。transform で動かすと、class の -100% に足されて画面の外のままになる */
     const place = (shownPx: number) => {
       const panel = panelEl();
       if (!panel) return;
       const width = panel.offsetWidth || 1;
       const shown = Math.max(0, Math.min(width, shownPx));
       panel.style.transition = "none";
-      panel.style.transform = `translateX(${shown - width}px)`;
+      panel.style.translate = `${shown - width}px`;
       const backdrop = backdropEl();
       if (backdrop) {
         backdrop.style.transition = "none";
@@ -111,11 +112,11 @@ export function useNavSwipe({ enabled, open, onOpen, onClose, onPeek }: {
       const panel = panelEl();
       const backdrop = backdropEl();
       for (const el of [panel, backdrop]) if (el) el.style.transition = "";
-      if (panel) panel.style.transform = toOpen ? "translateX(0)" : "translateX(-100%)";
+      if (panel) panel.style.translate = toOpen ? "0px" : "-100%";
       if (backdrop) backdrop.style.opacity = toOpen ? "1" : "0";
       flushSettle();
       settleDone = () => {
-        for (const el of [panelEl(), backdropEl()]) if (el) { el.style.transform = ""; el.style.opacity = ""; el.style.transition = ""; }
+        for (const el of [panelEl(), backdropEl()]) if (el) { el.style.translate = ""; el.style.opacity = ""; el.style.transition = ""; }
         done?.();
       };
       settleTimer = window.setTimeout(flushSettle, SETTLE_MS);
