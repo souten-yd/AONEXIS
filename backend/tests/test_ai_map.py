@@ -321,10 +321,10 @@ def test_no_secrets_and_only_admins(world, monkeypatch, tmp_path, client, admin_
     assert {"label": "アカウント", "value": "既定・仕事用・アカウント 3"} in _all(json.loads(text))["cli:claude"]["details"]
     with SessionLocal() as db:
         role = db.scalars(select(Role).where(Role.name == "viewer")).one()
-        db.add(User(username="map-viewer", password_hash=hash_password("viewer-pass-9988"), role_id=role.id))
+        db.add(User(username="ai-map-viewer", password_hash=hash_password("viewer-pass-9988"), role_id=role.id))
         db.commit()
     other = TestClient(client.app)
-    assert other.post("/api/v1/auth/login", json={"username": "map-viewer", "password": "viewer-pass-9988"}, headers={"X-Requested-With": "ControlDeck"}).status_code == 200
+    assert other.post("/api/v1/auth/login", json={"username": "ai-map-viewer", "password": "viewer-pass-9988"}, headers={"X-Requested-With": "ControlDeck"}).status_code == 200
     assert other.get("/api/v1/models/ai-map").status_code == 403
 
 
