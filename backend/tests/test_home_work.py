@@ -9,9 +9,12 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import threading
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -262,3 +265,58 @@ def test_finished_work_reaches_back_a_day_only_when_idle(me):
     assert [item["title"] for item in _items(me)] == [f"終わり {index}" for index in range(6)]
     _job("model.download", me, "いま")
     assert [item["title"] for item in _items(me)] == ["いま", "終わり 0", "終わり 1", "終わり 2"]
+
+
+def test_hung_disk_is_left_alone(me, tmp_path, monkeypatch):
+    """外付けが固まり、フォルダの確認も返らないとき: 要約は返り、枝は null。同じディスクの 2 つ目の場所や次の要約では触らない（スレッドは 1 本のまま）。別の場所は読める。
+    固まった場所が多くても、残るスレッドは上限まで。戻れば、休みの後にまた読む。"""
+    gate, touched, real = threading.Event(), [], Path.is_dir
+
+    def is_dir(self, **kwargs):
+        if str(self).startswith("/Volumes/hung"):
+            touched.append(str(self))
+            gate.wait(20)
+            return False
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+    monkeypatch.setattr(branches, "BUDGET_S", .3)
+    try:
+        began = time.monotonic()
+        assert branches.Reader().of("/Volumes/hung/app") is None and time.monotonic() - began < 1
+        assert branches.Reader().of("/Volumes/hung/app") is None and branches.Reader().of("/Volumes/hung/other") is None
+        assert touched == ["/Volumes/hung/app"]
+        monkeypatch.setattr(branches, "BUDGET_S", 5.0)
+        repo = _repo(tmp_path / "r")
+        assert branches.Reader().of(str(repo))["name"] == "feat/x"
+        monkeypatch.setattr(branches, "BUDGET_S", .05)
+        for index in range(branches.MAX_STUCK + 3):
+            branches.Reader().of(f"/Volumes/hung{index}/app")
+        assert len(touched) == branches.MAX_STUCK
+    finally:
+        gate.set()
+
+
+def test_git_time_is_shared_by_the_calls(tmp_path, monkeypatch):
+    """git の時間切れは、1 回ごとに満額ではなく、残りの時間を渡す（遅い git が 3 回続いても、決めた時間で終わる）。"""
+    given = []
+
+    def read(cwd, *args, timeout):
+        given.append(timeout)
+        time.sleep(.2)
+        return "# branch.head x\n" if args[0] == "status" else str(tmp_path / ".git")
+
+    monkeypatch.setattr(team_git, "read", read)
+    monkeypatch.setattr(branches, "WORK_S", .5)
+    branches.Reader().of(str(tmp_path), "main")
+    assert given == sorted(given, reverse=True) and given[0] <= .5 and given[-1] <= .15
+
+
+def test_reading_git_does_not_write_the_users_index(tmp_path):
+    """git status は、見るついでに .git/index を書き直す。ホームが読んでも、利用者の索引は 1 バイトも・更新時刻も変わらない。"""
+    repo = _repo(tmp_path / "r")
+    index, later = repo / ".git" / "index", time.time() + 5
+    os.utime(repo / "a.txt", (later, later))
+    before = (index.read_bytes(), index.stat().st_mtime_ns, index.stat().st_ino)
+    assert branches.Reader().of(str(repo))["changes"] == 1
+    assert (index.read_bytes(), index.stat().st_mtime_ns, index.stat().st_ino) == before

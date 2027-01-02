@@ -8,11 +8,13 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -100,15 +102,15 @@ def test_every_group_is_built_and_counts_warnings(world):
 
 
 def test_auto_goes_where_the_gateway_would_send_it(world, monkeypatch):
-    """「自動」は、いま選ばれるモデルの名前・文脈・並列まで出す。行き先は本番の選び方（node_router.destination）の答えで、用途を渡して聞く。"""
+    """「自動」は、いま選ばれるモデルの名前・文脈・並列まで出す。行き先は本番の選び方（node_router.look）の答えで、用途を渡して聞く。"""
     talk = _rows()["assistant"]
     assert (talk["mode"], talk["chosen"], talk["now"]["model"], talk["now"]["place"]) == ("auto", None, "m-here", "local")
     assert {one["label"]: one["value"] for one in talk["details"]} == {"考えるレベル": "高", "文脈": "131K", "並列": "2"}
     asked = []
     world.up("infer")
-    monkeypatch.setattr(node_router, "destination", lambda model, usage="": asked.append(usage) or ((world.nodes_[0], "m-far") if usage == "assistant" else None))
+    monkeypatch.setattr(node_router, "look", lambda model, usage, **_: asked.append(usage) or (node_router.Outlook(world.nodes_[0], "m-far") if usage == "assistant" else node_router.Outlook(None, "m-here")))
     rows = _rows()
-    assert rows["assistant"]["now"] == {"model": "m-far", "place": "infer", "reason": ""} and rows["workflow"]["now"]["place"] == "local"
+    assert (rows["assistant"]["now"]["model"], rows["assistant"]["now"]["place"], rows["assistant"]["now"]["ok"]) == ("m-far", "infer", True) and rows["workflow"]["now"]["place"] == "local"
     assert {"assistant", "research", "nexarch", "news", "noesis", "workflow", "other"} <= set(asked)
 
 
@@ -117,7 +119,7 @@ def test_sleeping_machine_says_whether_it_wakes_or_is_replaced(world):
     world.place("assistant", "infer", "m-far")
     world.down("infer")
     talk = _rows()["assistant"]
-    assert talk["now"] == {"model": "m-far", "place": "infer", "reason": "推論機 は眠っています。頼むと起こして使います"} and talk["warn"] is None
+    assert talk["now"] == {"model": "m-far", "place": "infer", "reason": "推論機 は眠っています。頼むと起こして使います", "ok": True} and talk["warn"] is None
     assert talk["fallback"] == [{"model": "m-here", "place": "local", "usable": True}] and talk["chosen"] == {"model": "m-far", "place": "infer"}
     world.nodes_[0]["power"] = {**WAKE, "auto_wake": False}
     out = ai_map.collect()
@@ -263,6 +265,11 @@ def test_auto_shows_where_it_spills_over(world, monkeypatch):
     plan = auto_spread.widen({"model": "auto", "messages": [{"role": "user", "content": "x"}]}, None, asked="auto", usage="assistant")
     auto_spread.reset()
     assert (plan[0].id, plan[0].model) == ("game", "m-game")
+    row = _rows()["assistant"]          # 読み込んでいない間は、空いている機械が先に受ける。この機械は、その次
+    assert (row["now"]["place"], row["now"]["model"], row["now"]["ok"], row["warn"]) == ("game", "m-game", True, None) and "ゲーム機 で動きます" in row["now"]["reason"]
+    assert row["fallback"] == [away[0], {"model": "m-here", "place": "local", "usable": True}]
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_: [dict(HERE)])
+    monkeypatch.setattr(gateway, "resolve_instance", lambda *a, **k: dict(HERE))
     world.nodes_[0]["trust"] = "external"
     assert [one["place"] for one in _rows()["assistant"]["fallback"]] == ["game"]
     world.place("assistant", "local", last="local")
@@ -354,6 +361,242 @@ def test_rerank_on_a_machine_that_cannot_be_reached_says_what_happens_instead(wo
     monkeypatch.setattr(nodes, "is_hand", lambda node: True)
     row = _rows()["rerank:chat"]
     assert (row["now"]["place"], row["now"]["model"], row["warn"]) == ("infer", "rr", None)
-    assert row["now"]["reason"] == "推論機が使えない間は、検索の順のまま出します"
+    assert row["now"]["reason"] == "推論機が使えない間は、検索の順のまま出します" and row["now"]["ok"] is None          # まだ一度も確かめていない
+    world.down("infer")
+    assert _rows()["rerank:chat"]["now"]["ok"] is False
     world.up("infer")
-    assert _rows()["rerank:chat"]["now"] == {"model": "rr", "place": "infer", "reason": ""}
+    assert _rows()["rerank:chat"]["now"] == {"model": "rr", "place": "infer", "reason": "", "ok": True}
+
+
+def _sent(model: str, usage: str, background: bool = False) -> str:
+    """ゲートウェイと同じ順（plan_with_wake → widen）で決めた行き先。送らない・起こさない。"""
+    from contextvars import copy_context
+
+    from app.models_mgmt import auto_spread
+
+    async def go() -> str:
+        node_router.mark_background(None, usage)
+        if background:
+            node_router.unattended()
+        try:
+            plan = await node_router.plan_with_wake(model, "chat", False, "", usage=usage, asked=model)
+        except HTTPException as exc:
+            return f"断る {exc.status_code}"
+        plan = auto_spread.widen({"model": model, "messages": [{"role": "user", "content": "x"}]}, plan, asked=model, usage=usage)
+        return "local" if plan is None else plan[0].id
+
+    return copy_context().run(asyncio.run, go())
+
+
+PLACES = {"起きている": "up", "眠っている": "down", "まだ確かめていない": ""}
+
+
+@pytest.mark.parametrize("loaded", [True, False])
+@pytest.mark.parametrize("state", PLACES)
+@pytest.mark.parametrize("usage", ["assistant", "news", "noesis"])
+@pytest.mark.parametrize("last", ["", "auto", "refuse"])
+def test_table_says_the_place_the_gateway_sends_to(world, monkeypatch, usage, state, loaded, last):
+    """割り当て（無し・次へ・断る）× 機械の様子 × この機械が読み込み済みか で、表の「いま使う物」と、本番の順で決めた行き先が同じ。起こせない機械で比べる。"""
+    from app.models_mgmt import auto_spread
+
+    monkeypatch.setattr(nodes, "is_hand", lambda node: True)
+    monkeypatch.setattr(nodes, "fact_of", lambda node, model: {"ctx": 65_536, "tools": True})
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_: [{**HERE, "loaded": loaded}])
+    monkeypatch.setattr(gateway, "resolve_instance", lambda *a, **k: {**HERE, "loaded": loaded})
+    world.nodes_[0]["power"] = {"wake": "none"}
+    if PLACES[state]:
+        getattr(world, PLACES[state])("infer")
+    world.up("game")
+    nodes.state("game").loaded = ["m-game"]
+    if last:
+        world.place(usage, "infer", "m-far", last)
+    auto_spread.reset()
+    now, sent = _rows()[usage]["now"], _sent("auto", usage)
+    auto_spread.reset()
+    assert now["ok"] is False if sent.startswith("断る") else now["place"] == sent, (now, sent)
+    assert not last or state != "まだ確かめていない" or now["ok"] is None and "まだ確かめていません" in now["reason"]
+
+
+def test_work_without_a_person_does_not_wake_or_stand_in(world, monkeypatch):
+    """ニュース・Noesis・予定で始まるワークフローは、眠っている機械を起こさない。名指しのモデルが使えなければ、この機械で代わりに答えず動かない（本番は 503）。
+    人が始めたワークフローは、同じ割り当てで起こして使う。"""
+    for usage in ("news", "noesis", "workflow"):
+        world.place(usage, "infer", "m-far")
+    world.down("infer")
+    rows = _rows()
+    for ident in ("news", "noesis", "workflow:unattended"):
+        assert rows[ident]["now"]["place"] == "local" and "起こさない" in rows[ident]["now"]["reason"] and rows[ident]["warn"]["kind"] == "asleep"
+    assert _sent("auto", "news") == _sent("auto", "workflow", background=True) == "local"
+    assert rows["workflow"]["now"]["place"] == "infer" and "起こして使います" in rows["workflow"]["now"]["reason"]
+    world.placement.clear()
+    world.nodes_[0]["power"] = {"wake": "none"}
+    _news_models(monkeypatch, digest_model="m-far")
+    row = _rows()["news_digest_daily"]
+    assert row["now"]["model"] is None and row["now"]["ok"] is False and "次の回に回します" in row["now"]["reason"] and _sent("m-far", "news") == "断る 503"
+
+
+def _news_models(monkeypatch, **models) -> dict:
+    from app.news import settings as news
+
+    held = news.load()
+    held["llm"].update(models)
+    monkeypatch.setattr(news, "load", lambda: held)
+    return held
+
+
+def test_conditions_are_checked(world, monkeypatch):
+    """「ゲーム中でない」「空きあり」を付けた機械は、合わない間は使わない。困りごとには数えず、理由に条件の名前を書く。ホームが使う destination も同じ答え。"""
+    from app.models_mgmt import machine_ledger
+
+    world.up("infer")
+    world.place("assistant", "infer", "m-far")
+    world.placement["assistant"]["chain"][0]["when"] = ["no_game", "free_slot"]
+    passed = [True]
+    monkeypatch.setattr(machine_ledger, "check", lambda condition, ledger: (passed[0], ""))
+    assert _rows()["assistant"]["now"]["place"] == "infer" and node_router.destination("auto", "assistant")[0]["id"] == "infer"
+    passed[0] = False
+    row = _rows()["assistant"]
+    assert row["now"]["place"] == _sent("auto", "assistant") == "local" and row["warn"] is None and "条件（" in row["now"]["reason"]
+    assert node_router.destination("auto", "assistant") is None
+
+
+def test_noesis_jobs_use_the_models_of_digest_and_gist(world, monkeypatch):
+    """Noesis の仕事は、まとめ用・一言要約用のモデルで動く（hub_jobs）。片方でもクラウドなら、外へ出る行として見せる。引き受けない種類は数えない。"""
+    world.cloud_["egress"]["news"] = True
+    held = _news_models(monkeypatch, digest_model="auto", gist_model=PAID)
+    held["hub"]["jobs"].update(enabled=True, kinds=["summarize_hq", "extract_retry"])
+    row = _rows()["noesis_jobs"]
+    assert (row["now"]["place"], row["outside"]) == ("openrouter", "always") and {one["label"] for one in row["details"]} == {"質の高い要約", "取り出し"}
+    held["hub"]["jobs"]["kinds"] = ["summarize_hq"]
+    row = _rows()["noesis_jobs"]
+    assert row["now"]["place"] == "local" and row["outside"] != "always"
+
+
+def test_paid_agents_that_are_only_for_special_work_are_not_the_next_choice(world, monkeypatch):
+    """特別な能力が要る仕事でだけ呼ぶ担い手（only_if_needed）は、次の候補に出さず、詳しい中身にだけ書く。候補は、仕事を始めるときの列（usable_chain）と同じ。"""
+    from app.commander import team_roles
+
+    monkeypatch.setattr(accounts, "can_open", lambda cli, account: True)
+    monkeypatch.setattr(commander_settings, "default_roles", lambda: None)
+    rows, kept = _rows(), 0
+    for index, role in enumerate(team_roles.new_team_roles()):
+        row, spare = rows[f"nexarch:role:{index}"], [one for one in team_roles.chain(role) if one.get("only_if_needed")]
+        usable = {one["cli"] for one in team_roles.usable_chain(role)}
+        kept += len(spare)
+        for one in spare:
+            assert one["cli"] in usable or one["cli"] not in {item["place"] for item in row["fallback"]}
+            assert any(detail["label"] == "その能力が要るときだけ" for detail in row["details"])
+    assert kept
+
+
+def test_reading_follows_the_model_that_really_reads(world, monkeypatch):
+    """資料の読み取りは、本番が画像に使うモデル（vision.analyze）を出す。表専用のモデルは、表だけと分かる形で添える。"""
+    from app.models_mgmt import ai_gateway
+
+    def target(capability):
+        if capability in gone:
+            raise ai_gateway.AITargetUnavailable("無い")
+        return ai_gateway.AITarget(base_url="", model={"vision.analyze": "m-eye", "vision.table": "m-table"}[capability])
+
+    gone: set[str] = set()
+    monkeypatch.setattr(ai_gateway, "glance", target)
+    row = _rows()["reading"]
+    assert row["now"]["model"] == "m-eye" and {"label": "表の読み取り", "value": "m-table"} in row["details"]
+    gone.add("vision.analyze")
+    assert _rows()["reading"]["now"]["model"] == "m-table" and "表だけ" in _rows()["reading"]["now"]["reason"]
+    gone.add("vision.table")
+    row = _rows()["reading"]
+    assert row["now"]["model"] is None and row["now"]["ok"] is False and row["warn"]["kind"] == "no_model"
+
+
+def test_speech_and_small_models_say_when_they_are_not_installed(world, monkeypatch):
+    """聞き取りは、実際に使うエンジン（控えを含む）を出す。入っていない読み上げ・ニュース用の小さいモデルは、動くと言わない。"""
+    from app.news import cpu_llm
+    from app.speech import irodori, irodori_native, supertonic
+    from app.workflows import asr
+
+    chosen = asr.engine_order
+    monkeypatch.setattr(asr, "engine_order", lambda *a: ["haas"])
+    row = _rows()["asr"]
+    assert row["now"]["ok"] is True and row["now"]["model"] and callable(chosen)
+    monkeypatch.setattr(asr, "engine_order", lambda *a: [])
+    assert _rows()["asr"]["now"]["ok"] is False and _rows()["asr"]["warn"]["kind"] == "no_model"
+    for engine in (supertonic, irodori, irodori_native):
+        monkeypatch.setattr(engine, "ready", lambda: False)
+    monkeypatch.setattr(cpu_llm, "check_ready", lambda: (False, "入っていません"))
+    rows = _rows()
+    for ident in ("tts", "news_prep"):
+        assert (rows[ident]["now"]["model"], rows[ident]["now"]["ok"]) == (None, False), ident
+
+
+def test_rows_that_follow_say_when_the_parent_cannot_run(world):
+    """「会話に従う」行は、従う先が動かせないとき、場所があっても ok: false。困りごとは親の行だけが持つ。"""
+    world.place("opencode", "infer", "m-far", last="refuse")
+    world.nodes_[0]["power"] = {"wake": "none"}
+    world.down("infer")
+    rows = _rows()
+    follow = [row for row in rows.values() if row["mode"] == "inherit" and row["id"].startswith("opencode")]
+    assert follow and all(row["now"]["place"] == "infer" and row["now"]["ok"] is False for row in follow)
+    assert all("ok" in row["now"] for row in rows.values() if row["now"])
+
+
+@pytest.mark.parametrize("broken", ["role", "addon", "labels", "runpod", "machines", "accounts"])
+def test_one_broken_piece_marks_only_itself(world, monkeypatch, broken):
+    """設定の 1 つが壊れていても、残りの行は出る。読めなかった行・まとまり・元の設定には印が付く（黙って消さない）。"""
+    from app.addons import registry
+    from app.home import machines
+    from app.models_mgmt import runpod
+
+    def fail(*_a, **_k):
+        raise ValueError("壊れた")
+
+    good = {"id": "ok", "name": "良い", "enabled": True, "host_capabilities": ["ai.inference"]}
+    monkeypatch.setattr(registry, "list_addons", lambda: [good, *([{"id": "ng", "name": "壊れ", "enabled": True, "host_capabilities": [None, "gpu"]}] if broken == "addon" else [])])
+    target = {"role": (commander_settings, "default_roles"), "labels": (ai_map, "_account_name"), "runpod": (runpod, "settings"), "machines": (machines, "roles"), "accounts": (accounts, "accounts_root")}
+    if broken in target:
+        monkeypatch.setattr(*target[broken], fail)
+    out = ai_map.collect()
+    rows = _all(out)
+    assert {group["id"] for group in out["groups"]} == {"talk", "team", "research", "news", "make", "rest"} and not rows["assistant"].get("error") and "addon:ok" in rows
+    marks = [row["id"] for row in rows.values() if row.get("error")] + [group["id"] for group in out["groups"] if group.get("error")] + out.get("errors", [])
+    assert marks
+    if broken == "addon":
+        assert marks == ["addon:ng"] and rows["addon:ng"]["warn"]
+
+
+@pytest.mark.parametrize("name, text", [("nodes", {"nodes": [{"id": "x"}, "文字", {"id": 3}, {"id": "y", "name": 5, "models": "m"}]}), ("nodes", {"nodes": "文字"}), ("cloud", {"providers": "文字", "egress": 3}),
+                                        ("cloud", {"providers": {"openrouter": "文字"}}), ("standby", {"peer": "文字", "settings": [], "last_copy": 3})])
+def test_settings_of_another_shape_do_not_fail_the_page(client, admin_client, tmp_path, monkeypatch, name, text):
+    """欠けた・形の違う設定のファイルでも、早見表もホームも 500 にならない。"""
+    from app.home import summary
+    from app.standby import role
+
+    target = {"nodes": (nodes, "_path"), "cloud": (cloud, "_path"), "standby": (role, "path")}[name]
+    file = tmp_path / "broken.json"
+    file.write_text(json.dumps(text, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(*target, lambda: file)
+    summary.reset()
+    assert admin_client.get("/api/v1/models/ai-map").status_code == 200
+    said = admin_client.get("/api/v1/home/summary")
+    assert said.status_code == 200 and "machines" in said.json()["sections"] and "machines" not in said.json().get("errors", [])
+    summary.reset()
+
+
+def test_looking_leaves_no_trace(world, monkeypatch):
+    """見るだけの関数（node_router.look）は、振り分けの記録・続きの会話の行き先・使用中の印を残さず、この依頼の印（背景・代わり）も元へ戻す。"""
+    from app.models_mgmt import auto_spread, swap_scheduler
+
+    monkeypatch.setattr(nodes, "is_hand", lambda node: True)
+    monkeypatch.setattr(nodes, "fact_of", lambda node, model: {"ctx": 65_536, "tools": True})
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_: [{**HERE, "loaded": False}])
+    monkeypatch.setattr(swap_scheduler, "expect", lambda place: pytest.fail("使用中に数えた"))
+    world.down("infer")          # 確かめていない機械も本番では候補に入るので、1 台に決めておく
+    world.up("game")
+    nodes.state("game").loaded = ["m-game"]
+    world.place("research", "infer", "m-far", last="refuse")
+    auto_spread.reset()
+    before = list(node_router._decisions)
+    assert node_router.look("auto", "assistant").node["id"] == "game" and node_router.look("auto", "research", background=True) is not None
+    _rows()
+    assert list(node_router._decisions) == before and not auto_spread._threads
+    assert (node_router._background.get(), node_router._stands.get(), node_router._looking.get()) == (False, False, False)

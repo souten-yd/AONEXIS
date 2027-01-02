@@ -63,14 +63,16 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _start(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str, str]:
+def _start(cwd: Path | str, *args: str, timeout: float = TIMEOUT, looking: bool = False) -> tuple[int, str, str]:
     """git を 1 回（shell なし）。(終了コード, 標準出力, 標準エラー)。git を動かせなかったときは Unreadable。
 
-    作業フォルダの .git は担い手が書けるので、設定から別のプログラムを起こす物があれば動かさない。"""
+    作業フォルダの .git は担い手が書けるので、設定から別のプログラムを起こす物があれば動かさない。
+    looking は様子を読むだけの呼び出し: 索引（.git/index）を書き直さない（status と diff は、頼まなくても書く）。"""
+    env = {**_env(), **({"GIT_OPTIONAL_LOCKS": "0"} if looking else {})}
     try:
         argv = git_guard.command(cwd, *args, before=("-c", "commit.gpgsign=false", "-c", "core.quotepath=off"))
         done = subprocess.run(  # noqa: S603 - shell=False・引数は固定の語と検証済みのブランチ名・パスだけ
-            argv, cwd=str(cwd), capture_output=True, timeout=timeout, env=git_guard.environment(_env()), check=False, stdin=subprocess.DEVNULL)
+            argv, cwd=str(cwd), capture_output=True, timeout=timeout, env=git_guard.environment(env), check=False, stdin=subprocess.DEVNULL)
     except git_guard.UnsafeRepository as exc:
         raise Unreadable(str(exc)) from exc
     except subprocess.TimeoutExpired as exc:
@@ -86,9 +88,9 @@ def run(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> tuple[int, str]:
     return code, out + err
 
 
-def read(cwd: Path | str, *args: str, timeout: int = TIMEOUT) -> str:
+def read(cwd: Path | str, *args: str, timeout: float = TIMEOUT) -> str:
     """様子を読む git の標準出力。失敗したら Unreadable（空の結果にしない）。"""
-    code, out, err = _start(cwd, *args, timeout=timeout)
+    code, out, err = _start(cwd, *args, timeout=timeout, looking=True)
     if code != 0:
         raise Unreadable(f"git の状態を読めませんでした（git {args[0]}）: {(out + err).strip()[:300] or f'終了コード {code}'}")
     return out

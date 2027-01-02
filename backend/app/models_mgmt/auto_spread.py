@@ -198,10 +198,20 @@ def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str
     found = _choose(payload, plan, asked=asked, usage=usage)
     if found is None:
         return plan
-    local, others, chosen = found
-    place = chosen.id if chosen else nodes.LOCAL_ID
+    place = found[2].id if found[2] else nodes.LOCAL_ID
     _remember(_thread(payload), place)
     swap_scheduler.expect(place)
+    return _queue(plan, found)
+
+
+def spread(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> list[Candidate] | None:
+    """widen と同じ答え。見るだけで、行き先を覚えない・使用中に数えない（node_router.look が使う）。"""
+    found = _choose(payload, plan, asked=asked, usage=usage)
+    return plan if found is None else _queue(plan, found)
+
+
+def _queue(plan: list[Candidate] | None, found: tuple[Candidate, list[Candidate], Candidate | None]) -> list[Candidate] | None:
+    local, others, chosen = found
     if chosen is None:
         return plan
     back = plan or [Candidate(nodes.LOCAL_ID, None, local.loaded, local.free, 0.0, False, local.switch_cost_ms, True)]

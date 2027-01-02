@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7900 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7916 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、822 テスト
 
 ## backend（backend/tests）
@@ -630,7 +630,7 @@
 目的: AI の早見表（GET /api/v1/models/ai-map・app/models_mgmt/ai_map.py）。 目的: 作業ごとに「いま頼むと、どこの何で動くか」が、本番の選び方のとおりに出ること。読むだけで、起動・通信・起こすことをしないこと。秘密が混ざらないこと。 評価: 機械・モデル・割り当て・クラウドの設定を作り物で置き、行と場所の形を確かめる。機械への通信・起こす・モデルの起動は、呼んだら落ちる物に替える。 対象: feature:ai-gateway, api:GET /api/v1/models/ai-map, file:backend/app/models_mgmt/ai_map.py 根拠: 2027-01-02 利用者「サマリーとして表形式で設定事項をまとめるよう依頼しているができているか」（docs/design-ai-map.md）。自動の行き先を書き写すと本番とずれる、 開くだけで寝ている機械が起きる、鍵やアカウントの名前が出る、変える所が開かない、を落とす。
 
 - `test_every_group_is_built_and_counts_warnings` — 6 つのまとまりのうち、拡張機能の無い「作る」以外が全部でき、warnings は困りごとのある行の数。id は重ならず、従う先の行は必ずある。
-- `test_auto_goes_where_the_gateway_would_send_it` — 「自動」は、いま選ばれるモデルの名前・文脈・並列まで出す。行き先は本番の選び方（node_router.destination）の答えで、用途を渡して聞く。
+- `test_auto_goes_where_the_gateway_would_send_it` — 「自動」は、いま選ばれるモデルの名前・文脈・並列まで出す。行き先は本番の選び方（node_router.look）の答えで、用途を渡して聞く。
 - `test_sleeping_machine_says_whether_it_wakes_or_is_replaced` — 寝ている機械を指定した行は、起こして使う決まりなら困りごとにせず、起こさない機械なら「この機械で動く」と言って印を付ける。
 - `test_children_follow_the_parent_row` — 割り当ての無い用途は親の行に従い、困りごとは従う先の行にだけ出る（同じ 1 つの原因を何件にも数えない）。自分の割り当てがあれば指定になる。
 - `test_same_usage_rows_follow_and_lost_machines_are_told` — 同じ用途の中の作業（翻訳・ニュースの各作業）は、用途の割り当てに「従う」。登録を消した機械を指したままの割り当ては、困りごとに数える。
@@ -647,6 +647,17 @@
 - `test_no_secrets_and_only_admins` — 鍵・MAC・宛先・アカウントのフォルダの名前を返さない。アカウントは付けた呼び名、無ければ番号。設定の権限が無い人には返さない。
 - `test_edit_targets_exist_in_the_settings_registry` — 「変える」で開く面と名前が、設定の目次（registry.ts）にあり、送り先の枠が画面のどこかにある。
 - `test_rerank_on_a_machine_that_cannot_be_reached_says_what_happens_instead` — 並べ替えを持つ機械が使えない間は、行き先はそのまま、理由に「検索の順のまま出します」（控えは無い。困りごとには数えない）。使えるようになれば理由は消える。
+- `test_table_says_the_place_the_gateway_sends_to` — 割り当て（無し・次へ・断る）× 機械の様子 × この機械が読み込み済みか で、表の「いま使う物」と、本番の順で決めた行き先が同じ。起こせない機械で比べる。
+- `test_work_without_a_person_does_not_wake_or_stand_in` — ニュース・Noesis・予定で始まるワークフローは、眠っている機械を起こさない。名指しのモデルが使えなければ、この機械で代わりに答えず動かない（本番は 503）。
+- `test_conditions_are_checked` — 「ゲーム中でない」「空きあり」を付けた機械は、合わない間は使わない。困りごとには数えず、理由に条件の名前を書く。ホームが使う destination も同じ答え。
+- `test_noesis_jobs_use_the_models_of_digest_and_gist` — Noesis の仕事は、まとめ用・一言要約用のモデルで動く（hub_jobs）。片方でもクラウドなら、外へ出る行として見せる。引き受けない種類は数えない。
+- `test_paid_agents_that_are_only_for_special_work_are_not_the_next_choice` — 特別な能力が要る仕事でだけ呼ぶ担い手（only_if_needed）は、次の候補に出さず、詳しい中身にだけ書く。候補は、仕事を始めるときの列（usable_chain）と同じ。
+- `test_reading_follows_the_model_that_really_reads` — 資料の読み取りは、本番が画像に使うモデル（vision.analyze）を出す。表専用のモデルは、表だけと分かる形で添える。
+- `test_speech_and_small_models_say_when_they_are_not_installed` — 聞き取りは、実際に使うエンジン（控えを含む）を出す。入っていない読み上げ・ニュース用の小さいモデルは、動くと言わない。
+- `test_rows_that_follow_say_when_the_parent_cannot_run` — 「会話に従う」行は、従う先が動かせないとき、場所があっても ok: false。困りごとは親の行だけが持つ。
+- `test_one_broken_piece_marks_only_itself` — 設定の 1 つが壊れていても、残りの行は出る。読めなかった行・まとまり・元の設定には印が付く（黙って消さない）。
+- `test_settings_of_another_shape_do_not_fail_the_page` — 欠けた・形の違う設定のファイルでも、早見表もホームも 500 にならない。
+- `test_looking_leaves_no_trace` — 見るだけの関数（node_router.look）は、振り分けの記録・続きの会話の行き先・使用中の印を残さず、この依頼の印（背景・代わり）も元へ戻す。
 
 ### backend/tests/test_alerts.py
 
@@ -3990,6 +4001,8 @@
 - `test_stats_and_load_metrics_and_diagnose`
 - `test_diagnose_flags_slow_section_and_broken_reuse`
 - `test_apps_section_keeps_degraded_from_health_check` — 目的: 要約のアプリの区画でも、健康確認で不調（DEGRADED）のアプリを RUNNING と見せない。
+- `test_a_section_that_never_returns_does_not_stop_the_home` — 固まったディスクなどで 1 つの区画が返らなくても、ほかの区画は出る。前の値が無ければ errors、あれば前の値と stale。同じ計算の 2 本目は始めず、2 回目からは待たない。
+- `test_a_section_that_stops_later_shows_the_last_value` — 前に読めた区画が返らなくなったら、前の値を出し、stale に名前を入れる（古い値を、いまの値と見せない）。
 
 ### backend/tests/test_home_work.py
 
@@ -4010,6 +4023,9 @@
 - `test_outside_model_is_told` — 機械の外で動くモデルは、機械を偽らず、どこの物か（via）を添える。
 - `test_ask_times_and_links` — 質問・許可で止まっている会話は、何を待っているかを ask に出す（命令の中身は出さない。秘密の会話は決まり文句だけ）。分かれた仕事は、始まりと終わりの時刻と、開く画面を持つ。
 - `test_finished_work_reaches_back_a_day_only_when_idle` — 終わった物は、動いている物があれば 30 分以内の 3 件、無ければ 24 時間以内の 6 件。
+- `test_hung_disk_is_left_alone` — 外付けが固まり、フォルダの確認も返らないとき: 要約は返り、枝は null。同じディスクの 2 つ目の場所や次の要約では触らない（スレッドは 1 本のまま）。別の場所は読める。
+- `test_git_time_is_shared_by_the_calls` — git の時間切れは、1 回ごとに満額ではなく、残りの時間を渡す（遅い git が 3 回続いても、決めた時間で終わる）。
+- `test_reading_git_does_not_write_the_users_index` — git status は、見るついでに .git/index を書き直す。ホームが読んでも、利用者の索引は 1 バイトも・更新時刻も変わらない。
 
 ### backend/tests/test_hub_expand.py
 
@@ -13224,7 +13240,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8722・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 試験ファイル 898・試験 8738・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 466 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13698,13 +13714,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 39 |
+| `addons` | 39 | 38 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 8 | 68 |
-| `auth-access` | 15 | 82 |
+| `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
@@ -13719,7 +13735,7 @@
 | `memory` | 0 | 2 |
 | `models` | 24 | 157 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 59 |
+| `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
 | `opencode` | 4 | 40 |
 | `patents` | 1 | 10 |
