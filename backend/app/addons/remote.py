@@ -28,7 +28,7 @@ from app import http_body
 from app.addons import registry
 from app.addons.schema import AddonHealthReport, AddonManifestV2, parse_manifest
 from app.config import data_dir
-from app.models_mgmt import node_wake, nodes
+from app.models_mgmt import node_ops, node_wake, nodes
 from app.security import keystore
 from app.web_collector import egress
 
@@ -190,6 +190,7 @@ class Link:
         self.node = node
         self.name = str(node["name"])
         self.reconnect_s: float | None = None        # 切れてから待ち直す長さ（None なら RECONNECT_S）
+        self.rouses = True             # この AONEXIS が休ませた機械なら、待つ間に起こす
         self._asking = asking          # 最初に頼むときだけ、秘密の値がまだ無い
         self._sealed = self._secret = ""
         self._client: httpx.AsyncClient | None = None
@@ -246,7 +247,7 @@ class Link:
         """通信が切れても、RECONNECT_S までは待ち直す。through_busy は、始めた後の一時的な「使用中」も待つ
         （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。once は 1 回分の頼み方（既定は call）。"""
         lost_at: float | None = None
-        delay = RETRY_S
+        delay, roused = RETRY_S, False
         while True:
             try:
                 return await (once or self.call)(method, path, **request)
@@ -257,10 +258,31 @@ class Link:
                 lost_at = lost_at or now
                 if now - lost_at >= (self.reconnect_s or RECONNECT_S):
                     raise RemoteError("lender_lost", f"{self.name} との通信が切れたまま戻りません（{exc}）") from exc
+                resting = not roused and exc.code == "lender_unreachable" and await self._resting()
+            if resting:
+                roused = True
+                if say is not None:
+                    say("起こしています")
+                if (await node_wake.wake(self.node))["ok"]:
+                    lost_at, delay = None, RETRY_S
+                    continue
             if say is not None:
                 say(cut(self.name))
             await asyncio.sleep(delay)
             delay = min(delay * 2, 5.0)
+
+    async def _resting(self) -> bool:
+        """この AONEXIS が自動で休ませた機械で、いま応答が無いか。眠る直前に受けた仕事は、起こせば続きから動くので、切れた線として長く待たない。"""
+        node = await asyncio.to_thread(nodes.get, self.node.get("id") or "")
+        if not self.rouses or node is None or not await asyncio.to_thread(node_ops.rests_by_us, node["id"]):
+            return False
+        power = nodes.normalize_power(None, node.get("power"))
+        if not nodes.can_wake(power) or node_wake.backing_off(node["id"]) or nodes.games(node) is True and not power["auto_wake"]:
+            return False
+        try:
+            return not await nodes.machine_alive(node, ALIVE_S)
+        except egress.EgressRejected:
+            return False
 
     @contextlib.asynccontextmanager
     async def fetch(self, path: str, offset: int) -> AsyncIterator[httpx.Response]:

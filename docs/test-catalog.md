@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 626 ファイル、7957 テスト（目的の未記入 7 ファイル）
+- backend: 626 ファイル、7960 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -4806,6 +4806,7 @@
 - `test_the_power_of_a_connected_machine_can_be_asked_for` — 代理が無くても、電源を任せてくれた相手には頼める。断りは相手の理由のまま、相手の名前で出す。再起動は頼めない。
 - `test_the_abilities_follow_the_other_machine` — 相手の機械で OS の許可を足したら、つなぎ直さずに使えるようになる。
 - `test_without_the_permission_the_power_is_not_offered`
+- `test_a_machine_that_changed_its_mind_about_sleeping_is_said_so` — 目的: 眠る頼みを受けた機械が、使い始めたのでやめたと知らせてきたら、次の健康確認でその 1 文を出す。「動いたまま」と出すのを 3 分待たず、眠った回数にも数えない。
 - `test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not` — 自動で眠らせる: 使われている間は理由を出して待ち、空いて決めた時間がたったら頼む。任されていない機械・外の機械は見張らない。
 
 ### backend/tests/test_link_offer.py
@@ -4832,6 +4833,7 @@
 - `test_the_key_stops_when_the_administrator_is_gone`
 - `test_this_machine_itself_is_refused`
 - `test_the_machine_sleeps_only_when_lent_allowed_and_unused`
+- `test_a_machine_taken_into_use_after_it_said_yes_does_not_sleep` — 目的: 眠る頼みを受けてから実際に眠るまでの間に仕事が届いたら、眠らずに、その頼みをやめたと知らせる。失敗とは数えない。
 - `test_a_copy_for_checking_never_touches_the_power` — この Mac で並べて動かす検証用の本体（CONTROL_DECK_ISOLATED=1）は、頼まれても機械を止めない。
 - `test_the_values_needed_to_wake_it_are_handed_over` — 有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は、起こせない理由と一緒に渡す。
 - `test_linux_reports_its_ports_and_what_logind_allows`
@@ -10857,6 +10859,7 @@
 - `test_work_that_talks_to_the_outside_is_not_done_twice` — 目的: 外へ通信する仕事（network が none でない）が動き出した後で機械が止まったら、自動ではやり直さず、理由を返して人に任せること。
 - `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
 - `test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do` — 目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こさない設定なら起こさず、理由を返すこと。
+- `test_work_taken_just_before_the_machine_was_rested_goes_on_after_waking_it` — 目的: この AONEXIS が自動で休ませた機械が、仕事を受けたまま眠ったら、つなぎ直しの上限（3 分）まで待たずに起こし、同じ仕事の続きを待つ（2 度は動かさない）。
 - `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
 - `test_protected_work_never_goes_out_for_parts` — 目的: 守る資料の仕事では、この機械で動かす分も部品の配布元へ通信しないこと。支度を前に作ってある機械があれば、そこで動くこと。
 - `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
@@ -13304,8 +13307,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 899・試験 8797・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 411）
-- 対象が消えた試験（統廃合の候補）: 471 件
+- 試験ファイル 899・試験 8800・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 411）
+- 対象が消えた試験（統廃合の候補）: 477 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13463,7 +13466,11 @@
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_link_back.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_link_join.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_link_join.py`: `file:backend/app/models_mgmt/node_ops.py（_still_up・power）`（ファイルが無い）
+  - `backend/tests/test_link_join.py`: `file:backend/app/models_mgmt/nodes.py（parse_status）。根拠: 2027-01-02 の通しの試し。`（ファイルが無い）
   - `backend/tests/test_link_offer.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_link_offer.py`: `file:backend/app/power/lent.py（run・stayed）`（ファイルが無い）
+  - `backend/tests/test_link_offer.py`: `file:backend/app/models_mgmt/node_status.py（taken）`（ファイルが無い）
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llama_runtime.py`: `POST・PUT /models/llama/instances の RuntimeError。`（ファイルが無い）
@@ -13744,6 +13751,8 @@
   - `backend/tests/test_work_run.py`: `file:backend/app/work/remote.py（Borrowed.run・stop）。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `file:backend/app/work/run.py（_again）。根拠: 設計 4.2「外へ通信する設定の仕事は、同じ事が 2 度起きうるので、やり直さず人に聞く」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `file:backend/app/addons/remote.py（Link.patiently・_resting）`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `file:backend/app/models_mgmt/node_ops.py（rests_by_us）`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_here・UNABLE。根拠: 約束の「守る資料が入ったプロジェクトは…部品の配布元へも通信しない」。`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
