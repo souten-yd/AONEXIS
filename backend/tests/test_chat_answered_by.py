@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from app.models_mgmt import gateway, model_wait, nodes, runtime_provider
+from app.models_mgmt import gateway, model_wait, node_router, nodes, runtime_provider
 from app.workflows import chat_persist
 from tests.test_auto_spread import _ask, _goes, pair  # noqa: F401 - fixture
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
@@ -30,7 +31,10 @@ ENGINE = "http://127.0.0.1:18099/v1"
 def test_the_gateway_names_the_machine_that_answered(pair, admin_client):  # noqa: F811
     free, _peer = pair
     free["free"] = 0
+    began = time.time()
     assert _send(admin_client, model="auto").headers[runtime_provider.ANSWERED_BY] == "pc"
+    # ホームは、動いている「自動」の作業を、この記録の機械に描く（home/work.placed）
+    assert {node_router.answering(usage, model, began) for usage, model in node_router._answers} == {"pc"}
 
 
 @pytest.mark.parametrize("base, model, named, said, expected", [

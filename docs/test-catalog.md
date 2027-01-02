@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7916 テスト（目的の未記入 7 ファイル）
-- E2E: 273 spec、824 テスト
+- backend: 625 ファイル、7920 テスト（目的の未記入 7 ファイル）
+- E2E: 273 spec、828 テスト
 
 ## backend（backend/tests）
 
@@ -658,6 +658,7 @@
 - `test_one_broken_piece_marks_only_itself` — 設定の 1 つが壊れていても、残りの行は出る。読めなかった行・まとまり・元の設定には印が付く（黙って消さない）。
 - `test_settings_of_another_shape_do_not_fail_the_page` — 欠けた・形の違う設定のファイルでも、早見表もホームも 500 にならない。
 - `test_looking_leaves_no_trace` — 見るだけの関数（node_router.look）は、振り分けの記録・続きの会話の行き先・使用中の印を残さず、この依頼の印（背景・代わり）も元へ戻す。
+- `test_look_follows_the_order_of_the_gateway` — node_router.look は、ゲートウェイの順の写しではなく同じ部品を呼ぶが、並べる順は 2 か所にある。片方だけ変えたら落ちるように、機械の様子 × 起こせるか × 読み込み × 割り当ての最後の手段
 
 ### backend/tests/test_alerts.py
 
@@ -4003,6 +4004,7 @@
 - `test_apps_section_keeps_degraded_from_health_check` — 目的: 要約のアプリの区画でも、健康確認で不調（DEGRADED）のアプリを RUNNING と見せない。
 - `test_a_section_that_never_returns_does_not_stop_the_home` — 固まったディスクなどで 1 つの区画が返らなくても、ほかの区画は出る。前の値が無ければ errors、あれば前の値と stale。同じ計算の 2 本目は始めず、2 回目からは待たない。
 - `test_a_section_that_stops_later_shows_the_last_value` — 前に読めた区画が返らなくなったら、前の値を出し、stale に名前を入れる（古い値を、いまの値と見せない）。
+- `test_sections_made_from_an_old_section_are_marked_too` — 前の値で出すアプリから作った要対応・返らない「使用中の理由」から作った機械の区画にも stale を付け、stale_at は元の値を取った時刻（秒）。使い回している間も印は残り、読めれば消える。
 
 ### backend/tests/test_home_work.py
 
@@ -4026,6 +4028,8 @@
 - `test_hung_disk_is_left_alone` — 外付けが固まり、フォルダの確認も返らないとき: 要約は返り、枝は null。同じディスクの 2 つ目の場所や次の要約では触らない（スレッドは 1 本のまま）。別の場所は読める。
 - `test_git_time_is_shared_by_the_calls` — git の時間切れは、1 回ごとに満額ではなく、残りの時間を渡す（遅い git が 3 回続いても、決めた時間で終わる）。
 - `test_reading_git_does_not_write_the_users_index` — git status は、見るついでに .git/index を書き直す。ホームが読んでも、利用者の索引は 1 バイトも・更新時刻も変わらない。
+- `test_running_auto_is_drawn_where_it_runs` — 「自動」の会話・OpenCode・子エージェントは、実際に送った機械に描く。次の依頼の行き先（node_router.look）が別の機械でも、動いている作業は動かさない。
+- `test_old_branch_is_marked` — 読み直せない間の枝は、前の値に stale: true を付ける（いまの値と見せない）。読めれば印は消える。
 
 ### backend/tests/test_hub_expand.py
 
@@ -11834,6 +11838,10 @@
 - 盤: 本物の要約（作り物なし・機械 1 台の使い捨ての AONEXIS）でも崩れない
 - 盤: 作業が無い時は機械が主役 ${w}x${h} ${scheme}
 - 盤: 作業が 1 件だけの時は、盤の高さを中身に合わせ、機械の列を畳まない（空白が画面の半分を占めない）
+- 盤: 作業の区画を読めなかった時は、jobs から作り直さず「読めませんでした」（静かですと言わない）
+- 盤: 機械の区画を読めなかった時は「読めませんでした」。前の画面の値があれば、古い印を付けて残す
+- 盤: 前の値を返した区画（stale）は、値を出したまま「◯分前の値」。帯の区画が読めない時は、その場所だけ
+- 盤: ${n} 台・${state}・長い名前でも崩れない（1440 と 390）
 
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
@@ -13242,7 +13250,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8740・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 試験ファイル 898・試験 8748・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 466 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -76,19 +76,29 @@ def _part(ident: Any, title: Any, status: str, to: str, *, machine: str = LOCAL_
             "finished_at": (_whole(finished) or None) if status in ("done", "failed") else None, "branch": branch, "progress": progress, "ask": ask, "to": to}
 
 
-def placed(model: str, usage: str) -> tuple[str, str | None]:
-    """(動く機械, 機械の外で動くならその名前)。行き先は、ゲートウェイが使う関数（node_router.destination）にだけ聞く。"""
-    from app.models_mgmt import cloud, node_router
+def placed(model: str, usage: str, since: float | None = None, until: float | None = None) -> tuple[str, str | None]:
+    """(作業が動いている機械, 機械の外で動くならその名前)。since からの間に送った機械の記録があれば、それ（動いている依頼が枠を使うので、次の依頼の行き先とは違うことがある）。
+    無ければ、いま頼むと行く所を、ゲートウェイと同じ部品で決める node_router.look に聞く。断られる依頼は、機械が決まっていない（空の文字）。"""
+    from app.models_mgmt import cloud, node_router, swap_scheduler
     from app.security import caller_tier
 
     name = model.removeprefix("controldeck/")
     if kind := caller_tier.outside_model(name):
         provider = cloud.PROVIDERS.get(name.removeprefix(cloud.PREFIX).partition("/")[0]) if kind == "cloud" else None
         return LOCAL_ID, (provider or {}).get("name") or CLOUD_NAMES.get(kind, "クラウド")
-    found = node_router.destination(name, usage) if name else None
-    if found is None or nodes.on_this_machine(found[0]):
+    if not name:
         return LOCAL_ID, None
-    return (LOCAL_ID, "RunPod") if found[0].get("provider") else (found[0]["id"], None)
+    # 始まりが分からなくても、決めたばかりの行き先は記録で見る（その間は、送った依頼の分だけ枠が埋まって見える）
+    if machine := node_router.answering(usage, name, since or time.time() - swap_scheduler.EXPECT_S, until):
+        return _spot(None if machine == LOCAL_ID else nodes.get(machine))
+    seen = node_router.look(name, usage)
+    return ("", None) if seen.how == "refuse" else _spot(seen.node)
+
+
+def _spot(node: dict[str, Any] | None) -> tuple[str, str | None]:
+    if node is None or nodes.on_this_machine(node):
+        return LOCAL_ID, None
+    return (LOCAL_ID, "RunPod") if node.get("provider") else (node["id"], None)
 
 
 class _Look:
@@ -97,6 +107,13 @@ class _Look:
     def __init__(self, user_id: int, admin: bool) -> None:
         self.user_id, self.admin, self.now, self.git = user_id, admin, time.time(), Reader()
         self.machines = {node["name"]: node["id"] for node in nodes.list_nodes()}
+        self._placed: dict[tuple[Any, ...], tuple[str, str | None]] = {}
+
+    def placed(self, *asked: Any) -> tuple[str, str | None]:
+        """placed の控え（子エージェントが多くても、同じ問いは 1 回だけ）。"""
+        if asked not in self._placed:
+            self._placed[asked] = placed(*asked)
+        return self._placed[asked]
 
     def mine(self, owner: int | None) -> bool:
         return owner == self.user_id or owner is None and self.admin
@@ -190,10 +207,10 @@ def _chat(look: _Look, job: Any, base: dict[str, Any]) -> dict[str, Any]:
     code, answered = meta.get("mode") == "code", meta.get("answered") or {}
     usage = "opencode" if code else "assistant"
     ref = str(answered.get("model") or meta.get("model_ref") or model or "").removeprefix("controldeck/")
-    if answered.get("machine") and not placed(ref, usage)[1]:
+    if answered.get("machine") and not look.placed(ref, usage)[1]:
         machine, via = look.machines.get(str(answered["machine"]), LOCAL_ID) if answered.get("away") else LOCAL_ID, None
     else:
-        machine, via = placed(ref, usage)
+        machine, via = look.placed(ref, usage, job.created_at, job.finished_at)
     tools = [tool for tool in meta.get("tools") or [] if isinstance(tool, dict)]
     asks = next((one for one in meta.get("permissions") or [] if isinstance(one, dict) and one.get("status") == "pending"), None) if running else None
     question = next((tool for tool in tools if tool.get("name") == "question" and tool.get("status") in ("running", "pending")), None) if running else None
@@ -206,7 +223,7 @@ def _chat(look: _Look, job: Any, base: dict[str, Any]) -> dict[str, Any]:
             "status": "waiting" if asks or question else base["status"], "machine": machine, "via": via, "model": None if ref == "auto" else ref or None,
             "progress": _progress(sum(todo.get("status") == "completed" for todo in todos), len(todos), said),
             "branch": look.git.of(str(meta.get("project_path") or "")) if running and code else None,
-            **_children(tools, to, running=running, secret=bool(secret), parent=ref)}
+            **_children(look, tools, to, running=running, secret=bool(secret), parent=ref)}
 
 
 def _ask(permission: dict[str, Any] | None, question: dict[str, Any] | None, *, secret: bool) -> str | None:
@@ -221,7 +238,7 @@ def _ask(permission: dict[str, Any] | None, question: dict[str, Any] | None, *, 
     return ASKS[1] if secret else _text(first.get("question"), TEXT_MAX) or ASKS[1]
 
 
-def _children(tools: list[dict[str, Any]], to: str, *, running: bool, secret: bool, parent: str) -> dict[str, Any]:
+def _children(look: _Look, tools: list[dict[str, Any]], to: str, *, running: bool, secret: bool, parent: str) -> dict[str, Any]:
     """OpenCode が起こした子エージェント。"""
     from app.integrations.opencode.child_steps import SUBAGENT_TOOLS
 
@@ -235,7 +252,7 @@ def _children(tools: list[dict[str, Any]], to: str, *, running: bool, secret: bo
         spec, child = tool.get("input") if isinstance(tool.get("input"), dict) else {}, tool.get("child") or {}
         role = str(spec.get("agent") or spec.get("subagent_type") or "子エージェント")
         model = str(tool.get("model") or "").removeprefix("controldeck/") or parent
-        machine, via = placed(model, "subagent")
+        machine, via = look.placed(model, "opencode", _whole(tool.get("started_at")), _whole(tool.get("ended_at")))          # 子の依頼も、ゲートウェイには OpenCode と名乗る
         todos = [todo for todo in child.get("todos") or [] if isinstance(todo, dict)]
         step = next((f"{one.get('name') or ''} {one.get('title') or ''}" for one in reversed(child.get("steps") or []) if one.get("status") == "running"), "")
         parts.append(_part(tool.get("id"), role if secret else spec.get("description") or role, status, to, machine=machine, via=via, model=model,
@@ -294,15 +311,15 @@ def _task_part(look: _Look, team: dict[str, Any], task: dict[str, Any], *, machi
         branch = {"repo": str(team.get("workdir_name") or ""), "name": name, "base": str(git.get("team_branch") or "") or None, "changes": None}
     return _part(task.get("id"), f"仕事 {task.get('id')}" if secret else task.get("title"), status, _team_to(team), machine=machine, started=(runs[0] if runs else {}).get("started_at"),
                  finished=last.get("ended_at"), ask=NO_HANDS if task.get("blocked_reason") == "no_handoff" else None, model=str(last.get("model_label") or "") or None,
-                 via=_via(last), branch=branch)
+                 via=_via(look, last), branch=branch)
 
 
-def _via(run: dict[str, Any]) -> str | None:
+def _via(look: _Look, run: dict[str, Any]) -> str | None:
     """担い手のモデルが、機械の外で動くか（契約の CLI か、名前で外と分かるモデル）。"""
     cli = str(run.get("cli") or "")
     if cli in ("claude", "codex", "gemini"):
         return {"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}[cli]
-    return placed(str(run.get("model") or ""), "nexarch")[1] if run.get("model") else None
+    return look.placed(str(run.get("model") or ""), "nexarch")[1] if run.get("model") else None
 
 
 def _teams(look: _Look) -> list[tuple[dict[str, Any], Callable[[], dict[str, Any]] | None]]:

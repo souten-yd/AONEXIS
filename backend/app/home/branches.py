@@ -65,7 +65,11 @@ class Reader:
     def of(self, folder: str, base: str = "") -> dict[str, Any] | None:
         now, key = time.monotonic(), (folder, base)
         at, value = _kept.get(key, (0.0, None))
-        if not folder or key in _kept and now - at < KEEP_S or now >= self._until:
+        if not folder or key in _kept and now - at < KEEP_S:
+            return value
+        if value is not None:
+            value = {**value, "stale": True}          # 読み直せなければ前の値を出すが、古いと分かるようにする
+        if now >= self._until:
             return value
         try:
             cwd = Path(folder).expanduser()

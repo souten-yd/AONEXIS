@@ -600,3 +600,81 @@ def test_looking_leaves_no_trace(world, monkeypatch):
     _rows()
     assert list(node_router._decisions) == before and not auto_spread._threads
     assert (node_router._background.get(), node_router._stands.get(), node_router._looking.get()) == (False, False, False)
+
+
+def _sent_by_gateway(model: str, usage: str, monkeypatch, *, background: bool, api: bool) -> tuple[str, str]:
+    """gateway_chat と同じ順（will_stand → expect_stand → plan_with_wake → widen、MachineDown なら stand_in）で決めた (決まり方, 機械)。起こす所で止めて、だれを起こすかを返す。"""
+    from contextvars import copy_context
+    from types import SimpleNamespace
+
+    from app.models_mgmt import auto_spread
+
+    class Woke(Exception):
+        pass
+
+    async def wake(node, *_a, **_k):
+        raise Woke(node["id"])
+
+    def place(cands) -> str:
+        return cands[0].id if cands and cands[0].node is not None else "local"
+
+    async def go() -> tuple[str, str]:
+        node_router.mark_background(None, usage)
+        if background:
+            node_router.unattended()
+        request = SimpleNamespace(headers={} if api else {"x-llm-usage": usage}, state=SimpleNamespace(), client=None)
+        node_router.expect_stand(node_router.will_stand(request, model, usage), "")
+        payload = {"model": gateway.settle_auto(model), "messages": []}
+        try:
+            plan = await node_router.plan_with_wake(payload["model"], "chat", False, "", usage=usage, asked=model)
+            return "", place(auto_spread.widen(payload, plan, asked=model, usage=usage))
+        except Woke as woke:
+            return "wake", str(woke)
+        except node_router.MachineDown:
+            try:
+                stood = node_router.stand_in(request, payload, asked=model, usage=usage)
+            except HTTPException:
+                return "refuse", ""
+            return ("stand", place(stood[1])) if stood else ("refuse", "")
+        except HTTPException:
+            return "refuse", ""
+
+    monkeypatch.setattr(node_router, "_wake", wake)
+    return copy_context().run(asyncio.run, go())
+
+
+@pytest.mark.parametrize("usage, background, api", [("assistant", False, False), ("research", False, False), ("news", False, False), ("workflow", True, False), ("other", False, True)])
+def test_look_follows_the_order_of_the_gateway(world, monkeypatch, usage, background, api):
+    """node_router.look は、ゲートウェイの順の写しではなく同じ部品を呼ぶが、並べる順は 2 か所にある。片方だけ変えたら落ちるように、機械の様子 × 起こせるか × 読み込み × 割り当ての最後の手段
+    （無し・次へ・待つ・断る・この機械）× 条件 × 名指し の全部で、だれが・どう受けるかを比べる。起こす・代わり・断るが、どれも実際に出ていることも確かめる。"""
+    from itertools import product
+
+    from app.models_mgmt import auto_spread
+
+    monkeypatch.setattr(nodes, "is_hand", lambda node: True)
+    monkeypatch.setattr(nodes, "fact_of", lambda node, model: {"ctx": 65_536, "tools": True})
+    monkeypatch.setattr(nodes, "is_wakeable", lambda node: node["power"].get("wake") == "wol" and nodes.state(node["id"]).healthy is False)
+    here, seen, wrong = dict(HERE), set(), []
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_: [dict(here)])
+    monkeypatch.setattr(gateway, "resolve_instance", lambda *_a, **_k: dict(here))
+    for state, wakes, loaded, last, when, model, game in product(("up", "down"), (True, False), (True, False), ("", "auto", "wait", "refuse", "local"), (False, True), ("auto", "m-far", "m-here"), ("up", "busy")):
+        if when and not last or wakes and state == "up":
+            continue
+        nodes._states.clear(), world.placement.clear(), auto_spread.reset()
+        world.nodes_[0]["power"], here["loaded"] = WAKE if wakes else {"wake": "none"}, loaded
+        getattr(world, state)("infer")
+        world.up("game")
+        nodes.state("game").loaded, nodes.state("game").busy = ["m-game"], game == "busy"
+        if last:
+            world.place(usage, "infer", "m-far", last)
+            world.placement[usage]["chain"][0]["when"] = ["free_slot"] if when else []
+        look = node_router.look(model, usage, background=background, api=api)
+        mine = (look.how, "" if look.how == "refuse" else look.node["id"] if look.node else "local")
+        auto_spread.reset()
+        sent = _sent_by_gateway(model, usage, monkeypatch, background=background, api=api)
+        seen.add(mine[0])
+        if mine != sent:
+            wrong.append(({"state": state, "wakes": wakes, "loaded": loaded, "last": last, "when": when, "model": model, "game": game}, mine, sent))
+    assert not wrong, (len(wrong), wrong[:3])
+    quiet = background or usage in node_router.BACKGROUND_USAGES
+    assert {"", "refuse"} <= seen and ("wake" in seen) is not quiet and (quiet or api or "stand" in seen), seen
