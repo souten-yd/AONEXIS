@@ -41,7 +41,7 @@ def _ours(uses: list[str], slots_busy: Any) -> bool:
     ホームが取り直す間隔を縮める理由に使う（外の仕事は AONEXIS の画面を変えないので、縮めない）。"""
     from app.models_mgmt import node_status
 
-    return bool(slots_busy) or _works([one for one in uses if not node_status.outside(one)])
+    return bool(slots_busy) or _works([one for one in uses if not node_status.is_outside(one)])
 
 
 def _gpu(raw: Any) -> dict[str, Any] | None:
@@ -130,6 +130,11 @@ def _state(node: dict[str, Any], view: dict[str, Any], uses: list[str]) -> tuple
     return "unreachable", "頼みに失敗を返しました。少し待ってから、もう一度使います" if nodes.refused(node) else "つながりません。電源が切れているか、離れています"
 
 
+def _loading(view: dict[str, Any]) -> bool:
+    """相手がモデルを読み込み中か（AONEXIS の仕事。終わるとすぐ様子が変わるので、取り直しを速める）。"""
+    return view["status"] == "busy" and str(view["busy_reason"] or "") == "loading"
+
+
 def _hold(view: dict[str, Any]) -> str | None:
     """起こしても意味が無い訳（電源の操作中 = power、機械は起きているが AONEXIS が動いていない = server_down）。無ければ None。"""
     why = str(view["busy_reason"] or "")
@@ -146,7 +151,7 @@ def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
     loaded = view["model_info"] if isinstance(view["model_info"], list) else [{"id": one} for one in view["loaded"] or []]
     return {"id": node["id"], "name": node["name"], "here": False, "role": role_of(node, standby=standby),
             "kind": "mac" if node["kind"] == "mac" else "linux", "state": state, "since": _since(node, state), "reason": reason, "can_wake": nodes.can_wake(view["power"]),
-            "hold": _hold(view), "ours": up and _ours(told, view["slots_busy"]),
+            "hold": _hold(view), "ours": up and _ours(told, view["slots_busy"]) or _loading(view),
             "gpu": _gpu(view["gpu"]) if up else None, **_system(kept.system if up else None),
             "models": _models([{"loaded": nodes.has_loaded(node, str(row.get("id") or "")), **row} for row in loaded if isinstance(row, dict)]) if up else [],
             "slots": {"total": view["slots_total"], "busy": view["slots_busy"] if up else 0},

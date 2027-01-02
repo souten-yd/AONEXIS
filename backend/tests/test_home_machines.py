@@ -81,6 +81,24 @@ def test_hold_tells_when_waking_is_pointless(world):
     assert (_rows()["infer"]["state"], _rows()["infer"]["hold"]) == ("asleep", None)
 
 
+def test_ours_is_true_for_our_own_work_only(world):
+    """ours（取り直しを速める印）: 空いていれば偽、並列を使っていれば真、モデルを読み込み中も真。AONEXIS の外の仕事だけなら、様子は「動いている」でも偽。"""
+    from app.models_mgmt import node_status
+
+    state = _up("infer")
+    assert _rows()["infer"]["ours"] is False
+    state.in_use = [f"{node_status.OUTSIDE}CPUを使う仕事が動いている"]
+    row = _rows()["infer"]
+    assert (row["state"], row["ours"]) == ("working", False) and row["uses"], row
+    state.in_use, state.busy, state.busy_reason = [], True, "loading"
+    row = _rows()["infer"]
+    assert (row["state"], row["ours"]) == ("working", True), row
+    state.busy, state.busy_reason = False, ""
+    # この機械: 外の仕事だけ → 動いている・ours は偽
+    here = _rows([f"{node_status.OUTSIDE}CPUを使う仕事が動いている"])["local"]
+    assert (here["state"], here["ours"]) == ("working", False) and here["uses"], here
+
+
 def test_working_models_and_uses(world):
     """働いている機械は、載っているモデルだけと、いまの仕事を出す。相手の言う「この機械」は名前に替える。いつもある理由は仕事に数えない。"""
     _up("infer", model_info=[{"id": "m-chat", "kind": "chat", "runtime": "llama.cpp", "loaded": True}, {"id": "m-off", "kind": "chat", "loaded": False}],

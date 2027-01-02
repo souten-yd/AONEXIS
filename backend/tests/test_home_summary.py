@@ -107,6 +107,25 @@ def test_machines_busy_only_for_our_own_work():
     assert summary._is_busy("machines", {"items": [row("ready", False), row("waking", False)]}) is True
 
 
+def test_outside_cpu_work_shows_working_but_does_not_speed_up(admin_client, monkeypatch):
+    """本物の道筋（node_status.in_use → 機械の区画 → 要約）: AONEXIS の外の CPU の仕事が基準に届くと、この機械は「動いている」と理由を出すが、要約の busy は偽のまま。"""
+    import psutil
+
+    from app.models_mgmt import node_status
+
+    summary.reset()
+    cores = psutil.cpu_count() or 1
+    monkeypatch.setattr(psutil, "getloadavg", lambda: (cores, cores, cores))          # 5 分の負荷が基準（コア数の 3 割）を大きく超える
+    reasons = node_status.in_use()
+    assert any(node_status.is_outside(one) for one in reasons), reasons
+    assert "使用中かを確かめられない物がある" not in reasons          # 見分けの関数が power/outside を上書きして、ここが必ず出ていた（2027-01-02）
+    body = admin_client.get(URL).json()
+    here = next(item for item in body["sections"]["machines"]["items"] if item["here"])
+    assert here["state"] == "working" and any(node_status.is_outside(one) for one in here["uses"]), here
+    assert here["ours"] is False and body["busy"] is False, {k: summary._is_busy(k, v) for k, v in body["sections"].items()}
+    summary.reset()
+
+
 def test_ttl_idle_and_busy(fake, monkeypatch):
     """待機は 10 秒・動いている時（busy の並列がある）は 5 秒で作り直す。期限の内は使い回す。"""
     clock = Clock()

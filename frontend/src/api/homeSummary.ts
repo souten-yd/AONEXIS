@@ -43,13 +43,23 @@ export interface HomeSections {
 /** stale = 間に合わず前の値を返した区画、errors = 読めずに抜けた区画、stale_at = 前の値を取った時刻（秒。あれば） */
 export interface HomeSummary { busy: boolean; sections: HomeSections; errors?: string[]; stale?: string[]; stale_at?: Record<string, number> }
 
+/** 要約の取得を待つ長さ */
+export const SUMMARY_TIMEOUT_MS = 20_000;
 export const HOME_SUMMARY_KEY = ["home-summary"] as const;
 
 /** 要約を読み、`select` で自分の区画だけを取り出す。。 */
 export function useHomeSummary<T>(select: (summary: HomeSummary) => T) {
   return useQuery({
     queryKey: HOME_SUMMARY_KEY,
-    queryFn: () => api<HomeSummary>("/home/summary"),
+    // 応答が返らないままだと次の取り直しが始まらないので、20 秒で切る（切れたら失敗として、次の間隔でまた読む）
+    queryFn: async ({ signal }) => {
+      const stop = new AbortController();
+      const onAbort = () => stop.abort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timer = window.setTimeout(() => stop.abort(), SUMMARY_TIMEOUT_MS);
+      try { return await api<HomeSummary>("/home/summary", { signal: stop.signal }); }
+      finally { window.clearTimeout(timer); signal.removeEventListener("abort", onAbort); }
+    },
     select,
     staleTime: 2_000,                       // 部品が同時に付いても 1 回で済ませる
     refetchInterval: (q) => liveInterval(q.state.data?.busy ? 5_000 : 15_000),

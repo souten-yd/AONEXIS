@@ -65,7 +65,7 @@ machines: {
     since: number | null;          // いまの様子になった時刻（秒）。働いている・空いている機械は、起きた時刻。見ていなければ null（手元はいつも null）
     reason: string;                // 利用者の言葉で 1 文（無ければ空）
     can_wake: boolean;             // 起こせる設定がある
-    ours: boolean;                 // AONEXIS の仕事で動いている（使用中の並列・AONEXIS が知っている仕事）。外の CPU・GPU の仕事だけなら false。要約の busy（取り直す間隔）はこれと waking だけで決める
+    ours: boolean;                 // AONEXIS の仕事で動いている（使用中の並列・AONEXIS が知っている仕事・モデルを読み込み中）。外の CPU・GPU の仕事だけなら false。要約の busy（取り直す間隔）はこれと waking だけで決める
     hold: "power" | "server_down" | null;       // 起こしても意味が無い訳（電源の操作中・機械は起きているが AONEXIS が動いていない）。ホームは「起こす」を出さない
     gpu: { name: string | null; busy: number | null; vram_used_mb: number | null; vram_total_mb: number | null; temp: number | null } | null;
     cpu: number | null; memory: { used_mb: number; total_mb: number } | null;       // ほかの機械は、相手の AONEXIS が /v1/node の system で言った値。代理だけの機械と古い版は null

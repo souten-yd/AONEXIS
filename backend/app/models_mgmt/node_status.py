@@ -219,7 +219,7 @@ def _lent_work() -> list[str]:
 OUTSIDE = "AONEXIS の外で、"      # _outside_work の理由の頭。理由はこの文のまま、ほかの機械へも渡る
 
 
-def outside(reason: str) -> bool:
+def is_outside(reason: str) -> bool:
     """使用中の理由が、AONEXIS の知らない仕事（_outside_work が作った物）か。"""
     return reason.startswith(OUTSIDE)
 

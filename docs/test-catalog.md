@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7923 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7925 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、839 テスト
 
 ## backend（backend/tests）
@@ -3961,6 +3961,7 @@
 
 - `test_roles_and_states` — 役は控え・ゲーム・司令塔、クラウドの GPU とこの機械の中の実行環境は機械に数えない。寝た・ゲーム中・切・つながらないを言い分ける。
 - `test_hold_tells_when_waking_is_pointless` — 電源の操作中・AONEXIS が動いていない時は hold に訳を入れる（ホームは「起こす」を出さない）。ほかの時は None。
+- `test_ours_is_true_for_our_own_work_only` — ours（取り直しを速める印）: 空いていれば偽、並列を使っていれば真、モデルを読み込み中も真。AONEXIS の外の仕事だけなら、様子は「動いている」でも偽。
 - `test_working_models_and_uses` — 働いている機械は、載っているモデルだけと、いまの仕事を出す。相手の言う「この機械」は名前に替える。いつもある理由は仕事に数えない。
 - `test_stale_values_are_hidden_when_not_answering` — 答えていない機械の GPU・モデル・仕事は、前に見た値が残っていても出さない。
 - `test_nothing_private_in_the_answer` — 宛先・IP・MAC・鍵は、どの様子でも出さない。
@@ -3992,6 +3993,7 @@
 
 - `test_concurrent_requests_compute_once` — 同時に何台で開いても、同じ区画の計算は 1 回（single-flight）。
 - `test_machines_busy_only_for_our_own_work` — 機械の区画が間隔を縮めるのは、AONEXIS の仕事（使用中の並列・借りている仕事）と起こしている間だけ。AONEXIS の外の仕事で「動いている」だけでは縮めない。
+- `test_outside_cpu_work_shows_working_but_does_not_speed_up` — 本物の道筋（node_status.in_use → 機械の区画 → 要約）: AONEXIS の外の CPU の仕事が基準に届くと、この機械は「動いている」と理由を出すが、要約の busy は偽のまま。
 - `test_ttl_idle_and_busy` — 待機は 10 秒・動いている時（busy の並列がある）は 5 秒で作り直す。期限の内は使い回す。
 - `test_sections_are_filtered_by_permission_but_cache_is_shared` — 権限の無い区画は応答から外す。計算の結果は端末・利用者の間で共有する（権限が違っても 1 回）。
 - `test_per_user_sections_are_not_mixed` — jobs・news は利用者ごと。別の利用者の中身が混ざらず、共有の区画は 1 回だけ計算する。
@@ -13264,7 +13266,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8762・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 試験ファイル 898・試験 8764・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13758,7 +13760,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 156 |
+| `models` | 25 | 157 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
@@ -13773,7 +13775,7 @@
 | `shell` | 5 | 2 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 7 | 6 |
+| `standby` | 7 | 5 |
 | `system` | 6 | 15 |
 | `terminal` | 11 | 10 |
 | `web-egress` | 3 | 19 |

@@ -601,7 +601,7 @@ test("盤: 「ほか n」は失敗を隠さない。隠れる時は「ほか n�
 
 test("盤: 新しい値が 45 秒届かなければ「新しい様子を読めていません」（返らない応答・オフラインでも）。1 台だけの時の線も流さない", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
-  test.setTimeout(150_000);
+  test.setTimeout(200_000);
   await establishSession(page, context);
   // 応答が返らなくなる（失敗の応答ではない）
   let hang = false;
@@ -615,7 +615,8 @@ test("盤: 新しい値が 45 秒届かなければ「新しい様子を読め�
   await expect(page.getByTestId("home-health")).toContainText("新しい様子を読めていません", { timeout: 75_000 });
   await expect(page.getByTestId("home-track").first()).toBeVisible();      // 値は出したまま
   // 戻ると消える
+  // 返らない応答は 20 秒で切れ、次の取り直しが始まる（返らない物を待ち続けない）
   hang = false;
+  await expect(page.getByTestId("home-health")).toHaveCount(0, { timeout: 70_000 });
   for (const go of held) go();
-  await expect(page.getByTestId("home-health")).toHaveCount(0, { timeout: 40_000 });
 });
