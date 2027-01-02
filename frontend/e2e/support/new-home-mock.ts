@@ -19,7 +19,9 @@ export const snapshot = () => ({
 const LONG_TELOP = "とても長い 1 本目の見出しで、狭い画面では収まらず右から左へ流れていく必要がある文章です。さらにもう少しだけ長くして確実にはみ出させます。";
 
 export type BoardState = "busy" | "quiet" | "down" | "single" | "idle" | "one";
-export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean; longTelop?: boolean; board?: BoardState; appsOk?: boolean }
+export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean; longTelop?: boolean; board?: BoardState; appsOk?: boolean;
+  /** 読めずに抜けた区画・前の値を返した区画（と、その値の時刻からの分）・機械の台数（2・4・5）・20 字の名前 */
+  errors?: string[]; stale?: string[]; staleMin?: Record<string, number>; machines?: number; longName?: boolean }
 
 /** 盤の区画（machines・work）の作り物。idle = 作業が 1 つも無い（控えは端末の作業で動いていて、ゲーム用は電源が切れている）、one = 作業が 1 件だけ。忙しい（3 台・4 つに枝分かれ）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ。 */
 export function boardSections(state: BoardState) {
@@ -85,6 +87,22 @@ export const attentionItems = [
 ];
 
 export function summaryBody(opt: SummaryOptions = {}) {
+  const body = baseBody(opt) as ReturnType<typeof baseBody> & { errors?: string[]; stale?: string[]; stale_at?: Record<string, number> };
+  const sec = body.sections as Record<string, any>;
+  if (opt.machines && sec.machines) {
+    const items = sec.machines.items as any[];
+    const extra = Array.from({ length: Math.max(0, opt.machines - items.length) }, (_, i) => ({ ...items[1], id: `n${i + 4}`, name: `作業用 ${i + 4}`, role: "node", state: i % 2 ? "asleep" : "ready", can_wake: true, uses: [], models: [], since: null }));
+    sec.machines.items = [...items, ...extra].slice(0, opt.machines);
+    if (opt.machines < 3 && sec.machines.standby && !sec.machines.items.some((m: any) => m.id === sec.machines.standby.standby)) sec.machines.standby = null;
+  }
+  if (opt.longName && sec.machines?.items[1]) sec.machines.items[1].name = "とても長い名前の推論用の機械その二号機";
+  for (const name of opt.errors ?? []) delete sec[name];
+  if (opt.errors) body.errors = opt.errors;
+  if (opt.stale) body.stale = opt.stale;
+  if (opt.staleMin) body.stale_at = Object.fromEntries(Object.entries(opt.staleMin).map(([k, m]) => [k, Math.floor(Date.now() / 1000) - m * 60]));
+  return body;
+}
+function baseBody(opt: SummaryOptions = {}) {
   const attention = opt.attention ?? attentionItems;
   const ep = { id: "a", label: "a", port: 8091, running_alias: "qwen-4-32b", available: true, slots: 4, busy: opt.idle ? 0 : 2, ctx_total: 262144, ctx_used: 38912, ctx_free: 0, usable: 4, deferred: 0, accepting: true,
     tokens_per_second: opt.idle ? 0 : 74.2, tokens_per_second_single: 40, phase: opt.idle ? "idle" : "generate", prefill_tokens_per_second: 1020, prefilling: 0, prompt_tokens: 0, prompt_tokens_done: 0, runtime: "strata", timed_by_controldeck: false };

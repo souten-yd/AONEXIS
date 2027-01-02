@@ -1,7 +1,7 @@
 /** 盤の下の帯（枠で囲まず線で分ける）: AI（どの機械のどのモデルか・速さ・並列・文脈・外部の AI の実行中と残高）・常駐アプリと Add-on（落ちた物だけ目立つ）・
  *  ニュースの先頭（PC。スマホは下のニュースのカード）・この機械の線（広い PC）。値は要約とメトリクスの WebSocket だけ。 */
 import { Link } from "react-router-dom";
-import { selectAddons, selectApps, selectCloud, selectNews, selectRuntimes, useHomeSummary } from "../../../api/homeSummary";
+import { selectHealth, selectAddons, selectApps, selectCloud, selectNews, selectRuntimes, useHomeSummary } from "../../../api/homeSummary";
 import { relativeTime, useNewsAction } from "../../../api/news";
 import { useIsMac } from "../../../api/hooks";
 import { useExpert } from "../../../components/ExpertSwitch";
@@ -29,19 +29,24 @@ function AiCell({ board }: { board: Board }) {
   const rows = [...here, ...others];
   const account = cloud?.account && cloud.account.supported ? cloud.account : null;
   const last = rt?.last_local;
+  const lostAi = useHomeSummary(selectHealth).data?.errors.includes("runtimes") ?? false;
   return (
     <div className="hb-cell" data-testid="home-ai">
       <div className="hb-cap"><span>AI</span><span><Link to="/settings/ai-map">早見表 ›</Link><Link to="/models?tab=llm">モデル ›</Link></span></div>
       <ul className="hb-rows">
         {rows.slice(0, 4).map((r) => <li key={r.key}><span><i className="hb-mdot" style={{ background: machineColor(r.slot) }} /><code>{r.id}</code>{r.at && <span className="at">{r.at}</span>}</span><span className="r num">{r.right}</span></li>)}
         {failed.slice(0, 1).map((f) => <li key={`f:${f.alias}`} className="bad"><span>{f.alias} の起動に失敗</span><Link className="r" to="/models?tab=llm">開く ›</Link></li>)}
-        {rows.length === 0 && failed.length === 0 && <li className="quiet"><span>{last ? <>最後は <code>{last.running_alias}</code>。呼ばれると載ります</> : "モデルは載っていません"}</span></li>}
+        {lostAi && <li className="quiet" data-lost="1"><span>モデルの様子を読めませんでした</span></li>}
+        {!lostAi && rows.length === 0 && failed.length === 0 && <li className="quiet"><span>{last ? <>最後は <code>{last.running_alias}</code>。呼ばれると載ります</> : "モデルは載っていません"}</span></li>}
         {(cloud?.running?.length ?? 0) > 0 && <li data-testid="home-cloud-running"><span>{cloud!.running[0].provider === "openrouter" ? "OpenRouter" : cloud!.running[0].provider}<span className="at">{cloud!.running[0].caller_label || cloud!.running[0].caller}</span></span><span className="r num">実行中 {cloud!.running.length}</span></li>}
         {expert && account?.balance != null && <li data-testid="home-cloud-balance"><span>OpenRouter の残高</span><span className="r num">${account.balance.toFixed(2)}</span></li>}
       </ul>
     </div>
   );
 }
+
+/** 読めなかった区画: その場所だけに出す（全体は止めない） */
+const Lost = ({ title, testId }: { title: string; testId: string }) => <div className="hb-cell" data-testid={testId} data-lost="1"><div className="hb-cap"><span>{title}</span></div><ul className="hb-rows"><li className="quiet"><span>読めませんでした</span></li></ul></div>;
 
 function AppsCell() {
   const apps = useHomeSummary(selectApps).data;
@@ -50,7 +55,8 @@ function AppsCell() {
   const badAddons = (addons?.items ?? []).filter((a) => ADDON_BAD(a.state));
   const ok = (apps?.running ?? 0) + (addons?.items.length ?? 0) - badAddons.length;
   const bad = [...failedApps.map((a) => ({ key: `a${a.id}`, name: a.name, to: `/logs?app=${a.id}&stream=stderr` })), ...badAddons.map((a) => ({ key: `d${a.id}`, name: a.name, to: "/addons" }))];
-  if (!apps && !addons) return null;
+  const lost = useHomeSummary(selectHealth).data?.errors.some((e) => e === "apps" || e === "addons");
+  if (!apps && !addons) return lost ? <Lost title="常駐と Add-on" testId="home-apps" /> : null;
   return (
     <div className="hb-cell" data-testid="home-apps">
       <div className="hb-cap"><span>常駐と Add-on</span><span><Link to="/apps">アプリ ›</Link></span></div>
@@ -67,7 +73,8 @@ function NewsCell() {
   const news = useHomeSummary(selectNews).data;
   const act = useNewsAction();
   const items = (news?.items ?? []).filter((i) => !i.state.hide).slice(0, 3);
-  if (!news) return null;
+  const lost = useHomeSummary(selectHealth).data?.errors.includes("news");
+  if (!news) return lost ? <Lost title="ニュース" testId="home-news-brief" /> : null;
   return (
     <div className="hb-cell hb-news" data-testid="home-news-brief">
       <div className="hb-cap"><span>ニュース</span><span><Link to="/news">開く ›</Link></span></div>

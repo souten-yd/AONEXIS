@@ -84,7 +84,7 @@ test("見出し: 待っている事 → つながらない → 進行中 → 静
 test("時間の言葉", () => {
   assert.equal(spanText(59), "たった今");
   assert.equal(spanText(7800), "2 時間 10 分");
-  assert.equal(sinceText(machine("pc", { state: "unreachable", seen_at: NOW - 840 }), NOW), "最後の応答は 14 分前");
+  assert.equal(sinceText(machine("pc", { state: "unreachable", seen_at: NOW - 840 }), NOW), "最後に話せたのは 14 分前");
   assert.equal(sinceText(machine("pc", { state: "working" }), NOW), "");
 });
 

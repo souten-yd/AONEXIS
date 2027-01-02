@@ -1,11 +1,11 @@
 /** 盤の元を要約から読む。machines・work の区画が無い本体（古い版・権限が無い）でも崩れないよう、今ある区画（モデル・仕事）から 1 台の盤を作る。
  *  新しい取得は無い（要約 1 本の select だけ）。中身が変わらなければ同じ物を返すので、盤は描き直さない。 */
-import { useEffect, useMemo, useState } from "react";
-import { selectJobs, selectMachines, selectRuntimes, selectWork, useHomeSummary, type HomeSections } from "../../../api/homeSummary";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { selectHealth, selectJobs, selectMachines, selectRuntimes, selectWork, useHomeSummary, type HomeSections } from "../../../api/homeSummary";
 import { LENT_KIND, splitAgentToolKind, workProgressText, WORK_JOB_KIND, type AgentToolJob, type BorrowedProgress, type WorkProgress } from "../../../api/addonTools";
 import { useIsMac } from "../../../api/hooks";
 import { machineSlots } from "../../machines/colors";
-import { buildBoard, type Board, type HomeMachine, type HomeStandby, type HomeWork, type WorkStatus } from "./model";
+import { agoText, buildBoard, type Board, type HomeMachine, type HomeStandby, type HomeWork, type WorkStatus } from "./model";
 
 export const HERE_ID = "local";
 const DAY = 86_400;
@@ -51,7 +51,9 @@ export function useMinute(): number {
   return now;
 }
 
-export interface BoardData { board: Board; standby: HomeStandby | null; running: number; waiting: number; ready: boolean; slots: Record<string, number> }
+/** 区画の様子: miss = 読めなかった、stale = 前の値（「3 分前の値」「少し前の値」。新しければ空） */
+export interface BoardHealth { missWork: boolean; missMachines: boolean; staleWork: string; staleMachines: string }
+export interface BoardData { board: Board; standby: HomeStandby | null; running: number; waiting: number; ready: boolean; slots: Record<string, number>; health: BoardHealth }
 
 export function useBoard(now: number): BoardData {
   const machines = useHomeSummary(selectMachines);
@@ -59,12 +61,22 @@ export function useBoard(now: number): BoardData {
   const rt = useHomeSummary(selectRuntimes).data;
   const jobs = useHomeSummary(selectJobs).data;
   const mac = useIsMac();
+  const health = useHomeSummary(selectHealth).data;
+  // 機械の区画が読めなかった時に残す、前の画面の値（古い印を付けて出す）
+  const kept = useRef<{ data: NonNullable<typeof machines.data>; at: number } | null>(null);
+  if (machines.data?.items?.length) kept.current = { data: machines.data, at: Math.floor(Date.now() / 1000) };
   return useMemo(() => {
-    const items = work?.items ?? workFromJobs(jobs, now);
+    const missWork = Boolean(health?.errors.includes("work")), missMachines = Boolean(health?.errors.includes("machines"));
+    const old = (name: string, at?: number) => (at && now - at >= 60 ? `${agoText(at, now)}の値` : at ? "少し前の値" : health?.stale.includes(name) ? "少し前の値" : "");
+    // 作業の区画が読めなかった時は、jobs から作り直さない（会話が入らず「静かです」と嘘になる）。区画そのものが無い古い本体だけ作り直す
+    const items = missWork ? [] : work?.items ?? workFromJobs(jobs, now);
     const active = items.filter((w) => w.status === "running" || w.status === "queued").length;
-    const list = machines.data?.items?.length ? machines.data.items : [hereFromRuntimes(rt, mac, active > 0)];
+    const source = machines.data?.items?.length ? machines.data : missMachines ? kept.current?.data : undefined;
+    const list = source?.items ?? [hereFromRuntimes(rt, mac, active > 0)];
     const slots = machineSlots(list);
-    return { board: buildBoard(list, items, slots, now), standby: machines.data?.standby ?? null, slots, ready: machines.data !== undefined,
-      running: work?.running ?? active, waiting: work?.waiting ?? items.filter((w) => w.status === "waiting").length };
-  }, [machines.data, work, rt, jobs, mac, now]);
+    return { board: buildBoard(list, items, slots, now), standby: source?.standby ?? null, slots, ready: machines.data !== undefined,
+      running: missWork ? 0 : work?.running ?? active, waiting: work?.waiting ?? items.filter((w) => w.status === "waiting").length,
+      health: { missWork, missMachines, staleWork: health?.stale.includes("work") ? old("work", health.staleAt.work) : "",
+        staleMachines: missMachines && kept.current && source ? old("machines", kept.current.at) : health?.stale.includes("machines") ? old("machines", health.staleAt.machines) : "" } };
+  }, [machines.data, work, rt, jobs, mac, now, health]);
 }

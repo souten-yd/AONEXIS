@@ -250,3 +250,82 @@ test("盤: 作業が 1 件だけの時は、盤の高さを中身に合わせ、
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/work1-${w >= 1024 ? "pc" : "phone"}.png`, fullPage: w < 1024 });
   }
 });
+
+// 要約の区画が読めなかった（errors）・前の値を返した（stale）時: 全体は止めず、その場所だけに出す。分からない事を「静かです」と言わない。
+test("盤: 作業の区画を読めなかった時は、jobs から作り直さず「読めませんでした」（静かですと言わない）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+    await open(page, w, h, "dark", { board: "busy", errors: ["work"] }, { motion: "calm" });
+    await expect(page.getByTestId("home-status-head")).toHaveText("作業の様子を読めませんでした");
+    await expect(page.getByTestId("new-home")).not.toContainText("静かです");
+    await expect(page.getByTestId("new-home")).not.toContainText("動いている作業はありません");
+    await expect(page.getByTestId("home-health")).toContainText("作業の様子を読めませんでした");
+    await expect(page.getByTestId("home-track")).toHaveCount(0);                 // jobs（3 件）から作り直さない
+    for (const id of ["local", "pc", "game"]) await expect(page.getByTestId(`home-machine-${id}`)).toBeVisible();      // 機械は出したまま
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  }
+});
+
+test("盤: 機械の区画を読めなかった時は「読めませんでした」。前の画面の値があれば、古い印を付けて残す", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+    // 開いた時から読めない: この機械だけになるが、黙って消さずに言う。作業は出したまま
+    await open(page, w, h, "dark", { board: "one", errors: ["machines"] }, { motion: "calm" });
+    await expect(page.getByTestId("home-status-head")).toHaveText("機械の様子を読めませんでした");
+    await expect(page.getByTestId("home-health")).toContainText("機械の様子を読めませんでした");
+    await expect(page.getByTestId("home-track")).toHaveCount(1);
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    // 読めていた後で読めなくなった: 3 台を残し、古い値と分かる
+    const mock = await open(page, w, h, "dark", { board: "one" }, { motion: "calm" });
+    await expect(page.getByTestId("home-machine-pc")).toBeVisible();
+    mock.set({ board: "one", attention: [], appsOk: true, errors: ["machines"] });
+    await page.waitForTimeout(2200); await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByTestId("home-health")).toContainText(/機械は.*前の値/, { timeout: 10_000 });
+    for (const id of ["local", "pc", "game"]) await expect(page.getByTestId(`home-machine-${id}`)).toBeVisible();
+    await expect(page.getByTestId("home-status-head")).toHaveText("機械の様子を読めませんでした");
+  }
+});
+
+test("盤: 前の値を返した区画（stale）は、値を出したまま「◯分前の値」。帯の区画が読めない時は、その場所だけ", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+    await open(page, w, h, "dark", { board: "busy", stale: ["machines", "work"], staleMin: { machines: 3 }, errors: ["news", "apps", "addons"] }, { motion: "calm" });
+    await expect(page.getByTestId("home-health")).toContainText("機械は 3 分前の値");
+    await expect(page.getByTestId("home-health")).toContainText("作業は少し前の値");      // 時刻が無ければ「少し前」
+    await expect(page.getByTestId("home-status-head")).toHaveText("質問が 1 件、待っています");
+    await expect(page.getByTestId("home-track")).toHaveCount(7);
+    await expect(page.getByTestId("home-apps")).toContainText("読めませんでした");
+    if (w >= 1024) await expect(page.getByTestId("home-news-brief")).toContainText("読めませんでした");
+    await expect(page.getByTestId("home-ai")).toContainText("qwen-4-32b");                    // ほかの区画は今までどおり
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/stale-${w}.png` });
+  }
+});
+
+// 台数が 2・4・5 台でも、静かな形・動いている形が崩れない（20 字の名前も）。
+for (const n of [2, 4, 5]) for (const state of ["idle", "busy"] as const) {
+  test(`盤: ${n} 台・${state}・長い名前でも崩れない（1440 と 390）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+      await open(page, w, h, "dark", { board: state, machines: n, longName: true }, { motion: "calm" });
+      await expect(page.locator("[data-testid^=home-machine-]:not([data-testid=home-machine-detail])")).toHaveCount(n);
+      expect(await overflowX(page)).toBeLessThanOrEqual(0);
+      // 名前・様子が枠からはみ出さない、枠どうしが重ならない
+      const bad = await page.evaluate(() => {
+        const out: string[] = [];
+        const boxes = [...document.querySelectorAll<HTMLElement>(".hf-card, .hb-lane, .hb-mt")];
+        for (const el of boxes) { const r = el.getBoundingClientRect(); for (const k of el.querySelectorAll<HTMLElement>(".hf-name, .hf-state, .hb-mname, .hb-mstate, .hf-stat, .hb-btn")) { const b = k.getBoundingClientRect(); if (b.width && (b.right > r.right + 1 || b.left < r.left - 1 || b.bottom > r.bottom + 1)) out.push(`${k.className}: ${k.textContent?.slice(0, 12)}`); } }
+        for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) { const a = boxes[i].getBoundingClientRect(), b = boxes[j].getBoundingClientRect(); if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(`重なり ${i}-${j}`); }
+        return out;
+      });
+      expect(bad, "はみ出し・重なり").toEqual([]);
+      if (w >= 1024 && n <= 4) expect(await scrolls(page), "PC はスクロールなし").toBeLessThanOrEqual(0);
+      if (w < 1024) expect(await small(page), "押す所は 44px").toEqual([]);
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/m${n}-${state}-${w >= 1024 ? "pc" : "phone"}.png`, fullPage: w < 1024 });
+    }
+  });
+}

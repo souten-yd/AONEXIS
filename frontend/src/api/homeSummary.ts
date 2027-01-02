@@ -40,7 +40,8 @@ export interface HomeSections {
   work?: HomeWorkSection;
 }
 
-export interface HomeSummary { busy: boolean; sections: HomeSections; errors?: string[] }
+/** stale = 間に合わず前の値を返した区画、errors = 読めずに抜けた区画、stale_at = 前の値を取った時刻（秒。あれば） */
+export interface HomeSummary { busy: boolean; sections: HomeSections; errors?: string[]; stale?: string[]; stale_at?: Record<string, number> }
 
 export const HOME_SUMMARY_KEY = ["home-summary"] as const;
 
@@ -74,6 +75,8 @@ export function useAttentionSelect() {
   const show = useUxPrefs((s) => s.homeTestFailures);
   return useCallback((s: HomeSummary) => filterAttention(s.sections.attention, show), [show]);
 }
+/** 区画ごとの読めた・古い（全体は止めず、その場所だけに出す） */
+export const selectHealth = (s: HomeSummary) => ({ errors: s.errors ?? [], stale: s.stale ?? [], staleAt: s.stale_at ?? {} });
 export const selectApps = (s: HomeSummary) => s.sections.apps;
 export const selectRuntimes = (s: HomeSummary) => s.sections.runtimes;
 export const selectCloud = (s: HomeSummary) => s.sections.cloud;

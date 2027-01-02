@@ -19,7 +19,7 @@ export interface HomeMachine {
 }
 export interface HomeStandby { active: string; standby: string; copied_at: number | null; state: "ok" | "late" | "none" }
 export interface HomeProgress { done: number | null; total: number | null; text: string }
-export interface HomeBranch { repo?: string; name: string; base?: string | null; changes?: number | null }
+export interface HomeBranch { repo?: string; name: string; base?: string | null; changes?: number | null; /** 変更数が前の値（盤は変更数を出さないので印は無い） */ stale?: true }
 export interface HomeWorkPart {
   id: string; title: string; status: WorkStatus; machine: string; model: string | null;
   branch: HomeBranch | null; progress: HomeProgress | null;
@@ -156,7 +156,7 @@ export const agoText = (at: number, now: number) => { const s = spanText(now - a
 
 /** 機械の様子に添える短い 1 行（いつから）。無ければ空。 */
 export function sinceText(m: HomeMachine, now: number): string {
-  if (m.state === "unreachable") return m.seen_at ? `最後の応答は ${agoText(m.seen_at, now)}` : "";
+  if (m.state === "unreachable") return m.seen_at ? `最後に話せたのは ${agoText(m.seen_at, now)}` : "";
   const game = m.game && m.game !== STATE_LABEL.gaming ? m.game : "";      // 様子の言葉と同じなら、2 度は書かない
   if (m.since == null) return m.state === "gaming" ? game : "";
   if (m.state === "asleep" || m.state === "off") return `${hm(m.since)} から`;
@@ -188,7 +188,7 @@ export function downWorry(m: HomeMachine, busy: Set<string>): boolean {
 export const stateText = (m: HomeMachine, worry: boolean) => (m.state === "unreachable" && !worry ? "切れているか、離れています" : STATE_LABEL[m.state]);
 
 /** いちばん上の 1 文。待っている事 → 心配の要る機械・滞った写し → 進んでいる作業 → 静か、の順。 */
-export function leadOf(o: { attention: { title: string; to: string; act: string }[]; attentionTotal: number; board: Board; running: number; startTo: string; standby?: HomeStandby | null }): LeadView {
+export function leadOf(o: { attention: { title: string; to: string; act: string }[]; attentionTotal: number; board: Board; running: number; startTo: string; standby?: HomeStandby | null; missWork?: boolean; missMachines?: boolean }): LeadView {
   const ms = o.board.lanes.map((l) => l.machine);
   const tracks = Object.values(o.board.tracks);
   const busySet = busyMachines(o.board);
@@ -204,6 +204,9 @@ export function leadOf(o: { attention: { title: string; to: string; act: string 
   if (o.attentionTotal === 1 && o.attention[0]) return { tone: "wait", title: "1 件が待っています", ask: o.attention[0].title, sub: sub(), action: { label: o.attention[0].act, to: o.attention[0].to } };
   const asks = tracks.filter((t) => t.status === "waiting");
   if (asks.length) return { tone: "wait", title: `質問が ${asks.length} 件、待っています`, ask: asks[0].ask ?? asks[0].title, sub: sub(), action: { label: "答える", to: asks[0].to } };
+  // 読めなかった区画があれば、分からない事を「静かです」「進行中」と言い切らない
+  if (o.missWork) return { tone: "warn", title: "作業の様子を読めませんでした", ask: "", sub: o.missMachines ? "機械の様子も読めませんでした" : sub(), action: null };
+  if (o.missMachines) return { tone: "warn", title: "機械の様子を読めませんでした", ask: "", sub: sub(), action: null };
   if (down.length) return { tone: "warn", title: `${down.map((m) => m.name).join("・")} につながりません`, ask: "", sub: sub(), action: null };
   if (late) return { tone: "warn", title: `${late.name} への写しが遅れています`, ask: "", sub: sub(), action: null };
   if (o.running > 0) return { tone: "ok", title: bits[0], ask: "", sub: sub(bits[0]) || "待っていることはありません", action: null };

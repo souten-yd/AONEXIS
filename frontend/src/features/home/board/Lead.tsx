@@ -11,15 +11,15 @@ import { leadOf, type Board, type HomeStandby, type LeadView } from "./model";
 
 export const noticeAct = (n: HomeNotice) => (n.key.startsWith("approval:") ? "確認" : n.key.startsWith("app:") ? "ログ" : n.key.startsWith("tests:") ? "試験" : "開く");
 
-export function useLead(board: Board, running: number, standby: HomeStandby | null = null): { lead: LeadView; total: number; loaded: boolean } {
+export function useLead(board: Board, running: number, standby: HomeStandby | null = null, miss: { missWork?: boolean; missMachines?: boolean } = {}): { lead: LeadView; total: number; loaded: boolean } {
   const attention = useHomeSummary(useAttentionSelect());
   const can = useAuth((s) => s.can);
   const startTo = can("workflows.run") ? "/assistant" : "/news";
   return useMemo(() => {
     const items = (attention.data?.items ?? []).map((n) => ({ title: n.title, to: n.to, act: noticeAct(n) }));
     const total = attention.data?.total ?? 0;
-    return { lead: leadOf({ attention: items, attentionTotal: total, board, running, startTo, standby }), total, loaded: attention.data !== undefined };
-  }, [attention.data, board, running, startTo, standby]);
+    return { lead: leadOf({ attention: items, attentionTotal: total, board, running, startTo, standby, missWork: miss.missWork, missMachines: miss.missMachines }), total, loaded: attention.data !== undefined };
+  }, [attention.data, board, running, startTo, standby, miss.missWork, miss.missMachines]);
 }
 
 export function Lead({ lead, total, loaded, board, listOpen, onToggleList }: { lead: LeadView; total: number; loaded: boolean; board: Board; listOpen: boolean; onToggleList: () => void }) {

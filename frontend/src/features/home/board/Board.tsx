@@ -183,7 +183,7 @@ export function MobileBoard({ board, standby, now, openId, onOpen, narrow }: Boa
   const idle = board.lanes.filter((l) => l.machine.state === "working" && !busy.has(l.machine.id) && l.machine.uses.length > 0);
   return (
     <section className="hb-mboard" ref={host} aria-label="機械と作業" data-testid="home-board" style={{ "--railw": `${rail}px` } as CSSProperties}>
-      <div className={`hb-mtiles ${many ? "" : "one"}`} style={{ "--m-count": board.lanes.length } as CSSProperties} data-graph-col>
+      <div className={`hb-mtiles ${many ? "" : "one"} ${board.lanes.length >= 5 ? "dense" : ""}`} style={{ "--m-count": board.lanes.length } as CSSProperties} data-graph-col>
         {board.lanes.map((lane) => { const m = lane.machine; return (
           <button key={m.id} type="button" className="hb-mt" data-m-slot={lane.slot || undefined} data-state={m.state} aria-expanded={openId === m.id} onClick={() => onOpen(openId === m.id ? null : m.id)}
             data-worry={downWorry(m, busy) ? "1" : undefined}

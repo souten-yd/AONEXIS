@@ -33,6 +33,9 @@ function LiveState() {
   return <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500" data-testid="live-state"><i className={`cd-calm h-1.5 w-1.5 rounded-full ${status === "live" ? "bg-emerald-500 animate-pulse" : "bg-amber-500"}`} />{status === "live" ? "ライブ" : "接続中"}</span>;
 }
 
+/** 数字で始まる時だけ、前に空きを入れる（「機械は 3 分前の値」「作業は少し前の値」） */
+const sp = (t: string) => (/^\d/.test(t) ? ` ${t}` : t);
+
 export default function NewHomePage() {
   useEffect(() => countRender("NewHomePage"));
   useHomeApprovalsSync();           // 殻の承認の 30 秒ごとの取り直しを、ホームを開いている間は要約の値で代える
@@ -42,8 +45,10 @@ export default function NewHomePage() {
   const narrow = useMediaQuery("(max-width: 359px)");
   const expert = useExpert();
   const now = useMinute();
-  const { board, standby, running } = useBoard(now);
-  const { lead, total, loaded } = useLead(board, running, standby);
+  const { board, standby, running, health } = useBoard(now);
+  const { lead, total, loaded } = useLead(board, running, standby, health);
+  const notes = [health.missMachines && !health.staleMachines ? { k: "miss", t: "機械の様子を読めませんでした" } : null, health.staleMachines ? { k: "stale", t: `機械は${sp(health.staleMachines)}` } : null,
+    health.missWork ? { k: "miss", t: "作業の様子を読めませんでした" } : null, health.staleWork ? { k: "stale", t: `作業は${sp(health.staleWork)}` } : null].filter((n): n is { k: string; t: string } => n !== null);
   const empty = Object.keys(board.tracks).length === 0;      // 作業が 1 つも無い時は、機械そのものを主役にする
   const [openId, setOpenId] = useState<string | null>(null);
   const [listOpen, setListOpen] = useState(false);
@@ -55,6 +60,7 @@ export default function NewHomePage() {
       <PageHeader title="Home" className="mb-0" actions={<><LiveState /><ExpertSwitch /></>} />
       <div className="hb" data-view={pc ? "pc" : "mobile"} data-tone={lead.tone} data-machines={board.lanes.length} data-active={board.active ? "1" : "0"} data-empty={empty ? "1" : undefined} data-testid="home-grid">
         <Lead lead={lead} total={total} loaded={loaded} board={board} listOpen={listOpen} onToggleList={() => setListOpen((v) => !v)} />
+        {notes.length > 0 && <p className="hb-health" data-testid="home-health">{notes.map((n) => <span key={n.t} data-kind={n.k}>{n.t}</span>)}</p>}
         {showList && <div className="hm-home hb-detail hb-list" data-state="attention" data-testid="home-attention-wrap"><AttentionCard /></div>}
         {empty ? <Fleet board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
           : pc ? <PcBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
