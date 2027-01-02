@@ -40,6 +40,9 @@ _WRITE_ONLY_RELATIVE = (
     ".config/systemd", ".config/autostart", ".config/environment.d", ".config/fish", ".bashrc", ".bash_profile",
     ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zprofile", ".zshenv", ".xsession", ".xinitrc",
     ".config/git", ".gitconfig", ".local/bin", ".local/share/applications", ".local/share/systemd",
+    # 次に端末か CLI を開いたときに読まれる物: tmux・シェルの残りの設定・その設定がよく読み込む物・PATH に入る場所・OpenCode の設定とプラグイン
+    ".tmux.conf", ".tmux", ".config/tmux", ".zlogin", ".zlogout", ".config/zsh", ".oh-my-zsh", ".bash_aliases", ".inputrc",
+    ".cargo/env", ".cargo/bin", ".nvm", "bin", ".config/opencode",
 )
 # data ディレクトリの鍵・秘密の保存庫
 _DATA_SECRET_NAMES = (

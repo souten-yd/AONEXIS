@@ -1,6 +1,7 @@
 /** ほかの機械で動いているコンソール（その機械の Claude Code・Codex・OpenCode）を、手元の一覧の下に並べる（docs/design-board-and-cli.md 3.1）。
  *
- * 読むのは、許可をもらって起きている機械だけ（寝ている機械は起こさない）。コンソールが 1 つも無ければ、画面には何も足さない。
+ * 読むのは、許可をもらって起きている機械だけ（寝ている機械は起こさない）。端末だけを許されていない機械は、聞かずに理由を 1 行で出す。
+ * どちらも無ければ、画面には何も足さない。
  * 開いてつなぐのは、端末の機械の切り替え（docs/one-desk.md）が受け持つ。ここは様子を見るだけ。 */
 import { useQueries } from "@tanstack/react-query";
 import { api } from "../../api/client";
@@ -12,7 +13,9 @@ const DOT: Record<CommanderState, string> = {
 };
 
 export function FarConsoles({ cliName }: { cliName: (id: string) => string }) {
-  const machines = useOtherMachines().filter((machine) => machine.state === "ready");
+  const others = useOtherMachines();
+  const refused = others.filter((machine) => machine.shell_refusal);
+  const machines = others.filter((machine) => machine.state === "ready" && !machine.shell_refusal);
   const lists = useQueries({
     queries: machines.map((machine) => ({
       queryKey: ["commander-consoles", "at", machine.id],
@@ -21,10 +24,11 @@ export function FarConsoles({ cliName }: { cliName: (id: string) => string }) {
     })),
   });
   const rows = machines.flatMap((machine, index) => (lists[index]?.data ?? []).map((item) => ({ machine, item })));
-  if (rows.length === 0) return null;
+  if (rows.length === 0 && refused.length === 0) return null;
   return (
     <section className="mt-4" aria-label="ほかの機械のコンソール" data-testid="far-consoles">
       <h2 className="mb-2 text-sm font-semibold text-slate-600 dark:text-slate-300">ほかの機械のコンソール</h2>
+      {refused.map((machine) => <p key={machine.id} data-testid="far-console-refusal" className="mb-2 break-words text-xs leading-relaxed text-slate-500 dark:text-slate-400">{machine.shell_refusal}</p>)}
       <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
         {rows.map(({ machine, item }) => {
           const state: CommanderState = item.commander_state ?? "waiting";

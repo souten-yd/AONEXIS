@@ -7,8 +7,8 @@
  * 「ターミナルで開く」で同じセッションの Terminal へ移る。押せるのは管理者だけ。 */
 import { createContext, useEffect, useRef, useState } from "react";
 import { BottomSheet, ConfirmDialog } from "../../components/ui";
-import { useMachine } from "../../api/machine";
 import { useToasts } from "../../stores";
+import { useMachineView } from "../machines/machines";
 
 /** コードブロックの「▶ 実行」を押した内容。command は端末へ流す本文（プロンプトの印は外してある） */
 export interface RunCommandRequest { command: string; language: string }
@@ -56,7 +56,8 @@ export function RunCommandSheet({ request, placeLabel, placeValue, onClose, onOp
   /** 結果をチャットの入力欄に添付する（押したときだけ。無ければボタンを出さない） */
   onAttach?: (text: string) => void;
 }) {
-  const { api } = useMachine();
+  const { machine: { api }, view } = useMachineView();
+  const refusal = view?.shell_refusal ?? "";
   const show = useToasts((s) => s.show);
   const [working, setWorking] = useState(false);
   const [armed, setArmed] = useState(false);
@@ -164,7 +165,8 @@ export function RunCommandSheet({ request, placeLabel, placeValue, onClose, onOp
           実行する場所: <span className="font-medium">{placeLabel}</span>
           {placeValue && <span className="block break-all text-zinc-500 dark:text-zinc-400">{placeValue}</span>}
         </p>
-        {!sid && notes.length > 0 && (
+        {!sid && refusal && <p role="alert" data-testid="run-command-refusal" className="break-words rounded-lg bg-amber-50 p-2.5 text-xs leading-relaxed text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{refusal}</p>}
+        {!sid && !refusal && notes.length > 0 && (
           <ul data-testid="run-command-warnings" className="space-y-1 rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
             {notes.map((note) => <li key={note}>⚠️ {note}</li>)}
             {!armed && <li className="font-medium">実行するには、もう一度「ターミナルで実行」を押してください。</li>}
@@ -196,7 +198,7 @@ export function RunCommandSheet({ request, placeLabel, placeValue, onClose, onOp
               <button type="button" onClick={onClose} className="min-h-11 rounded-lg border border-zinc-300 px-4 text-sm text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800">
                 キャンセル
               </button>
-              <button type="button" data-testid="run-command-confirm" onClick={() => void run()} disabled={working}
+              <button type="button" data-testid="run-command-confirm" onClick={() => void run()} disabled={working || !!refusal}
                 className="min-h-11 flex-1 rounded-lg bg-sky-600 px-4 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">
                 {working ? "実行しています…" : armed || notes.length === 0 ? "ターミナルで実行" : "ターミナルで実行（注意を読んで押す）"}
               </button>

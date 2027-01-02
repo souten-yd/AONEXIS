@@ -4,8 +4,8 @@ import { api } from "./client";
 export interface LendRequest { id: string; name: string; code: string; expires_in: number }
 
 /** 相手に貸す物。Nexarch のチーム（docs/remote-teams.md）・コマンドの実行（docs/distributed-work.md）・
- *  この機械のファイル・プロジェクト・会話（desk。docs/one-desk.md）・電源（docs/connect-machines.md）は、Add-on とは別に選ぶ。 */
-export interface LentThings { addons: string[]; teams: boolean; work: boolean; desk: boolean; power: boolean }
+ *  この機械のファイル・プロジェクト・会話（desk。docs/one-desk.md）・端末（shell。desk がある時だけ）・電源（docs/connect-machines.md）は、Add-on とは別に選ぶ。 */
+export interface LentThings { addons: string[]; teams: boolean; work: boolean; desk: boolean; shell: boolean; power: boolean }
 
 /** 許可した相手。 */
 export interface AddonBorrower extends LentThings {
@@ -19,6 +19,10 @@ export interface AddonBorrower extends LentThings {
   active_runs: number;
   /** 相手がこの機械の画面の API で始めて、まだ動いている物の名前と数（端末・プログラムなど）。取り消すか desk を切ると止まる。 */
   desk_open: Record<string, number>;
+  /** そのうち、端末の許可だけを外したときに止まる分。 */
+  shell_open: Record<string, number>;
+  /** 端末を別に選べるようになる前からの許しで、続けるか外すかをまだ選んでいない。 */
+  carried: boolean;
 }
 
 export interface AddonLending {

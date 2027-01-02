@@ -83,6 +83,7 @@ def issue(
     project_id: str | None = None,
     delegated_by: str | None = None,
     local_only: bool = False,
+    lent: list[str] | tuple[str, ...] = (),
     ttl_seconds: int = TOKEN_TTL_SECONDS,
     now: int | None = None,
 ) -> str:
@@ -143,6 +144,8 @@ def issue(
         claims["delegated_by"] = delegated_by
     if local_only:
         claims["local_only"] = True
+    if lent:                         # この会話に触った、ほかの機械（addons/desk_marks.py）。更新でも引き継ぐ
+        claims["lent"] = list(lent)
     payload = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
     encoded = _b64encode(payload)
     signature = _b64encode(

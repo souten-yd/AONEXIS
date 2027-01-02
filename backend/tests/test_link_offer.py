@@ -26,7 +26,7 @@ from tests.test_addon_lending import ADMIN, BASE, audits, lender, refused  # noq
 
 INFO, PAIR, WINDOW = "/api/v1/link/info", "/api/v1/link/pair", "/api/v1/link/window"
 TAILNET, LAN, LOOPBACK = "100.64.0.9", "192.168.1.20", "127.0.0.1"
-EVERYTHING = {"addons": ["fake-addon", "other-addon"], "teams": True, "work": True, "desk": True, "power": True}
+EVERYTHING = {"addons": ["fake-addon", "other-addon"], "teams": True, "work": True, "desk": True, "shell": True, "power": True}
 
 
 def send(method: str, path: str, *, peer: str = TAILNET, base: str = "http://100.64.0.5:8765", headers: dict | None = None, **kw) -> httpx.Response:

@@ -968,6 +968,7 @@ def _runtime_config(
     egress_gate: bool | None = None,
     usage: str = "",
     allow_github: bool = True,
+    lent: list[str] | tuple[str, ...] = (),
 ) -> Path:
     """OpenCode v2 のセッション設定を書き、XDG_CONFIG_HOME にするディレクトリを返す。
 
@@ -989,7 +990,7 @@ def _runtime_config(
         link.gate = egress_gate        # None なら設定 pod_egress_gate（全体の既定）に従う
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
                               with_local_models=chat_server, box_link=link,
-                              skill_ids=skill_ids, skill_context=skill_context, data_class=data_class, usage=usage)
+                              skill_ids=skill_ids, skill_context=skill_context, data_class=data_class, usage=usage, lent=lent)
     settings = get_settings()
     boxed = isolation_mode() == "box"
     github = allow_github and not _confidential() and settings.get("github_box" if boxed else "github_cli")
@@ -1048,6 +1049,7 @@ def _config_payload(
     skill_context: dict | None = None,
     data_class: str = "",
     usage: str = "",
+    lent: list[str] | tuple[str, ...] = (),
 ) -> dict:
     """設定の中身（書き込み前）。形は旧来の OpenCode 形式で、_v2_payload が v2 へ読み替える。
 
@@ -1217,7 +1219,7 @@ def _config_payload(
         from app.config import get_config
 
         bridge = Path(__file__).with_name("addon_mcp_bridge.py").resolve()
-        token = issue_opencode_token(owner_user_id, safe_job_id, project_id=project_id)
+        token = issue_opencode_token(owner_user_id, safe_job_id, project_id=project_id, lent=lent)
         mcp_url = f"http://127.0.0.1:{get_config().server.port}/api/v1/addons/agent-mcp"
         if box_link is not None:   # 本物の token は箱の外の中継だけが持つ（箱の設定には偽の値）
             box_link.mcp_token = token
