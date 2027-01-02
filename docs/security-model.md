@@ -74,6 +74,7 @@ Cookie セッションのため、状態変更メソッド（POST/PATCH/PUT/DELE
 
 ほかの機械の画面からこの機械の API を使わせる口（`/llm/v1/lend/desk`。`docs/one-desk.md`）は、鍵と許可を確かめた後、同じプロセスのアプリを ASGI の scope の印 `aonexis.acting`
 （`security/deps.py` の `Acting`）で「許可した管理者」として呼ぶ。印は scope にだけあり、見出し・query・Cookie からは作れない。中へ渡す見出しは `addons/desk.py` の `PASSED` だけで、Cookie・鍵は渡さない。
+通す道は `addons/desk.py` の `ROUTES` の表だけで、行ごとに要る許可の種類（画面だけ・端末も・箱が前提）を書く。種類の無い行があると起動しない。端末と CLI は画面の許可（`desk`）とは別の許可（`shell`）で、初めは切。
 
 ## WebSocket
 

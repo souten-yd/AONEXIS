@@ -10,7 +10,8 @@ import { useAuth, useToasts } from "../../stores";
 import { wasSeen } from "./seen";
 
 export type MachineState = "ready" | "asleep" | "not_allowed" | "old_version" | "unreachable";
-export interface MachineView { id: string; name: string; state: MachineState; can_wake: boolean; message: string }
+/** shell_refusal は、ほかは使えても端末だけを許されていないときの理由（使えるか、分からなければ空）。 */
+export interface MachineView { id: string; name: string; state: MachineState; can_wake: boolean; message: string; shell_refusal?: string }
 
 /** 手元の呼び名。 */
 export const HERE_NAME = "この機械";

@@ -74,7 +74,7 @@ const HOME: Machine = {
 export const HERE = HOME;
 
 /** 相手の様子が変わったことを示す失敗。機械の一覧を読み直して、画面の案内を出す。 */
-const STATE_CODES = new Set(["machine_asleep", "machine_unreachable", "machine_missing", "desk_version", "desk_not_allowed", "lend_not_allowed"]);
+const STATE_CODES = new Set(["machine_asleep", "machine_unreachable", "machine_missing", "desk_version", "desk_not_allowed", "desk_shell_not_allowed", "lend_not_allowed"]);
 export const machineProblem = (error: unknown): string => {
   const code = error instanceof ApiError ? (error.detail as { code?: unknown } | undefined)?.code : undefined;
   return typeof code === "string" && STATE_CODES.has(code) ? code : "";
@@ -83,6 +83,7 @@ export const machineProblem = (error: unknown): string => {
 /** つなぎ直しても変わらない、WebSocket の断り（番号は 4503 か 4403、理由は reason）。寝ている・届かないは、ここに無い。 */
 const REFUSED: Record<string, string> = {
   desk_not_allowed: "この機械を使う許可がありません",
+  desk_shell_not_allowed: "この機械の端末を使う許可がありません",
   lend_not_allowed: "この機械を使う許可がありません",
   desk_version: "この機械とは AONEXIS の版が違います",
   desk_not_offered: "この操作は、ほかの機械では使えません",

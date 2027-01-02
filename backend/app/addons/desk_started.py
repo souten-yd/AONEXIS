@@ -1,5 +1,6 @@
 """借り手がこの機械の画面の API（desk.py）で始めた物の控え。許可が無くなったら、まだ動いている物を止める。約束は docs/one-desk.md の「取り消したとき」。
 
+- 端末の許可（shell）だけが無くなったときは、その許可で始めた物だけを止める（行の permit）。
 - 控えるのは、端末・プログラムの実行・作業場のアプリ・会話の返事・そのほかの仕事。始めた口の答えにある番号で覚える。端末と実行は
   AONEXIS を再起動しても動き続けるので、ファイルに置く。
 - 止められないのは、もとからあった端末に打った物と、端末から切り離して動かした物（nohup など）。鍵をかけた端末も、だれも閉じられない決まりなので残る。
@@ -187,13 +188,13 @@ def _found(shape: str, answer: bytes | bytearray) -> tuple[str, Any] | None:
     return (kind, given) if given else None
 
 
-async def note(session: Session, shape: str, values: dict[str, str], answer: bytes | bytearray) -> bool:
-    """始める口が、うまく答えた。始まった物があれば控えて、真を返す。"""
+async def note(session: Session, permit: str, shape: str, values: dict[str, str], answer: bytes | bytearray) -> bool:
+    """始める口が、うまく答えた。始まった物があれば控えて、真を返す。permit は、始めるのに頼った許可。"""
     found = _found(shape, answer)
     if found is None:
         return False
     kind, key = found
-    row = {"borrower": session.id, "kind": kind, "key": key, "name": values.get("name", ""), "owner": session.owner_user_id, "at": time.time()}
+    row = {"borrower": session.id, "permit": permit, "kind": kind, "key": key, "name": values.get("name", ""), "owner": session.owner_user_id, "at": time.time()}
     same = lambda one: all(one[part] == row[part] for part in ("borrower", "kind", "key", "name"))          # noqa: E731
 
     def keep() -> None:
@@ -206,10 +207,14 @@ async def note(session: Session, shape: str, values: dict[str, str], answer: byt
     return True
 
 
-async def stop(borrower: str) -> None:
-    """許可が無くなった。この借り手が始めて、まだ動いている物を止める。止められなかった物は控えに残り、次に呼ばれたときにまた試す。"""
+def _needs_shell(row: dict[str, Any]) -> bool:
+    return row.get("permit", "shell" if row["kind"] == "terminal" else "desk") == "shell"          # 前の版が書いた行に、permit は無い
+
+
+async def stop(borrower: str, permit: str = "desk") -> None:
+    """許可が無くなった。この借り手が（端末の許可だけなら、その許可で）始めて、まだ動いている物を止める。止められなかった物は控えに残り、次に呼ばれたときにまた試す。"""
     ended = []
-    for row in [row for row in await asyncio.to_thread(_rows) if row["borrower"] == borrower]:
+    for row in [row for row in await asyncio.to_thread(_rows) if row["borrower"] == borrower and (permit == "desk" or _needs_shell(row))]:
         if await asyncio.to_thread(_alive, row):
             try:
                 await _KINDS[row["kind"]][2](row)
@@ -232,10 +237,12 @@ def _log(row: dict[str, Any], result: str) -> None:
     lending._audit("desk.stop", borrower=row["borrower"], result=result, kind=row["kind"], id=str(row["key"]))  # noqa: SLF001
 
 
-def running() -> dict[str, dict[str, int]]:
-    """借り手ごとの、取り消すと止まる物の名前と数。許可の画面が見せる。"""
-    counts: dict[str, Counter[str]] = {}
+def running() -> dict[str, dict[str, dict[str, int]]]:
+    """借り手ごとの、取り消すと止まる物の名前と数。desk は全部、shell は端末の許可だけを外したときに止まる分。許可の画面が見せる。"""
+    counts: dict[str, dict[str, Counter[str]]] = {}
     for row in _rows():
         if _alive(row):
-            counts.setdefault(row["borrower"], Counter())[_KINDS[row["kind"]][0]] += 1
-    return {borrower: dict(count) for borrower, count in counts.items()}
+            mine = counts.setdefault(row["borrower"], {"desk": Counter(), "shell": Counter()})
+            for permit in ("desk", "shell") if _needs_shell(row) else ("desk",):
+                mine[permit][_KINDS[row["kind"]][0]] += 1
+    return {borrower: {permit: dict(count) for permit, count in mine.items()} for borrower, mine in counts.items()}

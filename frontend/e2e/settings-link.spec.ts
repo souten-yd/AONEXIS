@@ -21,9 +21,11 @@ for (const width of WIDTHS) {
     const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
     await page.goto("/settings/nodes");
-    await expect(card.getByTestId("link-things")).toHaveText(/^使わせる物: モデル・.*Nexarch のチーム・コマンドの実行・ファイル・プロジェクト・会話・電源$/);   // 既定は、自分の機械に全部
-    await expect(card.getByTestId("link-strong")).toContainText("ファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます");   // 強い許可は、押す前に中身を見せる
-    await expect(card.getByTestId("link-strong")).toContainText("端末を使える人は、この機械の AONEXIS が読める物を、鍵をかけた会話も含めて何でも読めます");
+    await expect(card.getByTestId("link-things")).toHaveText(/^使わせる物: モデル・.*Nexarch のチーム・コマンドの実行・ファイル・プロジェクト・会話・電源$/);   // 既定は、端末のほか全部
+    await expect(card.getByTestId("link-strong")).toContainText("ファイルを読む・書く・消す、プロジェクトのプログラムを動かす、GitHub へ出すことができます");   // 強い許可は、押す前に中身を見せる
+    const shell = card.getByRole("checkbox", { name: "この機械の端末と CLI も、相手の画面から使わせる" });
+    await expect(shell).not.toBeChecked();                                                             // 端末は、選んだときだけ
+    await expect(card.getByText(/切だと、相手の画面から、この機械の端末と Claude Code・Codex・OpenCode のコンソールを開けません/)).toBeVisible();
     expect(await info()).toMatchObject({ schema: "aonexis-link/1", open: false });
     expect(Object.keys(await info()).sort()).toEqual(["instance", "name", "open", "os", "schema", "version"]);
     await shot("start"); await fits();
@@ -32,6 +34,7 @@ for (const width of WIDTHS) {
     await expect(card.getByTestId("link-things")).toHaveText("使わせる物: モデル");                       // 何も選ばなければ、モデルだけ
     await card.getByRole("checkbox", { name: "コマンドの実行も任せられるようにする" }).click();
     await expect(card.getByTestId("link-things")).toHaveText("使わせる物: モデル・コマンドの実行");
+    await expect(shell).toBeDisabled();                                                                // 端末だけは許せない
     await page.screenshot({ path: `test-results/link-offer-choose-${width}.png`, fullPage: true }); await fits();
 
     await card.getByRole("button", { name: "つなぐ", exact: true }).click();
@@ -54,7 +57,9 @@ for (const width of WIDTHS) {
       expect((await request.put("/api/v1/llm/v1/lend/borrowers/me", { headers: { ...HOST, Authorization: `Bearer ${stopped.api_key}`, "X-Control-Deck-Lend": stopped.secret } })).status()).toBe(403);
     }
 
-    await card.getByRole("button", { name: "自分の機械に全部使わせる" }).click();
+    await card.getByRole("button", { name: "自分の機械に使わせる" }).click();
+    await shell.click();
+    await expect(card.getByTestId("link-things")).toHaveText(/会話・端末と CLI・電源$/);
     await card.getByRole("button", { name: "つなぐ", exact: true }).click();
     await expect(code).toHaveText(/^\d{6}$/);
     const second = (await code.textContent())!;
@@ -73,7 +78,9 @@ for (const width of WIDTHS) {
     await expect(page.getByText(given.secret)).toHaveCount(0);
 
     const row = page.getByTestId("addon-lending").getByTestId("addon-borrower").filter({ hasText: `司令塔${width}` });   // 今ある「ほかの機械へ貸す」に並ぶ
-    await expect(row.getByText(/^貸している物: .*コマンドの実行・ファイル・プロジェクト・会話・電源$/)).toBeVisible();
+    await expect(row.getByText(/^貸している物: .*コマンドの実行・ファイル・プロジェクト・会話・端末と CLI・電源$/)).toBeVisible();
+    await expect(shell).not.toBeChecked();                                                             // 次につなぐ機械へ、選びを持ち越さない
+    await expect(card.getByTestId("link-shell-before")).toContainText(`司令塔${width} は、いま端末と CLI も使えます`);
     await row.getByRole("button", { name: "貸す物を変える" }).click();
     await expect(row.getByRole("checkbox", { name: "電源も任せられるようにする" })).toBeChecked();
     const opened = await request.post("/api/v1/llm/v1/lend/desk/api", { data: {}, headers: { ...mine, "X-Control-Deck-Version": (await info()).version, "X-Control-Deck-Desk-Path": "terminals" } });
@@ -161,7 +168,7 @@ for (const width of WIDTHS) {
     await expect(done).toContainText("モデル 2 個が使えます");
     await expect(done).toContainText("Wi-Fi だけの機械です");
     await expect(done.getByTestId("link-back")).toContainText("推論 PC からも、この機械のモデルを使えます。");
-    expect(sent[1]).toEqual({ host: "100.64.0.5", code: "654321", trust_ack: true, back: { addons: [], teams: false, work: false, desk: false, power: false } });
+    expect(sent[1]).toEqual({ host: "100.64.0.5", code: "654321", trust_ack: true, back: { addons: [], teams: false, work: false, desk: false, shell: false, power: false } });
     await page.getByTestId("inference-node-form").screenshot({ path: `test-results/link-join-done-${width}.png` }); await fits();
     await expect(done.getByRole("link", { name: /仕事の配り方/ })).toHaveAttribute("href", "/settings/placement");
     await done.getByRole("button", { name: "完了" }).click();
@@ -201,7 +208,7 @@ for (const width of WIDTHS) {
     await join.getByRole("button", { name: "自分の機械としてつなぐ" }).click();
     await expect(done).toContainText("推論 PC につながりました");                                          // 逆向きだけ失敗しても、つながりは残る
     await expect(done.getByTestId("link-back-failed")).toHaveText(`推論 PC からこちらは使えません${why}`);
-    expect(sent[0].back).toEqual({ addons: [], teams: false, work: false, desk: true, power: false });
+    expect(sent[0].back).toEqual({ addons: [], teams: false, work: false, desk: true, shell: false, power: false });
     await form.screenshot({ path: `test-results/link-both-failed-${width}.png` }); await fits();
     await page.emulateMedia({ colorScheme: "dark" });
     await form.screenshot({ path: `test-results/link-both-failed-dark-${width}.png` });
@@ -221,7 +228,7 @@ for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: width === 1280 ? 900 : 800 });
     await establishSession(page, context);
     await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
-    const lent = { addons: [], teams: false, work: true, desk: true, power: false };
+    const lent = { addons: [], teams: false, work: true, desk: true, shell: true, power: false };
     const found = { via: "aonexis", host: "https://pc.example.ts.net", label: "pc", name: "推論 PC", kind: "linux", profile: "", version: "0.468.0", pairing_open: true, registered: false, registered_as: "", relink: true, off: true, lent };
     const backs = [{ state: "kept", message: "推論 PC から、この機械へ届きませんでした。" }, { state: "revoked", message: "" }], sent: { back: unknown }[] = [];
     await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({ tailscale: "ok", tried: 1, found: [found], skipped: [] })));
@@ -237,16 +244,17 @@ for (const width of WIDTHS) {
     await page.goto("/settings/nodes");
     await enter();
     await expect(join.getByTestId("link-again")).toContainText("いまは「無効」ですが、つなぐと有効に戻ります。");
-    await expect(join.getByText("使わせる物: モデル・コマンドの実行・ファイル・プロジェクト・会話", { exact: true })).toBeVisible();        // 前に許した物から始める（黙って減らさない）
+    await expect(join.getByText("使わせる物: モデル・コマンドの実行・ファイル・プロジェクト・会話", { exact: true })).toBeVisible();        // 前に許した物から始める
+    await expect(join.getByTestId("link-shell-before")).toContainText("つなぎ直すと、切になります");                                          // 端末だけは選び直してもらう（黙って切らない）
     await join.getByRole("button", { name: "自分の機械としてつなぐ" }).click();
     await expect(done.getByTestId("link-back-failed")).toHaveText("推論 PC に使わせる物は、前のままです推論 PC から、この機械へ届きませんでした。");
-    expect(sent[0].back).toEqual(lent);
+    expect(sent[0].back).toEqual({ ...lent, shell: false });
     await form.screenshot({ path: `test-results/link-again-kept-${width}.png` }); await fits();
     await done.getByRole("button", { name: "完了" }).click();
 
     await enter();
     await join.getByRole("checkbox", { name: "こちらの機械も使えるようにする" }).click();
-    await expect(join.getByText("つなぐと、前から使わせている物（モデル・コマンドの実行・ファイル・プロジェクト・会話）を取り消します。推論 PC が始めて、まだ動いている物も止まります", { exact: true })).toBeVisible();
+    await expect(join.getByText("つなぐと、前から使わせている物（モデル・コマンドの実行・ファイル・プロジェクト・会話・端末と CLI）を取り消します。推論 PC が始めて、まだ動いている物も止まります", { exact: true })).toBeVisible();
     await form.screenshot({ path: `test-results/link-again-off-${width}.png` }); await fits();
     await page.emulateMedia({ colorScheme: "dark" });
     await form.screenshot({ path: `test-results/link-again-off-dark-${width}.png` });

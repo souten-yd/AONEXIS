@@ -21,10 +21,11 @@ type Addons = AddonLending["addons"];
 export const PERMITS = [
   ["teams", "Nexarch のチーム", "Nexarch のチームも任せられるようにする", "この機械の Claude・Codex のログインと計算の力を使い、頼まれた仕事のためにコマンドを動かします"],
   ["work", "コマンドの実行", "コマンドの実行も任せられるようにする", "この機械の計算の力で、頼まれたコマンドを箱の中で動かします"],
-  ["desk", "ファイル・プロジェクト・会話", "この機械のファイル・プロジェクト・会話を、そのまま使わせる", "強い許可です。相手は、許した置き場のファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます。端末を使える人は、この機械の AONEXIS が読める物を、鍵をかけた会話も含めて何でも読めます。自分の機械にだけ許してください"],
+  ["desk", "ファイル・プロジェクト・会話", "この機械のファイル・プロジェクト・会話を、そのまま使わせる", "強い許可です。相手は、許した置き場のファイルを読む・書く・消す、プロジェクトのプログラムを動かす、GitHub へ出すことができます。自分の機械にだけ許してください"],
+  ["shell", "端末と CLI", "この機械の端末と CLI も、相手の画面から使わせる", "切だと、相手の画面から、この機械の端末と Claude Code・Codex・OpenCode のコンソールを開けません。端末を使う人は、この機械の AONEXIS が読める物を、鍵をかけた会話も含めて全部読めます"],
   ["power", "電源", "電源も任せられるようにする", "使っていないときに、相手がこの機械を眠らせる・電源を切ることができます。だれかが使っている間は止めません"],
 ] as const;
-export const NOTHING: LentThings = { addons: [], teams: false, work: false, desk: false, power: false };
+export const NOTHING: LentThings = { addons: [], teams: false, work: false, desk: false, shell: false, power: false };
 export const nothing = (things: LentThings) => things.addons.length === 0 && !PERMITS.some(([key]) => things[key]);
 export const lentNames = (things: LentThings, addons: Addons) =>
   [...things.addons.map((id) => addons.find((addon) => addon.id === id)?.name ?? id), ...PERMITS.filter(([key]) => things[key]).map(([, name]) => name)].join("・");
@@ -81,7 +82,8 @@ export function LendChoice({ addons, chosen, onChange }: { addons: Addons; chose
       )}
       <div className="border-t border-zinc-200 pt-2 dark:border-zinc-700">
         {PERMITS.map(([key, , label, hint]) => (
-          <SwitchRow key={key} label={label} ariaLabel={label} hint={hint} checked={chosen[key]} onChange={(on) => onChange({ ...chosen, [key]: on })} />
+          <SwitchRow key={key} label={label} ariaLabel={label} hint={key === "shell" && !chosen.desk ? `${hint}。「ファイル・プロジェクト・会話」を入にすると選べます` : hint} checked={chosen[key]} disabled={key === "shell" && !chosen.desk}
+            onChange={(on) => onChange({ ...chosen, [key]: on, ...(key === "desk" && !on ? { shell: false } : {}) })} />
         ))}
       </div>
     </div>
@@ -115,8 +117,14 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
   const act = useLendingAction();
   const [editing, setEditing] = useState<LentThings | null>(null);
   const [removing, setRemoving] = useState(false);
-  const opened = Object.entries(row.desk_open).map(([name, count]) => `${name} ${count} つ`).join("・");
-  const closing = opened ? `${row.name} が始めて、まだ動いている物も止まります（${opened}）。` : "";
+  const [dropping, setDropping] = useState(false);
+  const { addons: lent, teams, work, desk, shell, power } = row;
+  const now: LentThings = { addons: lent, teams, work, desk, shell, power };
+  const ends = (open: Record<string, number>) => {
+    const names = Object.entries(open).map(([name, count]) => `${name} ${count} つ`).join("・");
+    return names ? `${row.name} が始めて、まだ動いている物も止まります（${names}）。` : "";
+  };
+  const closing = ends(row.desk_open), closingShell = ends(row.shell_open);
   return (
     <li className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-testid="addon-borrower">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -128,17 +136,33 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
           {!row.owner_ok && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">許可した管理者が無効になったため、貸し出しは止まっています。取り消して、相手の機械から頼み直してください。</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={plain} aria-expanded={editing !== null} onClick={() => setEditing(editing ? null : { addons: row.addons, teams: row.teams, work: row.work, desk: row.desk, power: row.power })}>{editing ? "閉じる" : "貸す物を変える"}</button>
+          <button type="button" className={plain} aria-expanded={editing !== null} onClick={() => setEditing(editing ? null : now)}>{editing ? "閉じる" : "貸す物を変える"}</button>
           <button type="button" className={plain} onClick={() => setRemoving(true)}>取り消す</button>
         </div>
       </div>
+      {row.carried && !editing && (
+        <div className="mt-3 rounded-xl bg-amber-500/10 p-3" data-testid="lend-carried">
+          <p className="break-words text-sm">{row.name} は、前からの許しで、この機械の端末と CLI も使えます。</p>
+          <p className={`mt-1 ${settingsHintClass}`}>端末は、別に選べるようになりました。選ぶまでは、今までどおり使えます。</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" className={main} disabled={act.isPending} onClick={() => act.mutate({ run: () => changeBorrower(row.id, now), done: `${row.name} に、端末も続けて使わせます` })}>続ける</button>
+            <button type="button" className={plain} disabled={act.isPending} onClick={() => setDropping(true)}>端末を外す</button>
+          </div>
+        </div>
+      )}
       {editing && (
         <div className="mt-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
           <LendChoice addons={addons} chosen={editing} onChange={setEditing} />
           {row.desk && !editing.desk && closing && <p className="mt-3 break-words text-xs text-amber-700 dark:text-amber-300">保存すると、{closing}</p>}
+          {row.shell && editing.desk && !editing.shell && closingShell && <p className="mt-3 break-words text-xs text-amber-700 dark:text-amber-300">保存すると、{closingShell}</p>}
           <button type="button" className={`${main} mt-3`} disabled={nothing(editing) || act.isPending}
             onClick={() => act.mutate({ run: () => changeBorrower(row.id, editing), done: "貸す物を変えました" }, { onSuccess: () => setEditing(null) })}>保存</button>
         </div>
+      )}
+      {dropping && (
+        <ConfirmDialog title="端末を外しますか" confirmLabel="端末を外す" cancelLabel="やめる" busy={act.isPending}
+          message={`${row.name} の画面から、この機械の端末と CLI を使えなくなります。${closingShell}ファイル・プロジェクト・会話は、今までどおり使えます。`}
+          onConfirm={() => act.mutate({ run: () => changeBorrower(row.id, { ...now, shell: false }), done: `${row.name} から、端末を外しました` }, { onSettled: () => setDropping(false) })} onClose={() => setDropping(false)} />
       )}
       {removing && (
         <ConfirmDialog title="貸し出しを取り消しますか" confirmLabel="取り消す" cancelLabel="やめる" busy={act.isPending}

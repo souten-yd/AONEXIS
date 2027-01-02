@@ -549,7 +549,7 @@ def test_each_kind_of_started_thing_is_stopped_its_own_way(two, monkeypatch):   
         db.query(ChatQueuedRequest).filter(ChatQueuedRequest.id.endswith(mark)).delete()
         db.query(ChatMessage).filter(ChatMessage.id.endswith(mark)).delete()
         db.commit()
-    offered = {shape for method, shape, _pattern in desk._TABLE if method == "POST"}
+    offered = {shape for _kind, method, shape, _pattern in desk._TABLE if method == "POST"}
     assert set(desk_started._STARTS) <= offered
 
 

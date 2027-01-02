@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7942 テスト（目的の未記入 7 ファイル）
-- E2E: 273 spec、840 テスト
+- backend: 626 ファイル、7951 テスト（目的の未記入 7 ファイル）
+- E2E: 274 spec、843 テスト
 
 ## backend（backend/tests）
 
@@ -2718,6 +2718,20 @@
 - `test_what_cannot_be_stopped_is_written_and_does_not_stop_the_rest` — 持ち主が鍵をかけた端末は閉じられない。記録に失敗として残し、残りは止める。
 - `test_a_change_that_breaks_half_way_is_written_as_a_failure` — 中が書いた後に失敗した変更も、だれの物かが残る。答えの途中で失敗したときも、成功とは書かない。
 - `test_sockets_asked_for_at_once_do_not_pass_the_limit` — 数えてから載せるまでの間に、ほかの頼みが入らない。断った物は、端末を開いた記録に残さない。
+
+### backend/tests/test_desk_shell.py
+
+目的: ほかの機械に許す物のうち、端末だけを別に選べる（docs/one-desk.md の「許可」）。 目的: 画面の許可（desk）だけの相手に、この機械の端末は 1 つも開かないこと。前から許してある相手は、人が選ぶまで前のまま（黙って広げない・黙って切らない）で、版を戻しても広がらないこと。 評価: 通す道の表の全部の行を、許しの 4 通り（無し・desk だけ・desk と端末・取り消した後）× OpenCode を箱で動かすか の 2 通りで、本物の HTTP の口から叩く。端末を作る関数を呼ぶ所の数を固定し、増えたら落ちる。 記録は、前の版のコードそのもの（タグがある所では git show で取り出した物、無ければ同じ読み方の写し）にも読ませる。 対象: file:backend/app/addons/desk.py, file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py, file:backend/app/addons/desk_started.py, file:backend/app/addons/at.py, file:backend/app/cli.py, feature:one-desk 根拠: 2027-01-02 の改修の段 S1（ほかの機械に許す物から、端末を分ける）。利用者は、司令塔の画面から推論 PC の端末とプロジェクトを毎日使っている。
+
+- `test_every_row_opens_only_with_its_permission` — 表の全部の行 × 許し × OpenCode を箱で動かすか。箱を使わない機械では、OpenCode の会話の行も端末の許可が要る。
+- `test_a_row_without_its_kind_stops_the_start` — 要る許可を書き忘れた行は、黙って通さず、読み込みで落ちる。
+- `test_every_way_to_make_a_terminal_needs_the_terminal_permission`
+- `test_an_earlier_permission_stays_as_it_was_until_someone_chooses` — 更新しただけでは、記録も使える物も変わらない。画面が印を出し、更新の前から開いていた画面で保存しても、そのまま。
+- `test_the_version_before_opens_nothing_it_was_not_given` — 版を戻しても広がらない。前の版が書き直した後に、また新しい版へ上げても広がらない。
+- `test_taking_the_terminal_away_leaves_everything_else` — 相手が開いた端末と、開いている流れは止まる。持ち主の端末・流れているファイル・送っている途中の本文は止まらない。外す前に、止まる数を言う。
+- `test_what_was_started_with_the_terminal_permission_ends_with_it` — 箱を使わない機械で相手が送った会話は、端末の許可で始まっているので、外すと止まる。箱の中の会話は続く。
+- `test_the_terminal_is_off_unless_chosen`
+- `test_the_command_that_shows_a_number_leaves_the_terminal_off` — 画面の無い機械の命令でも、端末は書いたときだけ許す。切のときは、何が使えないかを言う。
 
 ### backend/tests/test_dev_check.py
 
@@ -12480,6 +12494,14 @@
 - OpenCode のページ: 作る場所に相手を選ぶと、相手に作り、そのまま相手の会話が開く
 - 使える機械が手元だけのときは、作る場所も AI の選択も出ない
 
+### frontend/e2e/one-desk-shell.spec.ts
+
+目的: 目的: ほかの機械に許す物のうち、端末だけを別に選べる。前から許してある機械は、人が選ぶまで前のまま使え、続けるか外すかを 1 回で選べる。 端末を許されていない側の画面は、聞く前に理由を出し、押しても動かないボタンを出さない。 評価: 許しの口と 2 台を模擬し、送った中身・出る文・頼みが出ないことを見る。幅 320・390・1280・1440 の写真を残し、横にはみ出さない。 対象: file:frontend/src/features/settings/AddonLendingSettings.tsx, file:frontend/src/pages/Terminal.tsx, file:frontend/src/features/workflows/RunCommandSheet.tsx, file:frontend/src/features/commander/FarConsoles.tsx 根拠: 2027-01-02 の改修の段 S1。利用者は司令塔の画面から推論 PC の端末を毎日使っているので、更新だけで使えなくならないこと。約束は docs/one-desk.md。 */
+
+- 前からの許し（${width}px）: 続けるか外すかを選べ、外す前に何が止まるかを言う
+- つなぐ（${width}px）: 端末は切で見せ、切だと何が出来ないかを言う
+- 端末を許されていない機械（${width}px）: 端末・実行・コンソールは、聞く前に理由を出す
+
 ### frontend/e2e/one-desk.spec.ts
 
 目的: 目的: ほかの機械（相手）のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使える。 別の機械へ切り替えた直後の削除・保存・送信は、必ずその機械へ行き、もう一方には 1 つも届かない。 評価: 2 台とも同じ道・同じ名前の中身で模擬し（support/desk.ts）、変える頼みがどちらへ届いたかを全部数える。混ざれば落ちる。 対象: file:frontend/src/api/machine.ts, file:frontend/src/features/machines/machines.ts, file:frontend/src/pages/Files.tsx, file:frontend/src/pages/ProjectLab.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/pages/Terminal.tsx 根拠: 2026-12-28 利用者「推論 PC で開発し、1 台のように見えるように」。約束は docs/one-desk.md。 */
@@ -13284,7 +13306,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8782・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 900・試験 8794・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13759,12 +13781,12 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 38 |
+| `addons` | 39 | 39 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 8 | 68 |
+| `assistant` | 8 | 69 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
@@ -13780,8 +13802,8 @@
 | `memory` | 0 | 2 |
 | `models` | 25 | 157 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 58 |
-| `one-desk` | 8 | 0 |
+| `nexarch` | 8 | 59 |
+| `one-desk` | 9 | 0 |
 | `opencode` | 5 | 39 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
@@ -13795,7 +13817,7 @@
 | `speech` | 1 | 9 |
 | `standby` | 7 | 5 |
 | `system` | 6 | 15 |
-| `terminal` | 11 | 10 |
+| `terminal` | 11 | 11 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 97 |
 
