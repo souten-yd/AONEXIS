@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8099 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8101 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、862 テスト
 
 ## backend（backend/tests）
@@ -10740,6 +10740,8 @@
 - `test_opencode_in_a_booked_run_is_a_booking` — 目的: 予約のワークフローの中の OpenCode が送る AI の頼みも「予約」と数え、ゲームをする機械を起こさない。人が画面から頼んだ OpenCode は、人の頼みのまま。
 - `test_a_booked_opencode_never_rouses_a_gaming_machine_behind_the_scenes` — 目的: この機械で足りない重い仕事が裏で起こす機械も、予約の中の OpenCode ならゲームをする機械を選ばない（人の頼みなら、要る訳があれば選ぶ）。対象: auto_spread._asleep。
 - `test_the_booked_mark_cannot_be_made_up_and_never_sticks_to_a_shared_server` — 目的: 予約の印は「起こさない」でも止まらないので、外の呼び手が書いた物は受けない。会話のサーバーは人の頼みと使い回すので、印を付けない。起動し直しても印は生きる。箱の中継は印を通す。
+- `test_the_booked_mark_lasts_for_days_and_then_wakes_nothing` — 目的: 予約の印は、何日も動く予約の途中では切れない。期限を過ぎた印は、人の頼みにも予約にも戻さず、人の待っていない仕事として、何も起こさず、聞きもしない。どの実行の物かが印で分かる。
+- `test_whether_a_machine_may_be_woken_depends_on_who_asked` — 目的: 行き先の見込みと一覧も、だれの頼みかで答えを変える。人なら、訳のあるゲームをする機械と推論の機械を起こせる。予約なら、ゲームをする機械は起こさない。「起こさない」では、予約だけが推論の機械を起こせる。
 - `test_a_booking_wakes_a_machine_nobody_has_looked_at_yet` — 目的: 予約と控えの写しは、ゲームをする機械かをまだ確かめていない機械でも止まらない（利用者が決めた仕事。前の版のとおり）。
 
 ### backend/tests/test_wake_rules.py
@@ -13523,7 +13525,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8961・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 試験ファイル 910・試験 8963・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 494 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

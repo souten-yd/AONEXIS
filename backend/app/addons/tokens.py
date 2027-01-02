@@ -26,6 +26,9 @@ MAX_TOKEN_TTL_SECONDS = 8 * 60 * 60
 # 使うたびに利用者の在籍と有効状態を DB で引き直す（無効化すれば即座に弾かれる）。
 FRAME_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60
 MAX_FRAME_TOKEN_TTL_SECONDS = 90 * 24 * 60 * 60
+# 予約の中で始めた OpenCode の印（node_router.booked_header）。起こしてよい機械を決めるだけで、Add-on の API には使えない。何日も動く予約の途中で切れない長さにする。
+BOOKED_TOKEN_TTL_SECONDS = 3 * 24 * 60 * 60
+_MAX_TTL = {"frame": MAX_FRAME_TOKEN_TTL_SECONDS, "booked": BOOKED_TOKEN_TTL_SECONDS}      # ほかの kind は MAX_TOKEN_TTL_SECONDS
 _KEY_NAME = "addon-token.key"
 
 
@@ -97,7 +100,7 @@ def issue(
         raise AddonTokenError("actor user IDが不正です")
     # 上限は用途で分ける。frame は画面を開いている利用者の cookie なので長く、
     # 上流へ渡す service token は短いままにする。
-    ttl_limit = MAX_FRAME_TOKEN_TTL_SECONDS if kind == "frame" else MAX_TOKEN_TTL_SECONDS
+    ttl_limit = _MAX_TTL.get(kind, MAX_TOKEN_TTL_SECONDS)
     if (
         not isinstance(ttl_seconds, int)
         or isinstance(ttl_seconds, bool)
@@ -196,7 +199,7 @@ def verify(
         max_ttl_seconds = (
             FRAME_TOKEN_TTL_SECONDS if kind == "frame" else TOKEN_TTL_SECONDS
         )
-    ttl_limit = MAX_FRAME_TOKEN_TTL_SECONDS if kind == "frame" else MAX_TOKEN_TTL_SECONDS
+    ttl_limit = _MAX_TTL.get(kind, MAX_TOKEN_TTL_SECONDS)
     if (
         not isinstance(max_ttl_seconds, int)
         or isinstance(max_ttl_seconds, bool)
