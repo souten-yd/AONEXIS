@@ -1,5 +1,6 @@
 /** ホームの盤の元（docs/design-home-three-machines.md）。要約の machines・work を、機械の列と行と時間の並びへ直す。
- *  ここは純粋な関数だけ（画面・取得・時計に触らない）。試験は model.test.mjs。 */
+ *  ここは純粋な関数だけ（画面・取得・時計に触らない）。試験は model.test.mjs。機械の様子の言葉は、様子の表（features/machines/mood.ts）から。 */
+import { MOOD, moodOf, moodSentence, type Rest } from "../../machines/mood.ts";
 
 export type MachineState = "ready" | "working" | "gaming" | "asleep" | "waking" | "unreachable" | "off";
 export type WorkStatus = "running" | "queued" | "waiting" | "done" | "failed";
@@ -9,6 +10,8 @@ export interface HomeMachine {
   role: "command" | "standby" | "gaming" | "node";
   kind: "mac" | "linux" | string;
   state: MachineState; reason: string; can_wake: boolean;
+  /** 応答しない機械の見分け（休ませた記録があるか）。要約が返さない間は無い（その間は「休んでいます」と言い切らない）。 */
+  rest?: Rest | null;
   gpu: { name?: string | null; busy: number | null; vram_used_mb: number | null; vram_total_mb: number | null; temp: number | null } | null;
   cpu: number | null; memory: { used_mb: number; total_mb: number } | null;
   models: { id: string; kind?: string; runtime?: string | null; tps?: number | null }[];
@@ -174,7 +177,9 @@ export function countCrossings(board: Board): number {
 
 // ---- 言葉（機械の役・様子・時刻） ----
 export const ROLE_LABEL: Record<string, string> = { command: "司令塔", standby: "控え", gaming: "ゲーム", node: "" };
-export const STATE_LABEL: Record<MachineState, string> = { ready: "空いている", working: "動いている", gaming: "ゲーム中", asleep: "寝ている", waking: "起こしています", unreachable: "つながらない", off: "使わない設定" };      // off は、使わない設定の時だけ返る（電源が入っていても出る）
+export const STATE_LABEL: Record<MachineState, string> = { ready: "空いている", working: "動いている", gaming: "ゲーム中", asleep: MOOD.silent.word, waking: MOOD.waking.word, unreachable: MOOD.silent.word, off: "使わない設定" };
+/** 応答しない機械の言葉（休ませた記録がある時だけ「休んでいます」）。 */
+const downWord = (m: HomeMachine) => MOOD[moodOf(m.state, m.rest)].word;      // off は、使わない設定の時だけ返る（電源が入っていても出る）
 
 const hm = (at: number) => { const d = new Date(at * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
 /** 「3 分」「2 時間 10 分」 */
@@ -189,7 +194,7 @@ export const agoText = (at: number, now: number) => { const s = spanText(now - a
 
 /** 機械の様子に添える短い 1 行（いつから）。無ければ空。 */
 export function sinceText(m: HomeMachine, now: number): string {
-  if (m.state === "unreachable") return m.seen_at ? `最後に話せたのは ${agoText(m.seen_at, now)}` : "";
+  if (m.state === "unreachable") return m.seen_at ? `最後に見たのは ${agoText(m.seen_at, now)}` : "";
   const game = m.game && m.game !== STATE_LABEL.gaming ? m.game : "";      // 様子の言葉と同じなら、2 度は書かない
   if (m.since == null) return m.state === "gaming" ? game : "";
   if (m.state === "asleep" || m.state === "off") return `${hm(m.since)} から`;
@@ -234,14 +239,15 @@ export function downWorry(m: HomeMachine, busy: Set<string>, standby?: HomeStand
   const role = roleOf(m, standby);
   return m.state === "unreachable" && (role === "standby" || role === "command") && !m.can_wake;
 }
-/** 機械の様子の言葉。心配の要らない「つながらない」は、静かな言い方にする（早見表と同じ言葉）。 */
-export const CALM_DOWN = "切れているか、離れている";
+/** 機械の様子の言葉。応答しない機械は、心配の要る時も要らない時も同じ言葉で言う（違いは色と、見出しに出すかどうか）。 */
 const HOLD_LABEL: Record<string, string> = { power: "電源の操作中", server_down: "AONEXIS が動いていない" };
-export const stateText = (m: HomeMachine, worry: boolean) => (m.state === "unreachable" && m.hold && HOLD_LABEL[m.hold] ? HOLD_LABEL[m.hold] : m.state === "unreachable" && !worry ? CALM_DOWN : STATE_LABEL[m.state]);
+export const stateText = (m: HomeMachine, _worry?: boolean) => (m.state === "unreachable" && m.hold && HOLD_LABEL[m.hold] ? HOLD_LABEL[m.hold] : m.state === "unreachable" || m.state === "asleep" ? downWord(m) : STATE_LABEL[m.state]);
 /** 盤の列・板に出す短い言い方 */
-export const stateShort = (m: HomeMachine, worry: boolean) => (m.state === "unreachable" && m.hold && HOLD_LABEL[m.hold] ? HOLD_LABEL[m.hold] : m.state === "unreachable" && !worry ? "切れている" : STATE_LABEL[m.state]);
+export const stateShort = stateText;
 /** 「起こす」を出せる機械か（静かな時も作業中も同じ）。寝ている・つながらないで、起こせる物。
  *  使わない設定（state が off）の機械と、起こしても意味が無い時（hold: 電源の操作中・AONEXIS が動いていない）には出さない。 */
+/** 「起こす」のボタンの名前（様子の表の 1 手。休んでいる = 起こす・応答が無い = 起こしてみる）。 */
+export const wakeAct = (m: HomeMachine) => { const mood = moodOf(m.state, m.rest); return mood === "unreachable" ? "もう一度起こす" : MOOD[mood].act || MOOD.resting.act; };
 export const canWake = (m: HomeMachine) => !m.here && m.can_wake && !m.hold && (m.state === "asleep" || m.state === "unreachable");
 
 export interface LeadInput {
@@ -271,7 +277,7 @@ export function leadOf(o: LeadInput): LeadView {
   if (queued > 0) bits.push(`${queued} 件が順番待ち`);
   if (o.running === 0 && cloud > 0) bits.push(`外の AI で ${cloud} 件が実行中`);
   const moving = bits.length > 0;
-  for (const m of ms) if (!m.here && m.state === "asleep" && !downWorry(m, busySet, o.standby)) bits.push(`${m.name} は寝ています`);
+  for (const m of ms) if (!m.here && m.state === "asleep" && !downWorry(m, busySet, o.standby)) bits.push(moodSentence(m.name, moodOf(m.state, m.rest), { short: true }));
   for (const m of ms) if (!m.here && m.state === "gaming") bits.push(`${m.name} はゲーム中`);
   const down = ms.filter((m) => downWorry(m, busySet, o.standby));
   const lateM = o.standby?.state === "late" ? ms.find((m) => m.id === o.standby!.standby && !down.includes(m)) : undefined;
@@ -303,11 +309,11 @@ export function leadOf(o: LeadInput): LeadView {
   if (o.missMachines) return view({ tone: "warn", title: "機械の様子を読めませんでした", sub: [missNote, sub()].filter(Boolean).join("　"), action: start });
   if (o.missAttention) return view({ tone: "warn", title: "要対応を読めませんでした", sub: sub(), action: start });
   if (down.length) {
-    // 寝ているだけの機械は「つながりません」と言わない（作業が残っている事を言う）
-    const asleep = down.every((m) => m.state === "asleep"), names = down.map((m) => m.name).join("・");
+    // 休ませた記録のある機械だけなら「休んでいます」と言う（作業が残っている事を言う）。ほかは「応答がありません」
+    const names = down.map((m) => m.name).join("・"), mood = down.every((m) => moodOf(m.state, m.rest) === "resting") ? "resting" : down.every((m) => moodOf(m.state, m.rest) === "unreachable") ? "unreachable" : "silent";
     const on = (m: HomeMachine, status: WorkStatus) => tracks.some((t) => t.machine === m.id && t.status === status);
     const left = down.some((m) => on(m, "running")) ? "動いている作業が残っています" : "";      // 順番待ちだけなら言わない（「n 件が順番待ち」が下に出る）
-    return view({ tone: "warn", title: asleep ? `${names} は寝ています` : `${names} につながりません`, sub: [left, lateM ? "写しも遅れています" : "", sub()].filter(Boolean).join("　") });
+    return view({ tone: "warn", title: moodSentence(names, mood, { short: true }), sub: [left, lateM ? "写しも遅れています" : "", sub()].filter(Boolean).join("　") });
   }
   if (lateM) return view({ tone: "warn", title: lateM.here ? "この機械への写しが遅れています" : `${lateM.name} への写しが遅れています`, sub: sub() });
   if (moving) return view({ tone: "ok", title: bits[0], sub: sub(bits[0]) || (queued > 0 ? "" : "待っていることはありません") });

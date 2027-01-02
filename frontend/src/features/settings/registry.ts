@@ -7,15 +7,18 @@
  *   - 1 つの値に、変える部品は 1 つ。2 か所に出すなら同じ部品を使う。ほかの場所には、いまの値と行き先だけ。
  *   - 面を開いたら、その用事に要る物（入切・モデル・鍵の状態・上限）がそろっている。案内だけの面は作らない。
  *
+ * 2027-01-02（docs/design-one-computer.md の段 2）: どこで動かすかは「おまかせ」。ふだん決めるのは「まかせ方」の 2 つだけで、
+ * 前からある細かい面（早見表・仕事の配り方・別の機械）は、中身を変えずに、その下の「くわしく」へ移した（面の id と URL は前のまま）。
+ *
  * ここに書くのは場所と名前と検索の語だけ。中身（部品）は pages/Settings.tsx が面の id で選ぶ。
  * 名前を変えた・場所を移した項目は、前の名前を `was` に残す（検索で前の名前からも辿れる・移った先で知らせる）。 */
 
 export type Can = (permission: string) => boolean;
 export type GroupId = "personal" | "ai" | "system";
-export type CategoryId = "account" | "appearance" | "companion" | "aitasks" | "models" | "guard" | "news" | "gpu" | "notifications" | "features" | "system";
+export type CategoryId = "account" | "appearance" | "companion" | "prefs" | "aitasks" | "models" | "guard" | "news" | "gpu" | "notifications" | "features" | "system";
 export type FaceId = CategoryId | "ai-map" | "usage" | "research" | "library" | "dev" | "team" | "nodes" | "placement" | "runpod" | "cloud" | "modelshare" | "keys"
   | "hardware" | "machine" | "schedule" | "extensions" | "skills" | "users";
-export type IconName = "switches" | "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
+export type IconName = "switches" | "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch" | "dial";
 
 export interface SettingsFace {
   id: FaceId;
@@ -23,6 +26,8 @@ export interface SettingsFace {
   /** 面の題名の下に出す 1 行。 */
   summary: string;
   allowed: (can: Can) => boolean;
+  /** 「くわしく」の面。ふだんは札に並べず、カテゴリの最初の面（まかせ方）の下の一覧から開く。 */
+  detail?: boolean;
 }
 
 export interface SettingsCategory {
@@ -61,12 +66,21 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     keywords: ["コンパニオン", "StopWatch", "CoreS3", "M5Stack", "腕時計", "時計", "機器", "組み付け", "USB", "ランチャー", "ChaosWatch", "ChaosHead", "SplashBox", "ファームウェア"],
     allowed: runs },
 
-  { id: "aitasks", group: "ai", label: "AI の使い方", summary: "どの作業がどのモデル・どこで動くかの早見表、作業ごとの AI の入・切とモデル、会話・調査・資料・開発・AI チームの使い方", icon: "switches",
-    keywords: ["早見表", "サマリー", "一覧", "配線", "どこで動く", "フロンティア", "OpenRouter", "Claude Code", "Codex", "RunPod", "入り切り", "入切", "オン", "オフ", "止める", "まとめて", "自動", "作業", "機械", "割り当て", "ニュース", "日刊", "週刊", "下ごしらえ", "一言要約", "Noesis", "メイン", "翻訳",
+  { id: "prefs", group: "ai", label: "まかせ方", summary: "どこで・どのモデルで動かすかは、おまかせです。決めるのは 2 つだけ。前に決めた細かい設定は「くわしく」に、そのまま残っています", icon: "dial",
+    keywords: ["おまかせ", "まかせ方", "休んでいる機械", "起こす", "起こさない", "聞いてから", "家の外の AI", "外の AI", "自分で決めた物", "おまかせに戻す", "くわしく", "寝ている", "スリープ",
+      "早見表", "サマリー", "一覧", "配線", "どこで動く", "機械", "配り方", "分散", "並列", "割り当て", "推論", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "電源", "控え", "貸す"],
+    allowed: manageOrRuns,
+    faces: [
+      { id: "prefs", label: "まかせ方", summary: "", allowed: manageOrRuns },
+      { id: "ai-map", label: "早見表", summary: "どの仕事が、いま頼むとどこで・どのモデルで動くかの一覧", allowed: manage, detail: true },
+      { id: "placement", label: "仕事の配り方", summary: "AI・画像と音楽・AI チーム・試験・コマンドを、どの機械で動かすか。自動か、自分で決めるか", allowed: manage, detail: true },
+      { id: "nodes", label: "別の機械", summary: "仕事を任せられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・電源と、ほかの機械へ貸す許可", allowed: manage, detail: true },
+    ] },
+  { id: "aitasks", group: "ai", label: "AI の使い方", summary: "作業ごとの AI の入・切とモデル、会話・調査・資料・開発・AI チームの使い方", icon: "switches",
+    keywords: ["フロンティア", "OpenRouter", "Claude Code", "Codex", "RunPod", "入り切り", "入切", "オン", "オフ", "止める", "まとめて", "自動", "作業", "機械", "割り当て", "ニュース", "日刊", "週刊", "下ごしらえ", "一言要約", "Noesis", "メイン", "翻訳",
       "AI アシスタント", "AI の記憶", "記憶", "メモリ", "名前", "圧縮", "Deep Research", "調査", "根拠", "Knowledge", "資料", "取り込み", "品質", "開発", "OpenCode", "役割", "隔離", "権限", "Nexarch", "AI チーム", "チームリーダー", "担い手", "LLM"],
     allowed: manageOrRuns,
     faces: [
-      { id: "ai-map", label: "早見表", summary: "", allowed: manage },
       { id: "aitasks", label: "入り切り", summary: "作業ごとの AI の入・切とモデル。動かす機械も見渡せます。", allowed: manage },
       { id: "usage", label: "チャットと記憶", summary: "アシスタントの名前・長い会話の自動圧縮・会話をまたぐ記憶", allowed: runs },
       { id: "research", label: "調査", summary: "Deep Research が集める根拠の量・かけてよい時間・読み取りの決まり", allowed: runs },
@@ -74,14 +88,12 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
       { id: "dev", label: "開発", summary: "OpenCode と AI アシスタントでの開発に使う設定です。", allowed: manageOrRuns },
       { id: "team", label: "AI チーム", summary: "新しいチームの既定（進め方・守り・担い手・上限）と、アカウント", allowed: runs },
     ] },
-  { id: "models", group: "ai", label: "AI を動かす場所", summary: "この機械のモデルと動かし方・別の機械・仕事の配り方・外部の GPU・クラウドの AI・モデルの共有", icon: "chip",
+  { id: "models", group: "ai", label: "AI を動かす場所", summary: "この機械のモデルと動かし方・外部の GPU・クラウドの AI・モデルの共有", icon: "chip",
     keywords: ["モデル", "LLM", "VLM", "Embed", "Reranker", "埋め込み", "並べ替え", "TTS", "ASR", "声", "音声", "ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "コンテキスト", "思考", "量子化", "自動で止める", "アンロード",
       "計算", "場所", "GPU", "推論", "機械", "配り方", "分散", "並列", "割り当て", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "RunPod", "ランポッド", "Pod", "Serverless", "クラウド", "Frontier", "フロンティア", "OpenRouter", "ゲートウェイ", "VRAM", "モデルの共有"],
     allowed: manageOrRuns,
     faces: [
       { id: "models", label: "この機械", summary: "この機械のモデルと、起動と停止・GPU の譲り方の決まりです。", allowed: manageOrRuns },
-      { id: "nodes", label: "別の機械", summary: "仕事を任せられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・電源と、ほかの機械へ貸す許可", allowed: manage },
-      { id: "placement", label: "仕事の配り方", summary: "AI・画像と音楽・AI チーム・試験・コマンドを、どの機械で動かすか。自動か、自分で決めるか", allowed: manage },
       { id: "runpod", label: "外部の GPU", summary: "RunPod の API キー・1 日の上限・使わない Pod の自動停止", allowed: manage },
       { id: "cloud", label: "クラウドの AI", summary: "OpenRouter など、外の会社の AI のプロバイダ・モデル・上限・送ってよい機能", allowed: manage },
       { id: "modelshare", label: "モデルの共有", summary: "この機械のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する", allowed: manage },
@@ -132,7 +144,8 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
 
 /** 前の URL → いまの面。古いリンク・ブックマークを切らない（面の id が今も同じものは、ここに書かなくても開ける）。
  *  2026-11-29: 操作性 → 表示と操作。2026-12-04: AI の記憶／AI アシスタント → チャットと記憶。
- *  2026-12-26: 計算の場所 → AI を動かす場所の「この機械」（2026-12-28 までの名前は「この PC」）。2026-12-28: 用途ごとの割り当て（placement）→ 同じ URL の「仕事の配り方」。 */
+ *  2026-12-26: 計算の場所 → AI を動かす場所の「この機械」（2026-12-28 までの名前は「この PC」）。2026-12-28: 用途ごとの割り当て（placement）→ 同じ URL の「仕事の配り方」。
+ *  2027-01-02: 早見表（ai-map）・仕事の配り方（placement）・別の機械（nodes）は「まかせ方 › くわしく」へ。面の id は同じなので、前の URL はそのまま開く。 */
 export const FACE_ALIASES: Record<string, FaceId> = { experience: "appearance", assistant: "usage", memory: "usage", chat: "usage", knowledge: "library", nexarch: "team", opencode: "dev", frontier: "cloud", privacy: "guard", cost: "guard", compute: "models" };
 
 /** 名前か場所が変わった面。前の URL で来た人に「ここへ移りました」と 1 行で知らせる。quiet は面の説明の「前の名前」を出さない。 */
@@ -166,10 +179,13 @@ export function resolvePlace(raw: string | undefined, can: Can): ResolvedPlace |
   return null;
 }
 
-/** 面の場所の書き方（「AI › 計算の場所 › 別の機械」）。 */
+/** 「くわしく」の面の集まりの名前。 */
+export const DETAIL_LABEL = "くわしく";
+
+/** 面の場所の書き方（「AI とニュース › まかせ方 › くわしく › 別の機械」）。カテゴリと同じ名前の面は、2 度は書かない。 */
 export function placeLabel(category: SettingsCategory, face?: SettingsFace | null): string {
   const group = SETTINGS_GROUPS.find((g) => g.id === category.group)!.label;
-  return [group, category.label, ...(face && category.faces ? [face.label] : [])].join(" › ");
+  return [group, category.label, ...(face && category.faces && face.label !== category.label ? [...(face.detail ? [DETAIL_LABEL] : []), face.label] : [])].join(" › ");
 }
 
 /* ───────── 検索の目録 ─────────
@@ -208,10 +224,15 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "USB でつないで登録", face: "companion", keywords: ["USB", "Wi-Fi", "prov"] },
   { label: "時計のアプリ（目録・取り込み）", face: "companion", keywords: ["ChaosWatch", "ChaosHead", "SplashBox", "ランチャー", "Release", "取り込み"] },
 
-  // AI の使い方 › 早見表
+  // まかせ方
+  { label: "休んでいる機械を起こすか（自動で起こす・聞いてから・起こさない）", face: "prefs", anchor: "[data-pref='wake']", was: "寝ている機械を起こして使う・寝ていたら自動で起こす", keywords: ["起こす", "寝ている", "スリープ", "Wake-on-LAN", "自動", "重い仕事"] },
+  { label: "家の外の AI を使うか（使わない・聞いてから・上限まで自動）", face: "prefs", anchor: "[data-pref='outside']", keywords: ["外の AI", "クラウド", "RunPod", "OpenRouter", "外部", "送る", "上限", "お任せ", "外部への送信"] },
+  { label: "自分で決めた物（前に決めた指定を見る・おまかせに戻す）", face: "prefs", anchor: "[data-testid='pins']", allowed: manage, keywords: ["指定", "割り当て", "戻す", "既定", "おまかせ", "固定"] },
+
+  // まかせ方 › くわしく › 早見表
   { label: "AI の早見表（どの作業が、どのモデル・どの機械で動くか）", face: "ai-map", anchor: "[data-testid='ai-map-table']", keywords: ["早見表", "サマリー", "まとめ", "表", "一覧", "割り当て", "LLM", "モデル", "OpenCode", "AI アシスタント", "Nexarch", "OpenRouter", "フロンティア", "Claude", "Codex", "RunPod", "次の候補", "自動", "指定"] },
   { label: "場所ごとに、頼っている作業を見る（推論 PC を止めると何が止まるか）", face: "ai-map", anchor: "[data-testid='ai-map-places']", keywords: ["絞る", "推論 PC", "ゲーム PC", "この機械", "止まる", "ここだけ", "寝ている", "別の機械"] },
-  { label: "確かめる AI の設定（鍵が無い・寝ている機械だけの指定・切）", face: "ai-map", anchor: "[data-testid='ai-map-check']", keywords: ["確かめる", "鍵が無い", "寝ている", "使えない", "要対応"] },
+  { label: "確かめる AI の設定（鍵が無い・休んでいる機械だけの指定・切）", face: "ai-map", anchor: "[data-testid='ai-map-check']", keywords: ["確かめる", "鍵が無い", "休んでいる", "寝ている", "使えない", "要対応"] },
 
   // AI の使い方 › 入り切り
   { label: "自動で動く AI の作業をまとめて止める", face: "aitasks", anchor: "[data-testid='ai-auto-power']", was: "AI を使う作業", keywords: ["入り切り", "入切", "一括", "全部止める", "オフ"] },
@@ -240,7 +261,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "AI チームの全体の既定（聞かずに進める・Web の調査・通知・同時並列・スウォーム）", face: "team", was: "Nexarch の設定", keywords: ["Nexarch", "自律", "閉じたチーム", "git init", "引き継ぐ", "並列", "上限"] },
   { label: "AI チームのアカウント・自動で戻す・再開の文言", face: "team", was: "機能ごとの AI", keywords: ["アカウント", "Claude", "Codex", "自動再開", "使用率"] },
 
-  // AI を動かす場所
+  // AI を動かす場所（別の機械・仕事の配り方の項目は「まかせ方 › くわしく」にある）
   { label: "会話と画像を読むモデル（LLM / VLM）", face: "models", was: "AI › モデル", keywords: ["LLM", "VLM", "ロード", "登録", "GGUF", "量子化", "コンテキスト", "CTX", "思考", "reasoning", "KV", "VISION", "投機デコード"] },
   { label: "検索に使うモデル（埋め込み・並べ替え）", face: "models", was: "AI › モデル", keywords: ["Embed", "Reranker", "埋め込み", "reranker", "ruri"] },
   { label: "声のモデル（読み上げ・聞き取り）", face: "models", was: "AI › モデル", keywords: ["TTS", "ASR", "音声", "マイク", "雑音除去", "入力フィルター", "Parakeet", "Supertonic", "whisper"] },

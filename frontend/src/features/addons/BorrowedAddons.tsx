@@ -8,24 +8,25 @@ import { TEAM_MACHINES_KEY } from "../../api/commander";
 import { wakeNode } from "../../api/inferenceNodes";
 import { placementKey } from "../../api/placement";
 import type { EffectiveAddon, EffectiveContribution } from "../../api/addons";
-import { WakeButton } from "../machines/MachineParts";
-import { useWakeMachine } from "../machines/machines";
+import { MOOD, WakeButton, moodOf, moodSentence, type Rest } from "../machines/MachineParts";
+import { useRests, useWakeMachine } from "../machines/machines";
 import { EmbeddedAddonView } from "./EmbeddedAddonView";
 import { BottomSheet, ConfirmDialog } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
 
 const OVERVIEW = ["addon-borrow"];
 const POWER: Record<string, string> = {
-  up: "起きている", busy: "使用中", asleep: "寝ている", waking: "起こしています", warming: "起動中", unknown: "未確認", missing: "登録が消えています", disabled: "無効",
+  up: "起きている", busy: "使用中", asleep: MOOD.silent.word, waking: MOOD.waking.word, warming: "起動中", unknown: "未確認", missing: "登録が消えています", disabled: "無効",
 };
 const PERMISSION: Partial<Record<BorrowMachine["permission"], string>> = { pending: "許可待ち", lapsed: "番号の期限切れ", revoked: "取り消された", none: "許可がありません" };
 /** 許可を頼むボタンの文（「仕事の配り方」の行と同じ）。 */
 export const ASK: Record<string, string> = { none: "許可を頼む", pending: "番号を見る", lapsed: "もう一度頼む", revoked: "もう一度頼む", approved: "任せられることを見る・増やす" };
 /** 相手の機械で、許可する所。 */
-const LENDER_FACE = "設定 › AI を動かす場所 › 別の機械";
+const LENDER_FACE = "設定 › まかせ方 › くわしく › 別の機械";
 const primary = "min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white hover:bg-accent-700 disabled:opacity-40";
 const quiet = "min-h-11 rounded-xl bg-zinc-100 px-4 text-sm font-medium hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800 dark:hover:bg-zinc-700";
-const powerLabel = (status: string) => POWER[status] ?? "応答がありません";
+/** 応答しない機械の言葉は、様子の表から（rest = 休ませた記録。無ければ「休んでいます」と言い切らない）。 */
+const powerLabel = (status: string, rest?: Rest | null) => (["asleep", "down", "cooldown"].includes(status) ? MOOD[moodOf("asleep", rest)].word : POWER[status] ?? MOOD.silent.word);
 const reason = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 function Chip({ text, good }: { text: string; good: boolean }) {
@@ -119,6 +120,7 @@ export function BorrowSheet({ machineId = "", onClose }: { machineId?: string; o
 function MachineOffer({ machine, onBack }: { machine: BorrowMachine; onBack: () => void }) {
   const queryClient = useQueryClient();
   const { data: overview } = useBorrowOverview(true);
+  const rest = useRests(["asleep", "down", "cooldown"].includes(machine.status)).get(machine.id)?.rest;
   const approved = machine.permission === "approved";
   const waiting = machine.permission === "pending";      // 許可されたかは、一覧（4 秒おき）がサーバーで聞き直す
   const asked = waiting || approved;
@@ -141,11 +143,11 @@ function MachineOffer({ machine, onBack }: { machine: BorrowMachine; onBack: () 
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" onClick={onBack} className={quiet}>戻る</button>
       <h3 className="min-w-0 flex-1 truncate text-sm font-semibold">{machine.name}</h3>
-      <Chip text={powerLabel(machine.status)} good={["up", "asleep"].includes(machine.status)} />
+      <Chip text={powerLabel(machine.status, rest)} good={["up", "asleep"].includes(machine.status)} />
     </div>
     {["asleep", "down", "cooldown"].includes(machine.status) && <div className="space-y-2 rounded-xl bg-zinc-50 p-3 text-sm dark:bg-zinc-950">
-      <p>{machine.can_wake ? "この機械は寝ています。頼む・選ぶ前に起こしてください。" : "この機械が応答しません。電源が入っているか確かめてください。"}</p>
-      {machine.can_wake && <button type="button" className={primary} disabled={wake.isPending} onClick={() => wake.mutate(machine.id)}>起こす</button>}
+      <p>{machine.can_wake ? `${moodSentence("この機械", moodOf("asleep", rest))}。頼む・選ぶ前に起こしてください。` : `${moodSentence("この機械", "silent")}。電源が入っているか確かめてください。`}</p>
+      {machine.can_wake && <button type="button" className={primary} disabled={wake.isPending} onClick={() => wake.mutate(machine.id)}>{MOOD[moodOf("asleep", rest)].act}</button>}
     </div>}
     {!machine.hand && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{machine.name} は手元の機械とみなしていないので、ファイルと守る資料は渡せません（「別の機械」で変えられます）。</p>}
     {!asked && machine.llm_only && <p className="rounded-xl bg-zinc-50 p-3 text-sm text-zinc-600 dark:bg-zinc-950 dark:text-zinc-300" data-testid="borrow-llm-only">LLM だけ使えます（この機械には AONEXIS がありません）。Add-on・AI チーム・コマンドは任せられません。</p>}
@@ -174,8 +176,8 @@ function MachineOffer({ machine, onBack }: { machine: BorrowMachine; onBack: () 
 }
 
 const WHY: Record<BorrowedScreen["screen"], (name: string) => string> = {
-  ready: () => "", asleep: (name) => `${name} は寝ています`, not_allowed: (name) => `${name} で許可が要ります`, old_version: (name) => `${name} と AONEXIS の版が違います`,
-  unreachable: (name) => `${name} につながりません`, gaming: (name) => `${name} はゲーム中です`, streaming: (name) => `${name} は配信中です`, forbidden: () => "管理者だけが開けます", missing: () => "機械の登録が見つかりません",
+  ready: () => "", asleep: (name) => moodSentence(name, "silent", { short: true }), not_allowed: (name) => `${name} で許可が要ります`, old_version: (name) => `${name} と AONEXIS の版が違います`,
+  unreachable: (name) => moodSentence(name, "silent", { short: true }), gaming: (name) => `${name} はゲーム中です`, streaming: (name) => `${name} は配信中です`, forbidden: () => "管理者だけが開けます", missing: () => "機械の登録が見つかりません",
 };
 const HELP: Partial<Record<BorrowedScreen["screen"], string>> = {
   asleep: "起こすと、このまま画面が開きます。1〜2 分かかることがあります。", old_version: "両方が同じ版になると、ひとりでに開きます。",
@@ -204,6 +206,7 @@ export function BorrowedScreenView({ addon, contribution, routePath }: { addon: 
   const key = [...OVERVIEW, "screen", addon.id];
   const { data, isError } = useQuery({ queryKey: key, queryFn: () => borrowedScreen(addon.id), refetchInterval: (query) => (query.state.data?.screen === "ready" ? 10_000 : 4_000) });
   const { waking } = useWakeMachine(data?.machine ?? "");
+  const rest = useRests(data?.screen === "asleep" || data?.screen === "unreachable").get(data?.machine ?? "")?.rest;
   const name = data?.name || "貸している機械";
   // 作業画面がデスクトップ向けの Add-on は、狭い画面では今までどおり案内だけ
   const fits = !(contribution.mobile === "companion" && window.matchMedia("(max-width: 767px)").matches);
@@ -236,10 +239,10 @@ export function BorrowedScreenView({ addon, contribution, routePath }: { addon: 
     <div className="min-h-0 flex-1"><EmbeddedAddonView key={`${addon.id}:${contribution.id}`} addon={addon} contribution={contribution} routePath={routePath} away={away} back={back} /></div>
   </div>;
 
-  const why = !data ? "" : fits ? WHY[data.screen](name) : "この画面はデスクトップ向けです";
+  const why = !data ? "" : !fits ? "この画面はデスクトップ向けです" : (data.screen === "asleep" || data.screen === "unreachable") && rest ? moodSentence(name, rest, { short: true }) : WHY[data.screen](name);
   return <div className="mx-auto max-w-lg p-4" data-testid="borrowed-guide"><section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
-    <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{addon.name}</h2>{data && <Chip text={`${name}・${powerLabel(data.status)}`} good={["up", "asleep"].includes(data.status)} />}</div>
-    <p className="mt-2 text-sm font-medium" role="status">{isError ? "機械の様子を確認できませんでした。" : !data ? `${name} の様子を確認しています…` : !fits ? why : waking && data.screen === "asleep" ? `${name} を起こしています…` : data.screen === "ready" ? `${name} の画面を開いています…` : why}</p>
+    <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{addon.name}</h2>{data && <Chip text={`${name}・${powerLabel(data.status, rest)}`} good={["up", "asleep"].includes(data.status)} />}</div>
+    <p className="mt-2 text-sm font-medium" role="status">{isError ? "機械の様子を確認できませんでした。" : !data ? `${name} の様子を確認しています…` : !fits ? why : waking && data.screen === "asleep" ? `${name} を${MOOD.waking.word}…` : data.screen === "ready" ? `${name} の画面を開いています…` : why}</p>
     {data && <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">{!fits ? "広い画面で開くと、ここに出ます。" : data.screen === "not_allowed" || data.screen === "missing" ? data.message
       : data.screen === "unreachable" ? `${data.message ? `${data.message.replace(/。$/, "")}。` : ""}つながると、ひとりでに開きます。` : HELP[data.screen]}</p>}
     <div className="mt-4 flex flex-wrap items-center gap-2">

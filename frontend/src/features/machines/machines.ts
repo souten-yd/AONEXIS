@@ -3,11 +3,12 @@ import { useEffect, useMemo, useReducer, useState } from "react";
 import { QueryObserver, useMutation, useQuery, type QueryObserverOptions, type QueryObserverResult } from "@tanstack/react-query";
 import { create } from "zustand";
 import { api } from "../../api/client";
-import { wakeNode } from "../../api/inferenceNodes";
+import { fetchNodes, nodesKey, wakeNode } from "../../api/inferenceNodes";
 import { MACHINES_KEY, machineOf, useMachine, type Machine } from "../../api/machine";
 import { clientOf, shellClient } from "../../api/queryClient";
 import { useAuth, useToasts } from "../../stores";
 import { wasSeen } from "./seen";
+import type { Rest } from "./mood";
 
 export type MachineState = "ready" | "asleep" | "not_allowed" | "old_version" | "unreachable";
 export interface MachineView { id: string; name: string; state: MachineState; can_wake: boolean; message: string }
@@ -41,6 +42,17 @@ export function useMachines() {
       others: all.filter((item) => item.state !== "not_allowed" || wasSeen(item.id)),
     };
   }, [data, admin, isPending]);
+}
+
+export interface RestView { rest: Rest; rest_text: string; seen_at: number | null }
+const NO_RESTS = new Map<string, RestView>();
+
+/** 応答しない機械の見分け（こちらが休ませた記録があるか）。機械の一覧（/inference-nodes）が持つので、応答しない機械がある時だけ聞く。
+ *  管理者でない人・まだ読めていない間は空（その間、画面は「休んでいます」と言い切らない）。 */
+export function useRests(wanted = true): Map<string, RestView> {
+  const admin = useAuth((s) => s.can("settings.manage"));
+  const { data } = useQuery({ queryKey: [...nodesKey, "rests"], queryFn: fetchNodes, enabled: admin && wanted, retry: false, staleTime: 15_000 }, shellClient);
+  return useMemo(() => (data ? new Map(data.nodes.map((node) => [node.id, { rest: node.rest ?? "", rest_text: node.rest_text ?? "", seen_at: node.seen_at ?? null }])) : NO_RESTS), [data]);
 }
 
 /** 起こす（今ある口）。押したときだけ使う。 */

@@ -4,6 +4,8 @@
  * 操作（答える・止める・取り込む）はどこで動いていても同じ。ここが足すのは「どこで・いまどの段か・つながっているか」だけ。 */
 import { createContext, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { MOOD, moodOf } from "../machines/mood";
+import { useRests } from "../machines/machines";
 import { fetchTeamMachines, TEAM_MACHINES_KEY, type Team, type TeamMachines } from "../../api/commander";
 
 export function useTeamMachines(enabled = true): TeamMachines | undefined {
@@ -39,6 +41,7 @@ export function MachineSelect({ all, value, onChange, closed = false, label = "�
   all: TeamMachines | undefined; value: string; onChange: (id: string) => void; closed?: boolean; label?: string; disabled?: boolean;
 }) {
   const id = useId();
+  const rests = useRests(!!all?.machines.some((m) => m.asleep));
   if (!all?.machines.length) return null;
   const option = (machine: string, name: string, note = "") => {
     const problem = machineProblem(all, machine, closed);
@@ -52,7 +55,7 @@ export function MachineSelect({ all, value, onChange, closed = false, label = "�
         <label htmlFor={id} className="shrink-0 text-xs font-semibold text-zinc-600 dark:text-zinc-300">{label}</label>
         <select id={id} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={`${SELECT} w-0 flex-1`}>
           {option("", "この機械")}
-          {all.machines.map((m) => option(m.id, m.name, m.busy ? "（使用中）" : m.asleep ? "（寝ています。起こしてから始めます）" : ""))}
+          {all.machines.map((m) => option(m.id, m.name, m.busy ? "（使用中）" : m.asleep ? `（${MOOD[moodOf("asleep", rests.get(m.id)?.rest)].word}。起こしてから始めます）` : ""))}
         </select>
       </div>
       {problems.map(([name, problem]) => (

@@ -106,13 +106,13 @@ for (const width of [1280, 390]) {
       await noOverflow(page);
     });
 
-    test("寝ている機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる", async ({ page }, info) => {
+    test("応答の無い機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる", async ({ page }, info) => {
       const state = await fake(page, "asleep", "推論 PC は寝ています");
       state.status = "asleep";
       state.url = "https://192.168.1.20:8443/x/media-forge";
       await page.goto("/x/media-forge/workspace");
       const guide = page.getByTestId("borrowed-guide");
-      await expect(guide).toContainText("推論 PC は寝ています");
+      await expect(guide).toContainText("推論 PC から応答がありません");
       await expect(page.locator("iframe")).toHaveCount(0);
       await expect(guide.getByRole("link", { name: "別タブで 推論 PC を開く" })).toHaveAttribute("href", "https://192.168.1.20:8443/x/media-forge/workspace");    // 予備の道
       await page.screenshot({ path: info.outputPath(`asleep-${width}.png`) });

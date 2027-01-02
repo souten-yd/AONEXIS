@@ -4,6 +4,7 @@
  * 分かれていて、「いま何が外へ出るか・いくらまで使うか」を 1 か所で見られなかった。ここは 1 枚で見渡す面。
  * 値は見るだけ（変える場所は 1 つのまま）で、押すと変える場所が開く。要対応（上限なし・上限に達した・止まった）は印で出す。
  * 守る資料の扱いは判定シート（backend/app/knowledge/policy_sheet.py）が決め、切り替えは置かない。 */
+import { moodSentence } from "../machines/mood";
 import { useQuery } from "@tanstack/react-query";
 import { CLOUD_QUERY_KEY, cloudCost, getCloudState, type CloudDataPolicy, type CloudState } from "../../api/cloudModels";
 import { fetchNodes, nodesKey, type InferenceNodesState } from "../../api/inferenceNodes";
@@ -40,7 +41,7 @@ export function attentionOf(cloud?: CloudState, runpod?: RunpodSettings, nodes?:
     else if (!runpod.daily_limit_usd) { add("runpod", "RunPod に 1 日の上限がありません"); add("guard", "RunPod に 1 日の上限がありません"); }
   }
   for (const n of nodes?.nodes ?? []) {
-    if (n.enabled && !n.provider && !n.on_demand && n.status === "down") add("nodes", `${n.name} が応答しません`);
+    if (n.enabled && !n.provider && !n.on_demand && n.status === "down") add("nodes", moodSentence(n.name, n.rest || "silent", { short: true }));
   }
   return out;
 }
@@ -107,8 +108,8 @@ export function GuardSettings() {
         <SettingRows>
           <GuideRow label="守る資料を扱える別の機械" hint="自分の機械として登録し、鍵と暗号化した通信がそろった機械だけです"
             value={nodes ? (trusted.length ? trusted.map((n) => n.name).join("・") : "この機械だけ") : undefined}
-            where="AI を動かす場所 › 別の機械" to="/settings/nodes" />
-          {others.length > 0 && <GuideRow label="外部扱いの機械" hint="守る資料の仕事は振りません" value={`${others.length} 台`} where="AI を動かす場所 › 別の機械" to="/settings/nodes" />}
+            where="まかせ方 › くわしく › 別の機械" to="/settings/nodes" />
+          {others.length > 0 && <GuideRow label="外部扱いの機械" hint="守る資料の仕事は振りません" value={`${others.length} 台`} where="まかせ方 › くわしく › 別の機械" to="/settings/nodes" />}
           <GuideRow label="会話をまたぐ記憶・秘密の会話" hint="覚えてよいこと・外の AI に渡さない記憶" where="AI の使い方 › チャットと記憶" to="/settings/usage" />
           <GuideRow label="資料ごとの扱いを見る" where="Knowledge" to="/knowledge" />
         </SettingRows>

@@ -64,10 +64,34 @@ function whenAborted(signal?: AbortSignal | null): Promise<never> {
   });
 }
 
+/** 「聞いてから」の断り（code = needs_ask。起こす前・家の外へ送る前に、サーバーが何もせずに返す）を受けた時の係。
+ *  係（features/placement/asks.ts）は、頼んだ人に 1 押しで答えてもらい、同じ頼みを resend で送り直す。頼んだ所から見ると、返事が遅いだけ。
+ *  送り直しは 1 回だけ（もう一度 needs_ask が返ったら、ふつうの断りとして上げる）。サーバーは何もせずに断っているので、2 回実行にはならない。 */
+export type Resend<T> = (headers?: Record<string, string>, signal?: AbortSignal) => Promise<T>;
+export type AskHandler = <T>(detail: unknown, error: ApiError, resend: Resend<T>, signal?: AbortSignal | null) => Promise<T>;
+let onAsk: AskHandler | null = null;
+export function setAskHandler(fn: AskHandler | null) {
+  onAsk = fn;
+}
+/** needs_ask の断りか（HTTP の detail・OpenAI の形の error・貸し借りの data のどれでも）。 */
+export function isAskDetail(detail: unknown): boolean {
+  const one = detail as { code?: unknown; error?: { code?: unknown } } | null | undefined;
+  return !!one && typeof one === "object" && (one.code === "needs_ask" || one.error?.code === "needs_ask");
+}
+/** どちらかがやめたら、やめる。 */
+function eitherSignal(a?: AbortSignal | null, b?: AbortSignal | null): AbortSignal | undefined {
+  if (!a || !b) return a ?? b ?? undefined;
+  const both = new AbortController();
+  const stop = () => both.abort();
+  if (a.aborted || b.aborted) stop();
+  else { a.addEventListener("abort", stop, { once: true }); b.addEventListener("abort", stop, { once: true }); }
+  return both.signal;
+}
+
 export const api = <T = unknown>(path: string, options: ApiOptions = {}): Promise<T> => requestJson<T>("/api/v1", path, options);
 
 /** api() の本体。base は宛先（手元は /api/v1、ほかの機械は /api/v1/at/<機械>）。画面からは api() か useMachine().api() を使う。 */
-export async function requestJson<T = unknown>(base: string, path: string, options: ApiOptions = {}): Promise<T> {
+export async function requestJson<T = unknown>(base: string, path: string, options: ApiOptions = {}, asked = false): Promise<T> {
   const { json, ...init } = options;
   const headers: Record<string, string> = {
     "X-Requested-With": "ControlDeck",
@@ -127,7 +151,12 @@ export async function requestJson<T = unknown>(base: string, path: string, optio
     if (res.status === 401 && !path.startsWith("/auth/login") && !(responseDetail as { code?: unknown } | undefined)?.code) {
       onUnauthorized?.();
     }
-    throw new ApiError(res.status, detail, responseDetail);
+    const error = new ApiError(res.status, detail, responseDetail);
+    if (onAsk && !asked && isAskDetail(responseDetail)) {
+      return onAsk<T>(responseDetail, error, (more, signal) => requestJson<T>(base, path,
+        { ...options, headers: { ...(options.headers as Record<string, string>), ...more }, signal: eitherSignal(options.signal, signal) }, true), options.signal);
+    }
+    throw error;
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;

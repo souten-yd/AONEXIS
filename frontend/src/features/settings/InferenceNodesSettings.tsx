@@ -13,14 +13,17 @@ import { NodePairing } from "./NodePairing";
 import { NodeFetchLine } from "./NodeCache";
 import { RemoteExpert, RemoteMarks, RemotePowerMenu, isRemoteReady } from "./NodeRemote";
 import { HomeHubSettings, PowerLimit, WakeButton, WakeFailure, WakeFields, WakeSettings } from "./NodeWake";
+import { MOOD, MoodDot, moodOf, moodText } from "../machines/MachineParts";
+import { usePrefs } from "../../api/placement";
 import { ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const STATUS: Record<NodeStatus, { label: string; tone: string }> = {
-  asleep: { label: "寝ています（起こせます）", tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
-  waking: { label: "起こしています…（起きるまで待っています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
+  // 応答しない機械（asleep・down）と、起こしている機械の言葉と形は、様子の表（features/machines/mood.ts）から。ここは色だけ
+  asleep: { label: MOOD.silent.word, tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300" },
+  waking: { label: MOOD.waking.word, tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   up: { label: "使える", tone: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" },
   busy: { label: "使用中（外れています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
-  down: { label: "応答なし（外れています）", tone: "bg-red-500/15 text-red-700 dark:text-red-300" },
+  down: { label: MOOD.silent.word, tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   cooldown: { label: "一時的に外れています", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
   unknown: { label: "未確認", tone: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
   warming: { label: "起動中…（冷えた起動を待っています）", tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
@@ -140,6 +143,11 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
   const [removing, setRemoving] = useState(false);
   const isLocal = node.id === "local";
   const status = STATUS[node.status];
+  // 応答しない・起こしている機械は、休ませた記録（rest）で言い分ける。使える機械は、今までどおりの札
+  const mood = moodOf(node.status === "asleep" || node.status === "down" || node.status === "waking" ? node.status : "", node.rest);
+  const seen = { rest_text: node.rest_text, seen_at: node.seen_at, now: Date.now() / 1000 };
+  const chosen = usePrefs().data?.chosen.wake;
+  const keep = useMutation({ mutationFn: (on: boolean) => patchNode(node.id, { power: { keep_asleep: on } }), onSuccess: onChanged, onError: (e) => show(e instanceof Error ? e.message : "操作できませんでした", "error") });
   const fail = (e: unknown) => show(e instanceof Error ? e.message : "操作できませんでした", "error");
   const probe = useMutation({ mutationFn: () => probeNode(node.id), onSuccess: onChanged, onError: fail });
   const remove = useMutation({ mutationFn: () => deleteNode(node.id), onSuccess: () => { setRemoving(false); onChanged(); show(`${node.name} を削除しました`); }, onError: fail });
@@ -153,7 +161,9 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <p className="min-w-0 grow basis-48 text-sm font-semibold">
           {node.name}
-          <span className={`ml-2 inline-block max-w-full rounded-full px-2 py-0.5 text-[11px] font-normal ${status.tone}`}>{status.label}</span>
+          <span data-node-state={mood === "ready" ? node.status : mood} title={mood === "ready" ? undefined : moodText(mood, seen)}
+            className={`ml-2 inline-flex max-w-full items-center gap-1 rounded-full px-2 py-0.5 align-middle text-[11px] font-normal ${mood === "resting" ? STATUS.asleep.tone : status.tone}`}>
+            {mood !== "ready" && <MoodDot mood={mood} />}{mood === "ready" ? status.label : moodText(mood, { short: true })}</span>
           <RemoteMarks node={node} />
           {node.busy_reason && node.status === "busy" && !node.remote?.agent && <span className="ml-2 text-[11px] font-normal text-zinc-500">（{node.busy_reason === "gaming" ? "ゲーム中" : node.busy_reason}）</span>}
         </p>
@@ -173,7 +183,9 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
       </p>
       <NodeGpuLine gpu={node.gpu} loaded={node.loaded} />
       <NodeFetchLine fetch={node.fetch} />
-      {node.last_error && node.status !== "up" && node.status !== "waking" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
+      {(mood === "silent" || mood === "unreachable") && <p className="mt-1 text-xs text-zinc-600 dark:text-zinc-300" data-node-rest>{moodText(mood, seen)}</p>}
+      {/* 休ませた機械が応答しないのは、思ったとおりの事（失敗の色で出さない） */}
+      {node.last_error && node.status !== "up" && node.status !== "waking" && mood !== "resting" && <p className="mt-1 text-xs text-red-600">{node.last_error}</p>}
       <WakeFailure node={node} />
       {expert && !isLocal && (
         <div className="mt-2 space-y-1 border-t border-zinc-100 pt-2 text-xs text-zinc-500 dark:border-zinc-800">
@@ -192,6 +204,9 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
           <section data-node-power aria-label={`${node.name} の電源`} className="rounded-xl">
             <p className="pt-2 text-xs font-semibold text-zinc-700 dark:text-zinc-300">電源（起こす・眠らせる・切る）</p>
             <PowerLimit node={node} />
+            {/* 「まかせ方」を選んだ後だけに効く、機械ごとの例外（選ぶ前は、下の「休んでいたら自動で起こす」が効く） */}
+            {chosen && node.power.wake !== "none" && <SwitchRow label="この機械は、自動では起こさない" ariaLabel={`${node.name} は、自動では起こさない`} checked={!!node.power.keep_asleep} disabled={keep.isPending} onChange={(on) => keep.mutate(on)}
+              hint={<>人が頼んだ仕事でも、起こす前に聞きます。予約した仕事と、控えへの写しでは起こします。ほかの機械は <Link className="font-semibold text-accent-700 underline dark:text-accent-400" to="/settings/prefs">まかせ方</Link> の「休んでいる機械」のとおりです。</>} />}
             <WakeSettings node={node} onChanged={onChanged} hub={hub} />
           </section>
           <RemoteExpert node={node} />

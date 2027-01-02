@@ -26,7 +26,7 @@ export function NextCard() {
     // いつもの入口
     out.push({ key: "ask", to: "/assistant", icon: "chat", title: "AI に聞く", sub: "対話・検索・調査を自動で選びます" });
     if (run) out.push({ key: "find", to: "/knowledge", icon: "book", title: "資料を探す", sub: "手元の資料と Noesis をまとめて" });
-    if (can("terminal.use")) out.push({ key: "term", to: "/terminal", icon: "term", title: "ターミナルを開く", sub: "この PC のシェルへ" });
+    if (can("terminal.use")) out.push({ key: "term", to: "/terminal", icon: "term", title: "ターミナルを開く", sub: "この機械のシェルへ" });
     return out;
   }, [can, rt, news, apps]);
   const fit = useFitCount(list, 52, 4, 5, 26);

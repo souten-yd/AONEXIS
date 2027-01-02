@@ -12,6 +12,8 @@ import { MACHINE, ROUTES } from "../news/NoesisMainCard";
 import { versionName, type ControlDeckUpdateStatus } from "./AppAutoUpdate";
 import { useBand } from "./ScheduleSettings";
 import { SETTINGS_CATEGORIES, placeLabel, type FaceId } from "./registry";
+import { usePrefs } from "../../api/placement";
+import { prefsLine } from "../placement/PrefsSettings";
 
 const whereOf = (face: FaceId) => {
   const category = SETTINGS_CATEGORIES.find((c) => c.id === face || c.faces?.some((f) => f.id === face));
@@ -45,11 +47,13 @@ function AiRows({ manage }: { manage: boolean }) {
   const tasks = useAiTasks().data;
   const nodes = useQuery({ queryKey: nodesKey, queryFn: fetchNodes, enabled: manage, staleTime: 15_000 }).data;
   const noesis = useNoesisMain().data;
+  const prefs = usePrefs().data;
   if (!tasks) return <li className="so-wait" role="status">読み込んでいます…</li>;
   const off = tasks.usages.filter((u) => !u.enabled);
   const tasksOff = tasks.usages.filter((u) => u.enabled).flatMap((u) => u.tasks).filter((t) => !t.enabled);
   const local = nodes?.local;
   return <>
+    {prefs && <Row to="/settings/prefs" testId="so-prefs" label="まかせ方" tone={manage && !prefs.chosen.wake ? "warn" : undefined} value={prefsLine(prefs)} />}
     {manage && <Row to="/settings/ai-map" testId="so-ai-map" label="AI の早見表" value="どの作業が、どのモデル・どこで動くか" />}
     <Row to="/settings/aitasks" testId="so-auto" label="自動で動く作業" tone={tasks.paused ? "warn" : "ok"} value={tasks.paused ? "まとめて止めています" : "動かしています"} />
     <Row to="/settings/aitasks" testId="so-usages" label="AI を使う作業" tone={off.length ? "warn" : undefined}

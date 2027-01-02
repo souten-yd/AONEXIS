@@ -192,7 +192,7 @@ function Rules({ data, act }: { data: StandbyOverview; act: Act }) {
         <SwitchRow label="仕事が終わったとき" checked={rules.after_work} onChange={(after_work) => save({ after_work })} />
         <SwitchRow label="自動で眠らせる前" hint="写せなくても、眠るのは止めません" checked={rules.before_sleep} onChange={(before_sleep) => save({ before_sleep })} />
         <label className="flex min-h-11 flex-wrap items-center justify-between gap-2 py-2 text-sm">
-          <span>決めた時刻<span className={`block ${settingsHintClass}`}>寝ていれば起こして写します。空なら使いません</span></span>
+          <span>決めた時刻<span className={`block ${settingsHintClass}`}>休んでいれば起こして写します。空なら使いません</span></span>
           <span className="w-32"><input type="time" className={settingsInputClass} value={rules.daily} onChange={(e) => save({ daily: e.target.value })} /></span>
         </label>
         <SwitchRow label="プロジェクトも写す" checked={rules.projects && !data.projects_at} disabled={Boolean(data.projects_at)} onChange={(projects) => save({ projects })}
@@ -331,7 +331,7 @@ function Leading({ data, act }: { data: StandbyOverview; act: Act }) {
     <div className={`${warn} space-y-3`} data-testid="standby-leading">
       <div>
         <p className="font-medium">{name} の代わりに、この機械が表です</p>
-        <p className={`mt-1 ${settingsHintClass}`}>いま、ここで書いた物の写しはどこにもありません。この機械は自動で眠りません。どちらかを選んでください。</p>
+        <p className={`mt-1 ${settingsHintClass}`}>いま、ここで書いた物の写しはどこにもありません。この機械は自動では休みません。どちらかを選んでください。</p>
         {data.projects_at && <p className={`mt-1 ${settingsHintClass}`}>プロジェクトは {data.projects_at} にあります（写していません）。</p>}
       </div>
       <div>

@@ -178,7 +178,7 @@ function ChildModelSection({ value, onChange, editable, field }: {
       {mode !== "parent" && (
         <details className="text-xs">
           <summary className="min-h-11 cursor-pointer py-3 font-medium">エキスパート: 使えないとき・自動の候補</summary>
-          <label className="block">そのモデルが使えない（眠っている・応答が無い）とき
+          <label className="block">そのモデルが使えない（休んでいる・応答が無い）とき
             <select aria-label="子のモデルが使えないときの動き" value={value.child_unavailable ?? "parent"} disabled={!editable}
               onChange={(e) => onChange({ ...value, child_unavailable: e.target.value as "parent" | "wait" })} className={field}>
               <option value="parent">親のモデルへ戻す（既定）</option>

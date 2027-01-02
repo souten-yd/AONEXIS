@@ -7,9 +7,11 @@ import { type HubDevice, type HubView, type InferenceNode, type NodePower, conne
 import { isRemoteReady, refusedPower } from "./NodeRemote";
 import { SettingRow, SettingRows, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
+import { MOOD, moodOf } from "../machines/mood";
+import { usePrefs } from "../../api/placement";
 const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
 
-/** 寝ている（応答なし・起こせる）ときだけ出る「起こす」ボタン。押すと裏で起こして待つ（状態は「起こしています」になる）。 */
+/** 応答が無く、起こせるときだけ出るボタン。名前は様子の表の 1 手（休んでいる = 起こす・応答が無い = 起こしてみる）。押すと裏で起こして待つ（状態は「起こしています」になる）。 */
 export function WakeButton({ node, onChanged }: { node: InferenceNode; onChanged: () => void }) {
   const show = useToasts((s) => s.show);
   const wake = useMutation({
@@ -18,7 +20,8 @@ export function WakeButton({ node, onChanged }: { node: InferenceNode; onChanged
     onError: (e) => show(e instanceof Error ? e.message : "起こせませんでした", "error"),
   });
   if (node.power.wake === "none" || !["asleep", "down", "cooldown"].includes(node.status)) return null;
-  return <button type="button" className={`${btn} bg-sky-600 text-white`} disabled={wake.isPending} onClick={() => wake.mutate()}>起こす</button>;
+  const mood = moodOf(node.status, node.rest);
+  return <button type="button" className={`${btn} bg-sky-600 text-white`} disabled={wake.isPending} onClick={() => wake.mutate()}>{mood === "unreachable" ? "もう一度起こす" : MOOD[mood].act || MOOD.resting.act}</button>;
 }
 
 /** 直近の起こしが失敗したときの理由（状態の下に出す）。 */
@@ -51,6 +54,7 @@ export function WakeFields({ value, onChange, idPrefix, hub, seen }: { value: Pa
   const set = (patch: Partial<NodePower>) => onChange({ ...value, ...patch });
   const devices = powerDevices(hub);
   const wolFields = method === "wol" || method === "homehub";
+  const chosen = usePrefs().data?.chosen.wake;      // 「まかせ方」を選んだ後は、人の頼みを起こすかどうかはそちらが決める
   return (
     <SettingRows>
       <SettingRow label="起こし方" htmlFor={`${idPrefix}-method`} hint="Wake-on-LAN は BIOS と OS の設定が前提で、家の LAN の中だけへ送ります。家のハブは SwitchBot が電源ボタンを押すので、切った状態からも起こせます（Wi-Fi だけの機械向け）">
@@ -99,8 +103,8 @@ export function WakeFields({ value, onChange, idPrefix, hub, seen }: { value: Pa
           <SettingRow label="起きるまで待つ上限（秒）" htmlFor={`${idPrefix}-timeout`}>
             <input id={`${idPrefix}-timeout`} type="number" min={10} max={900} className={settingsInputClass} value={value.wake_timeout_s ?? 120} onChange={(e) => set({ wake_timeout_s: Number(e.target.value) })} />
           </SettingRow>
-          <SwitchRow label="寝ていたら自動で起こす" checked={!!value.auto_wake} onChange={(v) => set({ auto_wake: v })} ariaLabel="寝ていたら自動で起こす"
-            hint={method === "homehub" ? "人がそばにいない時間にも電源が入ります。既定は切です。そのモデルが寝ている機械にしか無いとき、起こして待ってから振ります" : "そのモデルが寝ている機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）"} />
+          <SwitchRow label="休んでいたら自動で起こす" checked={!!value.auto_wake} onChange={(v) => set({ auto_wake: v })} ariaLabel="休んでいたら自動で起こす"
+            hint={chosen ? "「まかせ方」を選んだ後は、Add-on からの頼みにだけ効きます。人が頼んだ仕事は、「まかせ方」の「休んでいる機械」のとおりに起こします。" : method === "homehub" ? "人がそばにいない時間にも電源が入ります。既定は切です。そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります" : "そのモデルが休んでいる機械にしか無いとき、起こして待ってから振ります（他の機械・この機械が使えるときは起こしません）"} />
         </>
       )}
     </SettingRows>
@@ -173,7 +177,7 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
         {node.remote.rest.left_min > 0 && `使われなければ、あと約 ${node.remote.rest.left_min} 分で止めます。`}{node.remote.rest.reason}
       </p>}
       {dirty && <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={save.isPending} onClick={() => save.mutate()}>電源の設定を保存</button>}
-      {node.power.wake === "wol" && <p className={settingsHintClass}>寝ている機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}
+      {node.power.wake === "wol" && <p className={settingsHintClass}>休んでいる機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}
       {node.power.wake === "homehub" && <p className={settingsHintClass}>起きないときは、SwitchBot が押せたか・機械の電源が入ったかを確かめてください。電源ボタンは自動では押し直しません（2 回押すと起きかけた機械を切るおそれがあるため）。</p>}
     </div>
   );

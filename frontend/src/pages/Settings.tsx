@@ -60,8 +60,9 @@ import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
 import { GuardSettings, useSettingsAttention } from "../features/settings/GuardSettings";
+import { PrefsSettings } from "../features/placement/PrefsSettings";
 import {
-  MOVED_FACES, SETTINGS_CATEGORIES, SETTINGS_GROUPS, categoryMatch, facesOf, placeLabel, resolvePlace, searchSettings,
+  DETAIL_LABEL, MOVED_FACES, SETTINGS_CATEGORIES, SETTINGS_GROUPS, categoryMatch, facesOf, placeLabel, resolvePlace, searchSettings,
   type FaceId, type IconName, type SearchHit, type SettingsCategory, type SettingsFace,
 } from "../features/settings/registry";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -126,6 +127,7 @@ export default function SettingsPage() {
 const ICONS: Record<IconName, (p: SVGProps<SVGSVGElement>) => ReactNode> = {
   switches: IconPower, user: IconUser, palette: IconPalette, news: IconNews, sparkle: IconSparkle, chip: IconChip, key: IconKey, chat: IconChat,
   shield: IconShieldCheck, bell: IconBell, fan: IconFan, plugin: IconPlugin, users: IconUsers, update: IconUpdate, watch: IconWatch,
+  dial: (p) => <svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden {...p}><circle cx="12" cy="12" r="8.5" /><path d="m12 12 3.5-3.5M12 6v.5M6 12h.5M17.5 12h.5" /></svg>,
 };
 
 /** 検索の結果から開いたとき、その枠まで送って縁を少し光らせる（どこを見ればよいかが分かるように）。 */
@@ -173,6 +175,8 @@ function SettingsLayout() {
   const face = place?.face ?? null;
   const faces = shown ? shownFaces(shown) : [];
   const faceId: FaceId | undefined = face?.id ?? shown?.id;
+  // 「くわしく」のあるカテゴリ（まかせ方）: ふだんは札を出さず、最初の面の下の一覧から開く。くわしくの面にいる間だけ、くわしくの面どうしの札を出す
+  const tabFaces = faces.some((f) => f.detail) ? (face?.detail ? faces.filter((f) => f.detail) : []) : faces;
   const hits = searchSettings(query, can, mac);
   const results = visible.map((def) => ({ def, ...categoryMatch(def, query, hits) })).filter((r) => r.hit);
   const searching = query.trim() !== "";
@@ -291,13 +295,21 @@ function SettingsLayout() {
                   <h2 className="min-w-0 text-lg font-semibold tracking-tight md:text-xl">{shown.label}</h2>
                 </div>
                 {/* 細かい設定・履歴・数値はこの切り替えの中（利用者ごとに覚える。Models・Nexarch と同じ値）。 */}
-                <ExpertSwitch />
+                {faceId !== "prefs" && <ExpertSwitch />}
               </div>
-              <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{shown.summary}</p>
+              {faceId !== "prefs" && <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{shown.summary}</p>}
             </header>
             <div className="st-body space-y-6" ref={bodyRef}>
-              {faces.length > 1 && <FaceTabs category={shown} faces={faces} active={faceId!} attention={attention} pc={pc} />}
-              {faces.length > 1 && face && (face.summary || (moved && !moved.quiet)) && (
+              {face?.detail && (
+                <p className="-mb-3 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500 dark:text-zinc-400" data-settings-detail>
+                  <Link to={`/settings/${faces[0].id}`} className="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-lg px-1 font-medium text-accent-700 hover:underline dark:text-accent-300">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="m15 6-6 6 6 6" /></svg>{faces[0].label}
+                  </Link>
+                  <span>{DETAIL_LABEL}: 前からある細かい設定です。ふだんは開かなくて大丈夫です。</span>
+                </p>
+              )}
+              {tabFaces.length > 1 && <FaceTabs category={shown} faces={tabFaces} active={faceId!} attention={attention} pc={pc} />}
+              {tabFaces.length > 1 && face && (face.summary || (moved && !moved.quiet)) && (
                 <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-face-summary>
                   {face.summary}{moved && !moved.quiet && <span data-face-was>（前の名前: {moved.was}）</span>}
                 </p>
@@ -311,7 +323,7 @@ function SettingsLayout() {
             </div>
           </>}
         </main>
-        {pc && !searching && !overview && shown && faceId !== "ai-map" && <FaceToc root={bodyRef} face={faceId!} />}
+        {pc && !searching && !overview && shown && faceId !== "ai-map" && faceId !== "prefs" && <FaceToc root={bodyRef} face={faceId!} />}
       </div>
     </div>
   );
@@ -403,6 +415,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "skills": return <RecommendedSkills />;
 
     // AI の使い方。各面の頭に、その作業の入・切と機械（「入り切り」と同じ行）
+    case "prefs": return <PrefsSettings />;
     case "ai-map": return <Lazy><AiMapSettings /></Lazy>;
     case "aitasks": return <AiTasksSettings />;
     case "usage": return <>
