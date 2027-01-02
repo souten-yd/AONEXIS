@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7920 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7921 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、821 テスト
 
 ## backend（backend/tests）
@@ -4112,6 +4112,7 @@
 - `test_requests_given_up_on_the_way_do_not_fill_the_shared_connections` — 寝た機械（つなぐのが終わらない）へ、時間切れでやめる頼みが重なっても、起きた後はすぐ通る（束に、空かない接続が残らない）。
 - `test_requests_given_up_while_the_answer_is_closing_do_not_fill_the_shared_connections` — 起きている機械への頼みを、答えを閉じている瞬間に時間切れでやめても、接続も頼みも束に残らない。
 - `test_tls_pin_match_mismatch_and_unpinned_self_signed`
+- `test_late_answer_of_the_old_address_does_not_touch_the_new_registration` — 目的: 宛先を変えた直後に、前の宛先の健康確認が遅れて成功しても、新しい登録の様子を「使える」にしないこと。
 - `test_unpinned_self_signed_https_is_not_hand`
 - `test_ca_verified_https_is_hand`
 
@@ -13243,8 +13244,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8741・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 466 件
+- 試験ファイル 898・試験 8742・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13383,6 +13384,7 @@
   - `backend/tests/test_home_notice.py`: `home_notice._collect、addons/lending・standby/peer の許可の表。`（ファイルが無い）
   - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_inference_nodes.py`: `file:backend/app/models_mgmt/nodes.py。評価: 前の登録での確認は結果を捨て、新しい登録の失敗が残る。`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `file:backend/app/security/hosts.py file:backend/app/security/hosts_router.py file:backend/app/main.py`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `hosts.known。根拠: 今使えている開き方を、更新で止めない。`（ファイルが無い）
   - `backend/tests/test_known_hosts.py`: `hosts._learn。根拠: 見る人だけの利用者が名前を足せると、その名前でほかの人を攻められる。`（ファイルが無い）
@@ -13736,7 +13738,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 24 | 157 |
+| `models` | 25 | 156 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
