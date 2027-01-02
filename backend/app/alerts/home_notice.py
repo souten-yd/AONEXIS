@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.config import data_dir
 from app.database import get_db
 from app.models import AlertEvent, ManagedApplication, User
-from app.security.deps import get_current_user, user_permissions
+from app.security.deps import get_current_user, sight, user_permissions
 
 router = APIRouter(tags=["alerts"])
 logger = logging.getLogger("control_deck.alerts.home_notice")
@@ -186,7 +186,9 @@ def build(db: Session, user: User, can) -> dict:
 
 
 def finalize(user: User, items: list[dict]) -> dict:
-    """集めた一覧から、本人が閉じたものを外して並べる（`/home-notices` とホームの要約が同じ並びになる共通の後段）。"""
+    """集めた一覧から、本人に見せてよくない物（owner のある行）と、本人が閉じたものを外して並べる（`/home-notices` とホームの要約が同じ並びになる共通の後段）。"""
+    sees = sight(user)
+    items = [{key: value for key, value in i.items() if key != "owner"} for i in items if "owner" not in i or sees(i["owner"])]
     alive = {i["key"] for i in items}
     with _lock:
         everything = _read_all()

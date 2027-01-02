@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 627 ファイル、7957 テスト（目的の未記入 7 ファイル）
+- backend: 628 ファイル、7966 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -7172,6 +7172,20 @@
 - `test_one_installed_here_can_still_be_repaired`
 - `test_an_unregistered_one_still_offers_install`
 
+### backend/tests/test_owned_shells_and_teams.py
+
+目的: 端末・コンソール・自動実行・AI チームは、作った本人と管理者だけのもの。 目的: 端末を使える利用者が 2 人以上いるとき、ほかの人の端末とチームを見たり、つないだり、消したりできない。管理者は今までどおり全部を扱える。 評価: operator には、管理者の物と持ち主の記録が無い物が「無い」と見える（一覧に無い・404・WebSocket は 4404）。自分の物は作って・つないで・消せる。 管理者は、自分の物・operator の物・記録の無い物を全部扱える。道に {team_id} のある口は、全部が同じ守りを通る。 対象: file:backend/app/security/deps.py, file:backend/app/terminals/router.py, file:backend/app/commander/router.py, file:backend/app/terminals/automation_router.py, feature:terminal 根拠: 2027-01-02 の守りの見直し
+
+- `test_terminals_belong_to_the_one_who_opened_them`
+- `test_the_owner_is_written_on_the_session_itself` — 本体を起動し直しても分かるように、tmux の側に残る（別の TerminalManager が読む）。
+- `test_consoles_belong_to_the_one_who_opened_them`
+- `test_teams_belong_to_the_one_who_made_them`
+- `test_every_entry_with_a_team_in_its_path_is_guarded` — 口を足した人が守りを忘れない: 道に {team_id} のある /commander の口を本体から数え、全部へ operator で当てる。
+- `test_waiting_teams_are_told_only_to_their_people` — ナビの印・ホームの要対応・Project Lab も、同じ決まり。
+- `test_automation_runs_and_schedules_belong_to_their_people`
+- `test_pasted_pictures_are_listed_only_to_the_one_who_sent_them`
+- `test_the_rule_itself`
+
 ### backend/tests/test_parallel_slots.py
 
 目的: ローカル LLM の並列のスロット数から調査の同時実行数を決める部分のテスト（LLM・GPU・通信はすべてモック）。 目的: ランタイムの種類・設定の上書き・読めないときの安全側の値を固定し、調査で LLM を呼ぶ処理がスロット由来の本数を超えず、LLM を使わないページ読み取りはスロットに縛られないことを守る。 根拠: 2026-11-23 利用者「並列数が 5 並列なら、1 並列でメインの会話を継続して、あとの 4 並列で調査の要約など。並列数は事前に設定した ものを読み取って。並列 1 の場合は従来通り」。2026-11-15 の実測: Radiance・llama.cpp は並列で伸び、Strata は伸びず、Maya-S は並列で起動しない。
@@ -13309,7 +13323,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 900・試験 8797・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 901・試験 8806・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 469 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13792,7 +13806,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 8 | 68 |
-| `auth-access` | 15 | 82 |
+| `auth-access` | 15 | 83 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
@@ -13807,22 +13821,22 @@
 | `memory` | 0 | 2 |
 | `models` | 25 | 157 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 58 |
+| `nexarch` | 8 | 59 |
 | `one-desk` | 8 | 0 |
 | `opencode` | 5 | 39 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
-| `project-lab` | 7 | 28 |
+| `project-lab` | 7 | 29 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 134 |
+| `self-update` | 7 | 135 |
 | `settings` | 2 | 28 |
-| `shell` | 5 | 2 |
+| `shell` | 5 | 3 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `standby` | 7 | 5 |
 | `system` | 6 | 15 |
-| `terminal` | 11 | 10 |
+| `terminal` | 12 | 10 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 97 |
 

@@ -373,6 +373,14 @@ def _conversation_of(claims: dict[str, Any]) -> str:
     return str(row[0]) if row and row[0] else ""
 
 
+def _holds(team: dict, owner: object) -> bool:
+    """この利用者のチームか。持ち主の記録が無いチームは管理者の物（security/deps.py の sight と同じ決まり）。利用者の付かない呼び出し（司令塔の鍵）は今までどおり。"""
+    from app.security import permits
+
+    held = team.get("owner_user_id")
+    return held == owner if held else not isinstance(owner, int) or bool(permits.manager(owner))
+
+
 def _team_for(team_id: object, claims: dict[str, Any]) -> dict:
     """道具が触れるチーム: 番号の形・在ること・この利用者が作ったもの（他の利用者のチームは見せない）。"""
     from app.commander import leader_mcp
@@ -384,7 +392,7 @@ def _team_for(team_id: object, claims: dict[str, Any]) -> dict:
     except leader_mcp.ToolError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     owner = claims.get("actor_user_id")
-    if team.get("owner_user_id") and team.get("owner_user_id") != owner:
+    if not _holds(team, owner):
         raise HTTPException(status_code=404, detail="そのチームは見つかりません")
     return team
 
@@ -474,7 +482,7 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
             raise HTTPException(status_code=422, detail="引数はありません")
         owner = claims.get("actor_user_id")
         conversation = _conversation_of(claims)
-        rows = [t for t in teams.list_teams() if not t.get("owner_user_id") or t.get("owner_user_id") == owner]
+        rows = [t for t in teams.list_teams() if _holds(t, owner)]
         rows.sort(key=lambda t: float(t.get("created_at") or 0), reverse=True)
 
         def brief(t: dict) -> dict:

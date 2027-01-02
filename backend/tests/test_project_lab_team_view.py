@@ -14,6 +14,9 @@ import pytest
 from app.project_lab import team_view
 
 
+def ANYONE(_owner): return True                    # 見せてよい人の決まり（security/deps.py の sight）は tests/test_owned_shells_and_teams.py が見る
+
+
 def _git(cwd, *args):
     subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, check=True, capture_output=True)
 
@@ -44,17 +47,17 @@ def team_repo(tmp_path, monkeypatch):
 
 
 def test_summary_lists_changed_files_and_tasks(team_repo):
-    out = team_view.team_summary(team_repo)
+    out = team_view.team_summary(team_repo, ANYONE)
     assert out["name"] == "測定の記録" and out["team_branch"] == "nexarch/t1"
     assert {f["path"] for f in out["files"]} == {"a.py", "b.py"}
     assert out["added"] == 3 and out["removed"] == 1
     assert [t["id"] for t in out["tasks"]] == [1]                  # 取り下げた仕事は出さない
-    assert team_view.team_summary(team_repo.parent) is None       # チームの作業場所でなければ無い
+    assert team_view.team_summary(team_repo.parent, ANYONE) is None       # チームの作業場所でなければ無い
 
 
 def test_file_diff_only_for_changed_files(team_repo):
-    out = team_view.team_file_diff(team_repo, "a.py")
+    out = team_view.team_file_diff(team_repo, "a.py", ANYONE)
     assert "+x = 2" in out["diff"] and not out["truncated"]
     for bad in ("../etc/passwd", "--output=/tmp/x", "c.py"):
         with pytest.raises(KeyError):
-            team_view.team_file_diff(team_repo, bad)
+            team_view.team_file_diff(team_repo, bad, ANYONE)
