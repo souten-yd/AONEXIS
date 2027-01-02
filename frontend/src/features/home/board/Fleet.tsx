@@ -15,7 +15,7 @@ import { WakeButton, moodOf } from "../../machines/MachineParts";
 import { useFlowSeries } from "../FlowCard";
 import { HomeIcon, type HomeIconName } from "../icons";
 import { Spark } from "../Spark";
-import { HereFacts, Meter, standbyText } from "./Board";
+import { HereFacts, Meter, ownVram, standbyText } from "./Board";
 import { agoText, busyMachines, canWake, downWorry, wakeAct, ROLE_LABEL, sinceText, spanText, stateText, type Board, type HomeMachine, type HomeStandby } from "./model";
 
 const GB = 1024 ** 3;
@@ -26,14 +26,14 @@ const Stat = ({ k, v, u, sub, children }: { k: string; v: ReactNode; u?: string;
 const Bar = ({ ratio }: { ratio: number }) => <i className="hf-bar"><b style={{ transform: `scaleX(${Math.max(0, Math.min(1, ratio)).toFixed(3)})` }} /></i>;
 
 /** この機械: 大きい数字と直近 4 分の線（GPU・CPU・メモリ・通信）。 */
-function HereStats() {
+function HereStats({ own }: { own: boolean }) {
   const s = useFlowSeries();
   const { m, key, xs, shift } = s;
   if (!m) return null;
   const gpu = m.gpu?.utilization_percent;
   const temps = [m.gpu?.temperature_c != null ? `GPU ${Math.round(m.gpu.temperature_c)}°C` : "", m.cpu.temperature_c != null ? `CPU ${Math.round(m.cpu.temperature_c)}°C` : "",
     m.gpu?.fan_rpm != null ? `ファン ${Math.round(m.gpu.fan_rpm / 10) * 10} rpm` : m.cpu.fan_rpm != null ? `ファン ${Math.round(m.cpu.fan_rpm)} rpm` : ""].filter(Boolean);
-  const vram = m.gpu?.vram_used_bytes != null && m.gpu.vram_total_bytes ? `VRAM ${Math.round(m.gpu.vram_used_bytes / GB)}/${Math.round(m.gpu.vram_total_bytes / GB)} GB` : "";
+  const vram = own && m.gpu?.vram_used_bytes != null && m.gpu.vram_total_bytes ? `VRAM ${Math.round(m.gpu.vram_used_bytes / GB)}/${Math.round(m.gpu.vram_total_bytes / GB)} GB` : "";
   return <>
     <div className="hf-stats" data-testid="home-traces">
       {gpu != null && <Stat k="GPU" v={Math.round(gpu)} u="%" sub={vram}><Spark still values={s.gpu} xs={xs} shift={shift} tone="gpu" flowKey={key} label="GPU 使用率の推移" /></Stat>}
@@ -50,7 +50,7 @@ function ThereStats({ m }: { m: HomeMachine }) {
   const g = m.gpu;
   const big = [
     g?.busy != null ? <Stat key="g" k="GPU" v={Math.round(g.busy)} u="%" sub={g.temp != null ? `${Math.round(g.temp)}°C` : ""}><Bar ratio={g.busy / 100} /></Stat> : null,
-    g?.vram_total_mb ? <Stat key="v" k="VRAM" v={Math.round((g.vram_used_mb ?? 0) / 1024)} u={` / ${Math.round(g.vram_total_mb / 1024)} GB`}><Bar ratio={(g.vram_used_mb ?? 0) / g.vram_total_mb} /></Stat> : null,
+    ownVram(m) && g?.vram_total_mb ? <Stat key="v" k="VRAM" v={Math.round((g.vram_used_mb ?? 0) / 1024)} u={` / ${Math.round(g.vram_total_mb / 1024)} GB`}><Bar ratio={(g.vram_used_mb ?? 0) / g.vram_total_mb} /></Stat> : null,
   ].filter(Boolean);
   const small = m.cpu != null || m.memory?.total_mb;
   if (!big.length && !small) return null;
@@ -58,7 +58,7 @@ function ThereStats({ m }: { m: HomeMachine }) {
     {big.length > 0 && <div className="hf-stats">{big}</div>}
     {small && <div className="hf-meters">
       {m.cpu != null && <Meter label="CPU" ratio={m.cpu / 100} text={`${Math.round(m.cpu)}%`} />}
-      {m.memory?.total_mb ? <Meter label={g?.vram_total_mb ? "RAM" : "メモリ"} ratio={m.memory.used_mb / m.memory.total_mb} text={`${Math.round(m.memory.used_mb / 1024)}/${Math.round(m.memory.total_mb / 1024)} GB`} /> : null}
+      {m.memory?.total_mb ? <Meter label={ownVram(m) && g?.vram_total_mb ? "RAM" : "メモリ"} ratio={m.memory.used_mb / m.memory.total_mb} text={`${Math.round(m.memory.used_mb / 1024)}/${Math.round(m.memory.total_mb / 1024)} GB`} /> : null}
     </div>}
   </>;
 }
@@ -80,7 +80,7 @@ function Card({ m, slot, worry, standby, now, open, onOpen }: { m: HomeMachine; 
       </header>
       {m.uses.length > 0 && <ul className="hf-uses" data-testid="home-uses">{m.uses.map((u) => <li key={u}>{u}</li>)}</ul>}
       {reason && <p className="hf-note">{reason}</p>}
-      {m.here ? <HereStats /> : up ? <ThereStats m={m} /> : null}
+      {m.here ? <HereStats own={ownVram(m)} /> : up ? <ThereStats m={m} /> : null}
       {m.models.length > 0 && <ul className="hf-models">{m.models.slice(0, 3).map((x) => <li key={x.id}><code>{x.id}</code>{x.tps ? <span className="num">{Math.round(x.tps)} tok/s</span> : null}</li>)}
         {(m.models.length > 3 || m.slots.total > 0) && <li className="r">{[m.models.length > 3 ? `ほか ${m.models.length - 3}` : "", m.slots.total ? `並列 ${m.slots.busy}/${m.slots.total}` : ""].filter(Boolean).join("　")}</li>}</ul>}
       {(since || copy || seen) && <p className="hf-note">{[since, seen, copy].filter(Boolean).join("　")}</p>}
