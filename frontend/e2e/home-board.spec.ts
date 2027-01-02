@@ -8,9 +8,9 @@
 // 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。
 //   写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。
 import { existsSync, readFileSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { attentionItems, mockNewHome, presetNewHome, type BoardState, type SummaryOptions } from "./support/new-home-mock";
+import { attentionItems, mockNewHome, presetNewHome, summaryBody, type BoardState, type SummaryOptions } from "./support/new-home-mock";
 
 // 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
 const SHOTS = process.env.SHOTS_DIR || (existsSync(".shots-dir") ? readFileSync(".shots-dir", "utf8").trim() : "");
@@ -108,7 +108,7 @@ test("盤: 要対応が 2 件以上なら見出しから一覧が開き、1 件�
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   const two = [{ key: "app:1", level: "error", title: "収集が失敗しています", message: "ログを確認してください", to: "/logs?app=1&stream=stderr", at: 3 }, { key: "approval:2", level: "attention", title: "変更の取り込み", message: "関門は合格", to: "/?approvals=1", at: 2 }];
-  const mock = await open(page, 1440, 900, "dark", { board: "busy", attention: two }, { motion: "calm" });
+  const mock = await open(page, 1440, 900, "dark", { board: "quiet", attention: two }, { motion: "calm" });
   await expect(page.getByTestId("home-status-head")).toHaveText("2 件が待っています");
   await expect(page.getByTestId("home-attention")).toHaveCount(0);
   await page.getByTestId("home-status-btn").click();
@@ -117,9 +117,9 @@ test("盤: 要対応が 2 件以上なら見出しから一覧が開き、1 件�
   await expect(page.getByTestId("home-attention").getByRole("link", { name: "確認" })).toBeVisible();
   await page.getByTestId("home-status-btn").click();
   await expect(page.getByTestId("home-attention")).toHaveCount(0);
-  mock.set({ board: "busy", attention: [two[1]], appsOk: true });
+  mock.set({ board: "quiet", attention: [two[1]], appsOk: true });
   await page.waitForTimeout(2200); await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByTestId("home-status-head")).toHaveText("1 件が待っています");
+  await expect(page.getByTestId("home-status-head")).toHaveText("許可待ちが 1 件あります");
   await expect(page.getByTestId("home-status-ask")).toHaveText("変更の取り込み");
   await expect(page.getByTestId("home-status-btn")).toHaveAttribute("href", "/?approvals=1");
 });
@@ -196,7 +196,7 @@ for (const [w, h, scheme] of [[1440, 900, "dark"], [1440, 900, "light"], [1280, 
     // 電源が切れているだけの機械は警告にしない
     await expect(page.getByTestId("home-status-head")).toHaveText("静かです");
     await expect(page.getByTestId("home-grid")).toHaveAttribute("data-tone", "calm");
-    await expect(page.getByTestId("home-machine-game")).toContainText("切れているか、離れています");
+    await expect(page.getByTestId("home-machine-game")).toContainText("切れているか、離れている");
     await expect(page.getByTestId("home-machine-game")).not.toHaveAttribute("data-worry", "1");
     // 動いている機械は、作業が無くても理由を見せる
     await expect(page.getByTestId("home-machine-pc")).toContainText("端末で動いている作業 2 件");
@@ -329,3 +329,247 @@ for (const n of [2, 4, 5]) for (const state of ["idle", "busy"] as const) {
     }
   });
 }
+
+// ---- 評価のあとの直し: 言葉が事実と違う所（docs/design-home-three-machines.md「ひとこと」） ----
+type Sections = Record<string, any>;
+/** 作り物の要約を作り、f で区画を書き換える */
+const body = (o: SummaryOptions, f?: (s: Sections, q: Record<string, any>) => void) => { const q = summaryBody({ attention: [], appsOk: true, ...o }) as Record<string, any>; f?.(q.sections as Sections, q); return q; };
+/** 要約を決めて開く（json か、応答の仕方）。wait = 見出しが「読み込み中」でなくなるまで待つ */
+const openWith = async (page: Page, w: number, h: number, json: unknown | ((route: Route) => Promise<void> | void), wait = true, motion: "calm" | "full" = "calm") => {
+  await page.setViewportSize({ width: w, height: h });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await presetNewHome(page, { theme: "dark", motion });
+  await mockNewHome(page, { attention: [], appsOk: true });
+  await page.route(/\/api\/v1\/home\/summary$/, typeof json === "function" ? (json as (route: Route) => void) : (route) => route.fulfill({ json }));
+  await page.goto("/");
+  await expect(page.getByTestId("home-status")).toBeVisible();
+  if (wait) { await expect(page.getByTestId("home-status-head")).not.toHaveText("読み込み中"); await page.waitForTimeout(300); }
+};
+const head = (page: Page) => page.getByTestId("home-status-head");
+const SIZES = [[1440, 900], [390, 844]] as const;
+const secNow = () => Math.floor(Date.now() / 1000);
+
+test("ひとこと: 要対応を読めなかった時・要約が 500 の時も「読み込み中」のままにせず、作業を始められる。古い要対応には印", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of SIZES) {
+    await openWith(page, w, h, body({ board: "idle", errors: ["attention"] }));
+    await expect(head(page)).toHaveText("要対応を読めませんでした");
+    await expect(page.getByTestId("home-status-btn")).toHaveText("作業を始める");
+    for (const id of ["local", "pc", "game"]) await expect(page.getByTestId(`home-machine-${id}`)).toBeVisible();      // 盤は出したまま
+    // 要約そのものが 500: 盤は骨組みのまま、言い切らない
+    await openWith(page, w, h, (route) => route.fulfill({ status: 500, json: { detail: "x" } }), false);
+    await expect(head(page)).toHaveText("様子を読めませんでした", { timeout: 15_000 });
+    await expect(page.getByTestId("home-status-btn")).toHaveText("作業を始める");
+    await expect(page.getByTestId("home-skeleton")).toBeVisible();
+    await expect(page.getByTestId("new-home")).not.toContainText("静かです");
+    await expect(page.getByTestId("new-home")).not.toContainText("モデルは載っていません");
+    // 要対応が前の値: 印を出す
+    await openWith(page, w, h, body({ board: "idle", attention: attentionItems, stale: ["attention", "apps"], staleMin: { attention: 240 } }));
+    await expect(page.getByTestId("home-health")).toContainText("要対応は 4 時間前の値");
+    await expect(page.getByTestId("home-apps").getByTestId("home-old")).toHaveText("前の値");
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  }
+});
+
+test("ひとこと: 順番待ちだけ・外の AI だけの時に「静かです」と言わない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const queued = body({ board: "busy" }, (s) => {
+    const one = s.work.items[1];
+    s.work = { running: 0, waiting: 3, items: [1, 2, 3].map((i) => ({ ...one, id: `q${i}`, title: `待ち ${i}`, status: "queued", machine: "pc", parts: [], started_at: secNow() - 60 * i, finished_at: null, ask: null })) };
+    s.cloud.running = [];
+  });
+  for (const [w, h] of SIZES) {
+    await openWith(page, w, h, queued);
+    await expect(head(page)).toHaveText("3 件が順番待ち");
+    await expect(page.getByTestId("home-status")).not.toContainText(/静かです|待っていることはありません|動いている作業はありません/);
+    await expect(page.getByTestId("home-track")).toHaveCount(3);
+    // 作業は無いが、外の AI が実行中
+    await openWith(page, w, h, body({ board: "idle" }, (s) => { s.cloud.running = body({ board: "busy" }).sections.cloud.running; }));
+    await expect(head(page)).toHaveText("外の AI で 1 件が実行中");
+    await openWith(page, w, h, body({ board: "idle" }));
+    await expect(head(page)).toHaveText("静かです");
+  }
+});
+
+test("ひとこと: 台数は、実行中で機械の中で動き、どの機械か分かる物だけ。外の AI・未定の作業を手元に数えない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const mk = (f: (items: any[]) => void) => body({ board: "busy" }, (s) => {
+    const one = s.work.items[1];
+    s.work.items = ["a", "b"].map((id, i) => ({ ...one, id, title: `作業 ${id}`, status: "running", machine: "local", parts: [], started_at: secNow() - 300 * (i + 1), finished_at: null, ask: null }));
+    f(s.work.items); s.work.running = 2; s.work.waiting = 0;
+  });
+  await openWith(page, 1440, 900, mk((it) => { it[0].via = "OpenRouter"; it[1].via = "OpenRouter"; }));
+  await expect(head(page)).toHaveText("2 つの作業が外の AI で進行中");
+  await openWith(page, 1440, 900, mk((it) => { it[0].via = "OpenRouter"; it[1].machine = "pc"; }));
+  await expect(head(page)).toHaveText("2 つの作業が 1 台と外の AI で進行中");
+  await openWith(page, 1440, 900, mk((it) => { it[0].machine = ""; it[1].machine = "gone"; }));
+  await expect(head(page)).toHaveText("2 つの作業が進行中");
+  await openWith(page, 390, 844, mk((it) => { it[0].machine = "pc"; it[1].machine = "game"; }));
+  await expect(head(page)).toHaveText("2 つの作業が 2 台で進行中");
+});
+
+test("ひとこと: 要対応があっても質問は消えない（件数に足し、質問を先に、ボタンは「答える」）。1 件だけの要対応は × で閉じられる", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const app = attentionItems.filter((n) => n.key.startsWith("app:")), approval = attentionItems.filter((n) => n.key.startsWith("approval:"));
+  for (const [w, h] of SIZES) {
+    await openWith(page, w, h, body({ board: "busy", attention: attentionItems }));
+    await expect(head(page)).toHaveText("3 件が待っています");
+    await expect(page.getByTestId("home-status-ask")).toHaveText("索引を作り直す範囲は？");
+    await expect(page.getByTestId("home-status")).toContainText("質問 1・許可 1・ほか 1");
+    await expect(page.getByTestId("home-status-btn")).toHaveText("答える");
+    await expect(page.getByTestId("home-status-btn")).toHaveAttribute("href", /.+/);
+    // 要対応の一覧は、横の小さいボタンで開く
+    await expect(page.getByTestId("home-attention")).toHaveCount(0);
+    await page.getByTestId("home-status-list").click();
+    await expect(page.getByTestId("home-attention")).toBeVisible();
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    if (w < 1024) expect(await small(page), "押す所は 44px").toEqual([]);
+    // 許可待ちだけ
+    await openWith(page, w, h, body({ board: "idle", attention: approval }, (s) => { s.cloud.running = []; }));
+    await expect(head(page)).toHaveText("許可待ちが 1 件あります");
+    await expect(page.getByTestId("home-status-dismiss")).toHaveCount(0);           // 許可待ちは閉じない
+    // 1 件だけの要対応: その場で閉じられる
+    let closed = "";
+    await page.route("**/api/v1/home-notices/dismiss", (route) => { closed = route.request().postDataJSON().key; return route.fulfill({ json: { ok: true } }); });
+    await openWith(page, w, h, body({ board: "idle", attention: app }));
+    await expect(head(page)).toHaveText("1 件が待っています");
+    await expect(page.getByTestId("home-status-btn")).toHaveText("ログ");
+    await expect(page.getByTestId("home-status-dismiss")).toHaveAttribute("aria-label", /を閉じる/);
+    await page.getByTestId("home-status-dismiss").click();
+    await expect.poll(() => closed).toBe("app:1");
+    if (w < 1024) expect(await small(page), "押す所は 44px").toEqual([]);
+  }
+});
+
+test("盤: 最初の応答が届くまでは骨組み（「この機械・空いている」「モデルは載っていません」と言い切らない）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of SIZES) {
+    let let_go: () => void = () => {};
+    const gate = new Promise<void>((r) => { let_go = r; });
+    await openWith(page, w, h, async (route) => { await gate; await route.fulfill({ json: body({ board: "busy" }) }); }, false);
+    await expect(head(page)).toHaveText("読み込み中");
+    await expect(page.getByTestId("home-skeleton")).toBeVisible();
+    await expect(page.getByTestId("home-board")).toHaveCount(0);
+    await expect(page.getByTestId("new-home")).not.toContainText(/空いている|モデルは載っていません|静かです/);
+    let_go();
+    await expect(page.getByTestId("home-board")).toBeVisible();
+    await expect(page.getByTestId("home-skeleton")).toHaveCount(0);
+    await expect(page.getByTestId("home-track")).toHaveCount(7);
+  }
+});
+
+test("盤: 控えの側で開いた時、司令塔が答えない・写しが遅れているのに「静かです」と言わない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const side = (state: string) => body({ board: "idle" }, (s) => {
+    const [me, mac] = s.machines.items;
+    Object.assign(me, { name: "推論 PC", role: "standby", kind: "linux" });
+    Object.assign(mac, { name: "Mac mini", role: "node", kind: "mac", state, can_wake: false, uses: [], models: [], seen_at: secNow() - 7200, reason: state === "ready" ? "" : "つながりません。電源が切れているか、離れています" });
+    s.machines.items = [me, mac]; s.machines.standby = { active: "pc", standby: "local", copied_at: secNow() - 90_000, state: "late" }; s.cloud.running = [];
+  });
+  for (const [w, h] of SIZES) {
+    await openWith(page, w, h, side("unreachable"));
+    await expect(head(page)).toHaveText("Mac mini につながりません");
+    await expect(page.getByTestId("home-status")).toContainText("写しも遅れています");
+    await expect(page.getByTestId("home-machine-pc")).toContainText("司令塔");       // 役が付いていなくても、写しの元は司令塔
+    await expect(page.getByTestId("home-machine-pc")).toContainText("最後に話せたのは 2 時間前");
+    await openWith(page, w, h, side("ready"));
+    await expect(head(page)).toHaveText("この機械への写しが遅れています");
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  }
+});
+
+test("盤: 「起こす」は静かな時も作業中も同じ条件（寝ている・電源オフ・つながらないで起こせる機械）。使わない設定の機械・設定を変えられない人には出さない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const wake = page.getByRole("button", { name: "起こす", exact: true });
+  const make = (board: BoardState, x: Record<string, unknown>) => body({ board }, (s) => { Object.assign(s.machines.items[1], { uses: [], models: [], can_wake: true, reason: "", ...x }); });
+  const shows = async (board: BoardState, x: Record<string, unknown>, w: number, h: number) => {
+    await openWith(page, w, h, make(board, x));
+    if (!(await wake.count()) && w < 1024 && board !== "idle") { await page.getByTestId("home-machine-pc").click(); await page.waitForTimeout(200); }      // スマホの作業中は、板を押した中
+    return wake.count();
+  };
+  for (const [w, h] of SIZES) for (const board of ["idle", "quiet"] as const) {
+    for (const state of ["asleep", "off", "unreachable"]) expect(await shows(board, { state }, w, h), `${state}/${board}/${w}`).toBe(1);
+    expect(await shows(board, { state: "off", reason: "使わない設定です" }, w, h), `使わない/${board}/${w}`).toBe(0);
+    expect(await shows(board, { state: "asleep", can_wake: false }, w, h), `起こせない/${board}/${w}`).toBe(0);
+  }
+  // 寝ている機械に作業が残る: 「寝ています」（つながりませんと言わない）
+  await openWith(page, 1440, 900, body({ board: "busy" }, (s) => { Object.assign(s.machines.items[1], { state: "asleep", can_wake: true, uses: [], models: [] }); }));
+  await expect(head(page)).toContainText(/3 件が待っています|質問が 1 件/);
+  await openWith(page, 1440, 900, body({ board: "one" }, (s) => { Object.assign(s.machines.items[1], { state: "asleep", can_wake: true, uses: [], models: [] }); s.work.items[0].machine = "pc"; }));
+  await expect(head(page)).toHaveText("推論 PC は寝ています");
+  await expect(page.getByTestId("home-status")).toContainText("動いている作業が残っています");
+  // 設定を変えられない人: 「起こす」も「機械の設定」も出さない
+  await page.route("**/api/v1/auth/me", async (route) => { const r = await route.fetch(); const me = await r.json(); return route.fulfill({ json: { ...me, permissions: (me.permissions as string[]).filter((p) => p !== "settings.manage") } }); });
+  for (const [w, h] of SIZES) for (const board of ["idle", "quiet"] as const) {
+    expect(await shows(board, { state: "asleep" }, w, h), `権限なし/${board}/${w}`).toBe(0);
+    await expect(page.getByRole("link", { name: "機械の設定" })).toHaveCount(0);
+  }
+});
+
+test("盤: 作業が多い時は機械ごとに「ほか n」（押すと開く）。1440×900 で 1 画面を大きく超えない。常駐の言葉は事実どおり", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const many = body({ board: "busy" }, (s) => {
+    const ids = ["local", "pc", "game"], one = s.work.items[1];
+    const item = (id: string, i: number, extra = {}) => ({ ...one, id, title: `とても長い題名の仕事 ${i} の部品を組み立てて確かめる`, status: i % 3 === 0 ? "queued" : "running", machine: ids[i % 3], parts: [], started_at: secNow() - 3000 + i * 60, finished_at: null, ask: null, ...extra });
+    s.work.items = Array.from({ length: 30 }, (_, i) => item(`w${i}`, i, i === 0 ? { status: "running", parts: Array.from({ length: 24 }, (_, k) => { const { parts: _p, ...p } = item(`p${k}`, k + 1) as any; return p; }), parts_total: 30 } : {}));
+    s.work.running = 20; s.work.waiting = 10;
+    // 常駐: 設定待ち・不調・切を含む時は「すべて動いています」と言わない
+    s.addons.items = [{ id: "a", name: "A", state: "setup_required", pending: 0 }, { id: "b", name: "B", state: "degraded", pending: 0 }, { id: "c", name: "C", state: "installed_disabled", pending: 0 }, { id: "d", name: "D", state: "healthy", pending: 0 }];
+  });
+  await openWith(page, 1440, 900, many);
+  const rows = await page.getByTestId("home-track").count();
+  expect(rows).toBeLessThanOrEqual(10);
+  await expect(page.getByTestId("home-more")).toHaveCount(3);
+  expect(await scrolls(page), "1 画面を大きく超えない").toBeLessThanOrEqual(120);
+  expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  await expect(page.getByTestId("home-apps")).not.toContainText("すべて動いています");
+  await expect(page.getByTestId("home-apps-others")).toHaveText("設定待ち 1・不調 1・切 1");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/many-pc.png` });
+  await page.getByTestId("home-more").first().click();
+  expect(await page.getByTestId("home-track").count()).toBeGreaterThan(rows);
+  await expect(page.getByTestId("home-more").first()).toHaveText("畳む");
+  await page.getByTestId("home-more").first().click();
+  await expect(page.getByTestId("home-track")).toHaveCount(rows);
+  // スマホ
+  await openWith(page, 390, 844, many);
+  expect(await page.getByTestId("home-track").count()).toBeLessThanOrEqual(14);
+  expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  expect(await small(page), "押す所は 44px").toEqual([]);
+  // 時刻（行の下の最後の言葉）が切れない
+  const cut = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>(".hb-meta > :last-child")].filter((el) => { const r = el.getBoundingClientRect(), p = el.parentElement!.getBoundingClientRect(); return r.width > 0 && r.right > p.right + 1; }).length);
+  expect(cut, "時刻が切れない").toBe(0);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/many-phone.png`, fullPage: true });
+});
+
+test("静かな形: 1024 幅で 4 台でも名前と値が重ならない。1 台だけの時は役を言わない。線は流さない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await openWith(page, 1024, 768, body({ board: "idle", machines: 4, longName: true }), true, "full");
+  const bad = await page.evaluate(() => {
+    const out: string[] = [];
+    for (const card of document.querySelectorAll<HTMLElement>(".hf-card")) {
+      const kids = [...card.querySelectorAll<HTMLElement>(".hf-stat p > span, .hf-stat > b, .hf-name > *")].filter((k) => k.getBoundingClientRect().width > 0);
+      for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) { const a = kids[i].getBoundingClientRect(), b = kids[j].getBoundingClientRect(); if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(`${kids[i].textContent} × ${kids[j].textContent}`); }
+      const name = card.querySelector<HTMLElement>(".hf-name > :first-child")!;
+      if (name.getBoundingClientRect().width < 60) out.push(`名前が狭い: ${name.textContent}`);
+    }
+    return out;
+  });
+  expect(bad, "重なり").toEqual([]);
+  expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/m4-idle-1024.png` });
+  // 静かな時の線は、値が来た時に差し替えるだけ（流す動きを作らない）
+  await page.waitForTimeout(1800);
+  expect(await page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect | null)?.target?.closest?.(".hm-spark")).length), "線の動き").toBe(0);
+  // 1 台だけ: 「司令塔」と出さない
+  await openWith(page, 1440, 900, body({ board: "single" }, (s) => { s.machines.items[0].role = "command"; s.work = { running: 0, waiting: 0, items: [] }; }));
+  await expect(page.getByTestId("home-board")).not.toContainText("司令塔");
+});

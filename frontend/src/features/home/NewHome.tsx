@@ -2,7 +2,7 @@
  *  上から: ひとこと（待っている事）→ 盤（機械が列・作業が枝）→ 帯（AI・常駐・ニュース）。ここまでが、PC ではスクロールなしの 1 画面。
  *  細かい計器（GPU とモデル・システム・流れ・動いているもの・次の一手）は、ふだんは出さず、機械を開いた時かエキスパートで下に出す。
  *  データは要約 1 本（useHomeSummary）とメトリクスの WebSocket だけ。新しい取得は増やさない。 */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useHomeApprovalsSync } from "../../api/homeSummary";
 import { ExpertSwitch, useExpert } from "../../components/ExpertSwitch";
 import { PageHeader } from "../../components/PageHeader";
@@ -15,6 +15,7 @@ import { MobileBoard, PcBoard } from "./board/Board";
 import { Fleet, Starts } from "./board/Fleet";
 import { Lead, useLead } from "./board/Lead";
 import { Strip } from "./board/Strip";
+import { capBoard } from "./board/model";
 import { useBoard, useMinute } from "./board/useBoard";
 import { FlowCard } from "./FlowCard";
 import { GpuCard } from "./GpuCard";
@@ -45,12 +46,21 @@ export default function NewHomePage() {
   const narrow = useMediaQuery("(max-width: 359px)");
   const expert = useExpert();
   const now = useMinute();
-  const { board, standby, running, health } = useBoard(now);
+  const { board, standby, running, health, ready } = useBoard(now);
   const { lead, total, loaded } = useLead(board, running, standby, health);
-  const notes = [health.missMachines && !health.staleMachines ? { k: "miss", t: "機械の様子を読めませんでした" } : null, health.staleMachines ? { k: "stale", t: `機械は${sp(health.staleMachines)}` } : null,
-    health.missWork ? { k: "miss", t: "作業の様子を読めませんでした" } : null, health.staleWork ? { k: "stale", t: `作業は${sp(health.staleWork)}` } : null].filter((n): n is { k: string; t: string } => n !== null);
+  const notes = [health.behind ? { k: "miss", t: `新しい様子を読めていません（${health.behind}）` } : null,
+    health.missMachines && !health.staleMachines ? { k: "miss", t: "機械の様子を読めませんでした" } : null, health.staleMachines ? { k: "stale", t: `機械は${sp(health.staleMachines)}` } : null,
+    health.missWork ? { k: "miss", t: "作業の様子を読めませんでした" } : null, health.staleWork ? { k: "stale", t: `作業は${sp(health.staleWork)}` } : null,
+    health.staleAttention ? { k: "stale", t: `要対応は${sp(health.staleAttention)}` } : null].filter((n): n is { k: string; t: string } => n !== null);
   const empty = Object.keys(board.tracks).length === 0;      // 作業が 1 つも無い時は、機械そのものを主役にする
   const [openId, setOpenId] = useState<string | null>(null);
+  // 作業が多い時は、機械ごとに上限を決めて「ほか n」（押すとその機械だけ開く）。1 画面を大きく超えないため
+  const [more, setMore] = useState<ReadonlySet<string>>(() => new Set());
+  const count = Object.keys(board.tracks).length, lanesUsed = board.lanes.filter((l) => l.tracks.length).length;
+  const cap = count <= (pc ? 9 : 10) ? 0 : pc ? Math.max(2, Math.floor(9 / Math.max(1, lanesUsed))) : Math.max(3, Math.floor(10 / Math.max(1, lanesUsed)));
+  const capped = useMemo(() => (cap ? capBoard(board, cap, more) : { board, hidden: {} as Record<string, number> }), [board, cap, more]);
+  const onMore = (id: string) => setMore((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const moreProps = { hidden: capped.hidden, more, onMore };
   const [listOpen, setListOpen] = useState(false);
   const here = board.lanes.find((l) => l.machine.here)?.machine.id ?? null;
   const showList = total > 0 && (expert || listOpen);      // 一覧は、待っている物がある時だけ（エキスパートはいつも開く）
@@ -62,11 +72,12 @@ export default function NewHomePage() {
         <Lead lead={lead} total={total} loaded={loaded} board={board} listOpen={listOpen} onToggleList={() => setListOpen((v) => !v)} />
         {notes.length > 0 && <p className="hb-health" data-testid="home-health">{notes.map((n) => <span key={n.t} data-kind={n.k}>{n.t}</span>)}</p>}
         {showList && <div className="hm-home hb-detail hb-list" data-state="attention" data-testid="home-attention-wrap"><AttentionCard /></div>}
-        {empty ? <Fleet board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
-          : pc ? <PcBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
-          : <MobileBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} narrow={narrow} />}
-        {pc && !empty && Object.keys(board.tracks).length <= 3 && <Starts />}
-        <Strip board={board} pc={pc} />
+        {!ready ? <section className="hb-skel" aria-hidden data-testid="home-skeleton"><i /><i /><i /></section>
+          : empty ? <Fleet board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
+          : pc ? <PcBoard board={capped.board} standby={standby} now={now} openId={openId} onOpen={setOpenId} {...moreProps} />
+          : <MobileBoard board={capped.board} standby={standby} now={now} openId={openId} onOpen={setOpenId} narrow={narrow} {...moreProps} />}
+        {ready && pc && !empty && count <= 3 && <Starts />}
+        {ready && <Strip board={board} pc={pc} stale={health.stale} />}
         {(showHere || expert || !pc) && (
           <div className="hm-home hb-detail" data-state="attention" data-testid="home-detail">
             {showHere && <><GpuCard /><SystemCard /></>}

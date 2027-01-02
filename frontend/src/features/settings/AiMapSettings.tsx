@@ -12,7 +12,7 @@ import { MachineIcon } from "../machines/MachineIcon";
 import { machineColor, machineShape, machineSlots, type MachineShape } from "../machines/colors";
 import "./aimap.css";
 
-const STATE: Record<AiMapPlaceState, string> = { ready: "使える", asleep: "寝ている", unreachable: "つながらない", no_key: "鍵が無い", login: "ログインが要る", off: "切" };
+const STATE: Record<AiMapPlaceState, string> = { ready: "使える", asleep: "寝ている", unreachable: "切れている", no_key: "鍵が無い", login: "ログインが要る", off: "切" };
 const UNREAD = "読めませんでした";
 const OUTSIDE = { never: "", allowed: "外も使う", always: "外へ出る" } as const;
 /** 家の外の場所の印（字）と色。知らない id は名前の頭 2 字（重なったら 2 字目以降を使う）・色は墨。 */

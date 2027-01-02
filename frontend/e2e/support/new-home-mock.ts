@@ -106,6 +106,7 @@ function baseBody(opt: SummaryOptions = {}) {
   const attention = opt.attention ?? attentionItems;
   const ep = { id: "a", label: "a", port: 8091, running_alias: "qwen-4-32b", available: true, slots: 4, busy: opt.idle ? 0 : 2, ctx_total: 262144, ctx_used: 38912, ctx_free: 0, usable: 4, deferred: 0, accepting: true,
     tokens_per_second: opt.idle ? 0 : 74.2, tokens_per_second_single: 40, phase: opt.idle ? "idle" : "generate", prefill_tokens_per_second: 1020, prefilling: 0, prompt_tokens: 0, prompt_tokens_done: 0, runtime: "strata", timed_by_controldeck: false };
+  const quietBoard = opt.board === "idle" || opt.board === "quiet" || opt.board === "down";      // 静かな盤では、外の AI も動いていない（動いていれば「静かです」と言わない）
   const now = Date.now();
   const iso = (m: number) => new Date(now - m * 60_000).toISOString();
   return {
@@ -120,7 +121,7 @@ function baseBody(opt: SummaryOptions = {}) {
         { id: "j2", kind: "addon.agent_tool.sonicforge.music", title: "sonicforge: music", status: "queued", error: "", created_at: now / 1000 - 30 },
         { id: "j3", kind: "addon.agent_tool.rdh.fetch", title: "rdh: fetch", status: "succeeded", error: "", created_at: now / 1000 - 400, finished_at: now / 1000 - 180 },
       ] },
-      cloud: { running: [{ provider: "openrouter", model: "deepseek/flash", caller: "research", caller_label: "調べものの要約", elapsed_s: 5, phase: "generate", tokens: 1204, tokens_per_second: 50, ttft_s: 1 }],
+      cloud: { running: quietBoard ? [] : [{ provider: "openrouter", model: "deepseek/flash", caller: "research", caller_label: "調べものの要約", elapsed_s: 5, phase: "generate", tokens: 1204, tokens_per_second: 50, ttft_s: 1 }],
         today: { calls: 1, errors: 0, prompt_tokens: 1, completion_tokens: 1, cost_usd: 0.1 }, month: { calls: 1, errors: 0, prompt_tokens: 1, completion_tokens: 1, cost_usd: 1 }, last: null, account: null },
       news: opt.news === false ? null : {
         digests: { daily: { period: "daily", day: new Date().toLocaleDateString("en-CA"), body: opt.longTelop ? `## 今日の 3 行\n- ${LONG_TELOP}\n- 省電力の話題が 3 件\n` : "## 今日の 3 行\n- 推論エンジンの更新が相次ぐ\n- 省電力の話題が 3 件\n", fallback: false }, weekly: null },

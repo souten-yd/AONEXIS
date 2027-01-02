@@ -270,3 +270,27 @@
 .hb[data-view="mobile"] .hb-health { margin: 6px 0 8px; }
 /* スマホで 5 台以上: 板が細いので、様子は点の形だけ（言葉は押した所と読み上げに） */
 .hb-mtiles.dense .hb-mt { padding-inline: 6px 4px; } .hb-mtiles.dense .hb-mstate { font-size: 0; gap: 0; height: 12px; } .hb-mtiles.dense .hb-mname { font-size: 11px; }
+
+/* ---- 評価のあとの直し ---- */
+/* ひとことの右: 一覧・主のボタン・閉じる */
+.hb-lead-acts { grid-column: 3; grid-row: 1 / 3; display: flex; align-items: center; gap: 8px; }
+.hb-lead .hb-lead-acts .hb-btn { grid-column: auto; grid-row: auto; }
+.hb-btn.hb-x { padding-inline: 0; width: 36px; justify-content: center; } .hb-btn.hb-x svg { width: 14px; height: 14px; }
+.hb[data-view="mobile"] .hb-btn.hb-x { width: 44px; min-height: 44px; }
+.hb[data-view="mobile"] .hb-lead-acts { grid-row: 2; align-self: end; flex-wrap: wrap; justify-content: flex-end; max-width: 46vw; }
+/* 届くまでの骨組み（機械も作業も、まだ言い切らない） */
+.hb-skel { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 1px; flex: 1 1 auto; min-height: 260px; border: 1px solid var(--lx-line); border-radius: var(--lx-r-panel); background: var(--lx-line); overflow: hidden; }
+.hb-skel i { background: var(--lx-bg-2); opacity: .7; }
+.hb[data-view="mobile"] .hb-skel { grid-template-columns: 1fr; min-height: 360px; }
+/* 行の下の小さな 1 行: 時刻（最後）は切らず、機械・モデル・枝の名前を縮める */
+.hb-meta > * { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; } .hb-meta > :first-child { min-width: 3em; } .hb-meta > :last-child { flex: none; min-width: 0; overflow: visible; }
+/* 作業が多い時の「ほか n」 */
+.hb-more { font-size: 12px; color: var(--lx-ink-2); padding: 4px 12px; border: 1px solid var(--lx-line-2); border-radius: 999px; background: transparent; cursor: pointer; white-space: nowrap; }
+.hb-more:hover { color: var(--lx-ink); border-color: var(--lx-ink-3); }
+.hb-more-row { display: flex; align-items: center; justify-content: flex-end; padding-right: 16px; min-height: 30px; }
+.hb-mmore { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0 10px var(--railw); } .hb-mmore .hb-more { min-height: 44px; padding-inline: 14px; }
+/* 前の値の印（帯の区画） */
+.hb-old { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--lx-ink-3); border: 1px solid var(--lx-line-2); border-radius: 999px; padding: 0 7px; letter-spacing: 0; }
+/* 静かな形: 値の見出しが隣へはみ出さない。1024〜1279 で 4 台の時は 2 段にする（名前と値が重ならないように） */
+.hf-stat p > :first-child { flex: none; } .hf-stat p .num { min-width: 0; }
+@media (max-width: 1279px) { .hb[data-view="pc"] .hf[data-count="4"] .hf-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -14,8 +14,10 @@ import type { Board } from "./model";
 
 const GB = 1024 ** 3;
 const ADDON_BAD = (state: string) => !["healthy", "enabling", "setup_required", "degraded", "installed_disabled"].includes(state);
+/** 区画が前の値の時の小さい印 */
+const Old = ({ on }: { on: boolean }) => (on ? <small className="hb-old" data-testid="home-old">前の値</small> : null);
 
-function AiCell({ board }: { board: Board }) {
+function AiCell({ board, stale }: { board: Board; stale: string[] }) {
   const expert = useExpert();
   const rt = useHomeSummary(selectRuntimes).data;
   const cloud = useHomeSummary(selectCloud).data;
@@ -32,10 +34,10 @@ function AiCell({ board }: { board: Board }) {
   const lostAi = useHomeSummary(selectHealth).data?.errors.includes("runtimes") ?? false;
   return (
     <div className="hb-cell" data-testid="home-ai">
-      <div className="hb-cap"><span>AI</span><span><Link to="/settings/ai-map">早見表 ›</Link><Link to="/models?tab=llm">モデル ›</Link></span></div>
+      <div className="hb-cap"><span>AI<Old on={stale.includes("runtimes") || stale.includes("cloud")} /></span><span><Link to="/settings/ai-map">早見表 ›</Link><Link to="/models?tab=llm">モデル ›</Link></span></div>
       <ul className="hb-rows">
         {rows.slice(0, 4).map((r) => <li key={r.key}><span><i className="hb-mdot" style={{ background: machineColor(r.slot) }} /><code>{r.id}</code>{r.at && <span className="at">{r.at}</span>}</span><span className="r num">{r.right}</span></li>)}
-        {failed.slice(0, 1).map((f) => <li key={`f:${f.alias}`} className="bad"><span>{f.alias} の起動に失敗</span><Link className="r" to="/models?tab=llm">開く ›</Link></li>)}
+        {failed.slice(0, 1).map((f) => <li key={`f:${f.alias}`} className="bad"><span>{f.alias} の起動に失敗{failed.length > 1 ? `　ほか ${failed.length - 1}` : ""}</span><Link className="r" to="/models?tab=llm">開く ›</Link></li>)}
         {lostAi && <li className="quiet" data-lost="1"><span>モデルの様子を読めませんでした</span></li>}
         {!lostAi && rows.length === 0 && failed.length === 0 && <li className="quiet"><span>{last ? <>最後は <code>{last.running_alias}</code>。呼ばれると載ります</> : "モデルは載っていません"}</span></li>}
         {(cloud?.running?.length ?? 0) > 0 && <li data-testid="home-cloud-running"><span>{cloud!.running[0].provider === "openrouter" ? "OpenRouter" : cloud!.running[0].provider}<span className="at">{cloud!.running[0].caller_label || cloud!.running[0].caller}</span></span><span className="r num">実行中 {cloud!.running.length}</span></li>}
@@ -48,28 +50,34 @@ function AiCell({ board }: { board: Board }) {
 /** 読めなかった区画: その場所だけに出す（全体は止めない） */
 const Lost = ({ title, testId }: { title: string; testId: string }) => <div className="hb-cell" data-testid={testId} data-lost="1"><div className="hb-cap"><span>{title}</span></div><ul className="hb-rows"><li className="quiet"><span>読めませんでした</span></li></ul></div>;
 
-function AppsCell() {
+function AppsCell({ stale }: { stale: string[] }) {
   const apps = useHomeSummary(selectApps).data;
   const addons = useHomeSummary(selectAddons).data;
   const failedApps = (apps?.items ?? []).filter((a) => a.status === "FAILED");
   const badAddons = (addons?.items ?? []).filter((a) => ADDON_BAD(a.state));
-  const ok = (apps?.running ?? 0) + (addons?.items.length ?? 0) - badAddons.length;
+  // 動いていると言えるのは、動いているアプリ（不調を除く）と healthy の Add-on だけ。設定待ち・不調・切は分けて数える
+  const list = addons?.items ?? [];
+  const setup = list.filter((a) => a.state === "setup_required").length, off = list.filter((a) => a.state === "installed_disabled").length;
+  const weak = list.filter((a) => a.state === "degraded").length + ((apps as { degraded?: number } | undefined)?.degraded ?? 0);
+  const ok = Math.max(0, (apps?.running ?? 0) - ((apps as { degraded?: number } | undefined)?.degraded ?? 0)) + list.filter((a) => a.state === "healthy" || a.state === "enabling").length;
+  const others = [setup ? `設定待ち ${setup}` : "", weak ? `不調 ${weak}` : "", off ? `切 ${off}` : ""].filter(Boolean).join("・");
   const bad = [...failedApps.map((a) => ({ key: `a${a.id}`, name: a.name, to: `/logs?app=${a.id}&stream=stderr` })), ...badAddons.map((a) => ({ key: `d${a.id}`, name: a.name, to: "/addons" }))];
   const lost = useHomeSummary(selectHealth).data?.errors.some((e) => e === "apps" || e === "addons");
   if (!apps && !addons) return lost ? <Lost title="常駐と Add-on" testId="home-apps" /> : null;
   return (
     <div className="hb-cell" data-testid="home-apps">
-      <div className="hb-cap"><span>常駐と Add-on</span><span><Link to="/apps">アプリ ›</Link></span></div>
+      <div className="hb-cap"><span>常駐と Add-on<Old on={stale.includes("apps") || stale.includes("addons")} /></span><span><Link to="/apps">アプリ ›</Link></span></div>
       <ul className="hb-rows">
-        {bad.slice(0, 2).map((b) => <li key={b.key} className="bad" data-testid="home-app-failed"><span>{b.name} が止まりました</span><Link className="r" to={b.to}>開く ›</Link></li>)}
-        <li><span><span className="hb-pips" aria-hidden>{Array.from({ length: Math.min(ok, 12) }, (_, i) => <i key={i} />)}{bad.map((b) => <i key={b.key} className="bad" />)}</span>{ok === 0 && !bad.length ? "動いている物はありません" : bad.length ? `ほか ${ok} 個は動いています` : "すべて動いています"}</span></li>
+        {bad.slice(0, 2).map((b, i) => <li key={b.key} className="bad" data-testid="home-app-failed"><span>{b.name} が止まりました{i === 1 && bad.length > 2 ? `　ほか ${bad.length - 2}` : ""}</span><Link className="r" to={b.to}>開く ›</Link></li>)}
+        <li><span><span className="hb-pips" aria-hidden>{Array.from({ length: Math.min(ok, 12) }, (_, i) => <i key={i} />)}{bad.map((b) => <i key={b.key} className="bad" />)}</span>{ok === 0 ? "動いている物はありません" : bad.length ? `ほか ${ok} 個は動いています` : others ? `${ok} 個が動いています` : "すべて動いています"}</span></li>
+        {others && <li className="quiet" data-testid="home-apps-others"><span>{others}</span></li>}
         <li className="quiet"><span>{[apps ? `アプリ ${apps.running}` : "", addons?.items.length ? `Add-on ${addons.items.length}` : ""].filter(Boolean).join("・")}</span></li>
       </ul>
     </div>
   );
 }
 
-function NewsCell() {
+function NewsCell({ stale }: { stale: string[] }) {
   const news = useHomeSummary(selectNews).data;
   const act = useNewsAction();
   const items = (news?.items ?? []).filter((i) => !i.state.hide).slice(0, 3);
@@ -77,7 +85,7 @@ function NewsCell() {
   if (!news) return lost ? <Lost title="ニュース" testId="home-news-brief" /> : null;
   return (
     <div className="hb-cell hb-news" data-testid="home-news-brief">
-      <div className="hb-cap"><span>ニュース</span><span><Link to="/news">開く ›</Link></span></div>
+      <div className="hb-cap"><span>ニュース<Old on={stale.includes("news")} /></span><span><Link to="/news">開く ›</Link></span></div>
       <ul className="hb-rows">
         {items.map((i, n) => <li key={i.id}><span className={n === 0 ? "first" : ""}><ArticleLink item={i} onOpen={() => act.mutate({ id: i.id, action: "open" })}><Headline item={i} /></ArticleLink></span><span className="r num">{relativeTime(i.published_at)}</span></li>)}
         {items.length === 0 && <li className="quiet"><span>まだ記事がありません</span></li>}
@@ -105,13 +113,13 @@ function LinesCell({ name }: { name: string }) {
   );
 }
 
-export function Strip({ board, pc }: { board: Board; pc: boolean }) {
+export function Strip({ board, pc, stale = [] }: { board: Board; pc: boolean; stale?: string[] }) {
   const here = board.lanes.find((l) => l.machine.here)?.machine.name ?? "この機械";
   return (
     <section className="hb-strip" aria-label="AI・常駐・ニュース" data-testid="home-strip">
-      <AiCell board={board} />
-      <AppsCell />
-      {pc && <NewsCell />}
+      <AiCell board={board} stale={stale} />
+      <AppsCell stale={stale} />
+      {pc && <NewsCell stale={stale} />}
       {pc && <LinesCell name={here} />}
     </section>
   );

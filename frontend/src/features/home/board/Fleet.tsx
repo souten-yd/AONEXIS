@@ -16,7 +16,7 @@ import { useFlowSeries } from "../FlowCard";
 import { HomeIcon, type HomeIconName } from "../icons";
 import { Spark } from "../Spark";
 import { HereFacts, Meter, standbyText } from "./Board";
-import { agoText, busyMachines, downWorry, ROLE_LABEL, sinceText, spanText, stateText, type Board, type HomeMachine, type HomeStandby } from "./model";
+import { agoText, busyMachines, canWake, downWorry, ROLE_LABEL, sinceText, spanText, stateText, type Board, type HomeMachine, type HomeStandby } from "./model";
 
 const GB = 1024 ** 3;
 const isUp = (m: HomeMachine) => m.state === "ready" || m.state === "working" || m.state === "gaming";
@@ -36,10 +36,10 @@ function HereStats() {
   const vram = m.gpu?.vram_used_bytes != null && m.gpu.vram_total_bytes ? `VRAM ${Math.round(m.gpu.vram_used_bytes / GB)}/${Math.round(m.gpu.vram_total_bytes / GB)} GB` : "";
   return <>
     <div className="hf-stats" data-testid="home-traces">
-      {gpu != null && <Stat k="GPU" v={Math.round(gpu)} u="%" sub={vram}><Spark values={s.gpu} xs={xs} shift={shift} tone="gpu" flowKey={key} label="GPU 使用率の推移" /></Stat>}
-      <Stat k="CPU" v={Math.round(m.cpu.percent)} u="%"><Spark values={s.cpu} xs={xs} shift={shift} tone="cpu" flowKey={key} label="CPU 使用率の推移" /></Stat>
-      <Stat k="メモリ" v={Math.round(m.memory.percent)} u="%" sub={`${Math.round(m.memory.used / GB)}/${Math.round(m.memory.total / GB)} GB`}><Spark values={s.mem} xs={xs} shift={shift} tone="ram" flowKey={key} label="メモリ使用率の推移" /></Stat>
-      <Stat k="通信" v={`↓ ${formatBps(m.io.net_rx_bps)}`} sub={`↑ ${formatBps(m.io.net_tx_bps)}`}><Spark values={s.net} xs={xs} shift={shift} tone="net" flowKey={key} label="通信の速さの推移" max={niceMax(s.net, 100_000)} /></Stat>
+      {gpu != null && <Stat k="GPU" v={Math.round(gpu)} u="%" sub={vram}><Spark still values={s.gpu} xs={xs} shift={shift} tone="gpu" flowKey={key} label="GPU 使用率の推移" /></Stat>}
+      <Stat k="CPU" v={Math.round(m.cpu.percent)} u="%"><Spark still values={s.cpu} xs={xs} shift={shift} tone="cpu" flowKey={key} label="CPU 使用率の推移" /></Stat>
+      <Stat k="メモリ" v={Math.round(m.memory.percent)} u="%" sub={`${Math.round(m.memory.used / GB)}/${Math.round(m.memory.total / GB)} GB`}><Spark still values={s.mem} xs={xs} shift={shift} tone="ram" flowKey={key} label="メモリ使用率の推移" /></Stat>
+      <Stat k="通信" v={`↓ ${formatBps(m.io.net_rx_bps)}`} sub={`↑ ${formatBps(m.io.net_tx_bps)}`}><Spark still values={s.net} xs={xs} shift={shift} tone="net" flowKey={key} label="通信の速さの推移" max={niceMax(s.net, 100_000)} /></Stat>
     </div>
     {temps.length > 0 && <p className="hf-note num">{temps.join("　")}</p>}
   </>;
@@ -65,6 +65,7 @@ function ThereStats({ m }: { m: HomeMachine }) {
 
 function Card({ m, slot, worry, standby, now, open, onOpen }: { m: HomeMachine; slot: number; worry: boolean; standby: HomeStandby | null; now: number; open: boolean; onOpen: (id: string | null) => void }) {
   const up = isUp(m);
+  const manage = useAuth((s) => s.can)("settings.manage");      // 起こす・機械の設定は、設定を変えられる人だけ
   const copy = m.role === "standby" ? standbyText(standby, now) : "";
   const reason = m.reason && !(m.state === "unreachable" && !worry) ? m.reason : "";
   // いつから: 動いている・空いている機械は起きてからの時間、ほかは様子に添える 1 行
@@ -85,10 +86,10 @@ function Card({ m, slot, worry, standby, now, open, onOpen }: { m: HomeMachine; 
       {(since || copy || seen) && <p className="hf-note">{[since, seen, copy].filter(Boolean).join("　")}</p>}
       {m.here && open && <div className="hf-facts" data-testid="home-machine-detail"><HereFacts /></div>}
       <div className="hf-acts">
-        {!m.here && !up && m.state !== "waking" && m.can_wake && <WakeButton id={m.id} label="起こす" className="hb-btn" />}
+        {manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn" />}
         {m.here ? <><Link className="hb-btn" to="/system">システム</Link><Link className="hb-btn" to="/models?tab=llm">モデル</Link></>
           : up ? <Link className="hb-btn" to={`/files?on=${encodeURIComponent(m.id)}`}>この機械を開く</Link>
-          : !m.can_wake ? <Link className="hb-btn" to="/settings/nodes">機械の設定</Link> : null}
+          : manage && !canWake(m) && m.state !== "waking" ? <Link className="hb-btn" to="/settings/nodes">機械の設定</Link> : null}
       </div>
     </article>
   );
@@ -116,7 +117,7 @@ export function Fleet({ board, standby, now, openId, onOpen }: { board: Board; s
   const cols = ms.length <= 4 ? ms.map((m) => (m.here && ms.length > 1 ? "minmax(0, 2.3fr)" : isUp(m) || m.here ? "minmax(0, 2fr)" : "minmax(190px, 1.15fr)")).join(" ") : undefined;
   return (
     <section className="hf" aria-label="機械" data-testid="home-board" data-count={ms.length}>
-      <div className="hf-cards" data-testid="home-fleet" style={cols ? ({ "--hf-cols": cols } as CSSProperties) : undefined}>{board.lanes.map((l) => <Card key={l.machine.id} m={l.machine} slot={l.slot} worry={downWorry(l.machine, busy)} standby={standby} now={now} open={openId === l.machine.id} onOpen={onOpen} />)}</div>
+      <div className="hf-cards" data-testid="home-fleet" style={cols ? ({ "--hf-cols": cols } as CSSProperties) : undefined}>{board.lanes.map((l) => <Card key={l.machine.id} m={l.machine} slot={l.slot} worry={downWorry(l.machine, busy, standby)} standby={standby} now={now} open={openId === l.machine.id} onOpen={onOpen} />)}</div>
       <Starts />
     </section>
   );

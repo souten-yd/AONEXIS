@@ -5,7 +5,7 @@ import { selectHealth, selectJobs, selectMachines, selectRuntimes, selectWork, u
 import { LENT_KIND, splitAgentToolKind, workProgressText, WORK_JOB_KIND, type AgentToolJob, type BorrowedProgress, type WorkProgress } from "../../../api/addonTools";
 import { useIsMac } from "../../../api/hooks";
 import { machineSlots } from "../../machines/colors";
-import { agoText, buildBoard, type Board, type HomeMachine, type HomeStandby, type HomeWork, type WorkStatus } from "./model";
+import { agoText, buildBoard, roleOf, type Board, type HomeMachine, type HomeStandby, type HomeWork, type WorkStatus } from "./model";
 
 export const HERE_ID = "local";
 const DAY = 86_400;
@@ -52,7 +52,7 @@ export function useMinute(): number {
 }
 
 /** 区画の様子: miss = 読めなかった、stale = 前の値（「3 分前の値」「少し前の値」。新しければ空） */
-export interface BoardHealth { missWork: boolean; missMachines: boolean; staleWork: string; staleMachines: string }
+export interface BoardHealth { missWork: boolean; missMachines: boolean; staleWork: string; staleMachines: string; staleAttention: string; /** 帯の区画で、前の値の物（区画名） */ stale: string[]; /** 取り直しに失敗し続けている時の、手元の値の古さ */ behind: string }
 export interface BoardData { board: Board; standby: HomeStandby | null; running: number; waiting: number; ready: boolean; slots: Record<string, number>; health: BoardHealth }
 
 export function useBoard(now: number): BoardData {
@@ -70,13 +70,16 @@ export function useBoard(now: number): BoardData {
     const old = (name: string, at?: number) => (at && now - at >= 60 ? `${agoText(at, now)}の値` : at ? "少し前の値" : health?.stale.includes(name) ? "少し前の値" : "");
     // 作業の区画が読めなかった時は、jobs から作り直さない（会話が入らず「静かです」と嘘になる）。区画そのものが無い古い本体だけ作り直す
     const items = missWork ? [] : work?.items ?? workFromJobs(jobs, now);
-    const active = items.filter((w) => w.status === "running" || w.status === "queued").length;
+    const active = items.filter((w) => w.status === "running").length;
     const source = machines.data?.items?.length ? machines.data : missMachines ? kept.current?.data : undefined;
-    const list = source?.items ?? [hereFromRuntimes(rt, mac, active > 0)];
+    // 役が付いていなくても、控えの相手（写しの元）は司令塔。1 台だけの時は役を言わない
+    const raw = source?.items ?? [hereFromRuntimes(rt, mac, active > 0)];
+    const list = raw.map((m) => { const role = raw.length === 1 ? "node" : roleOf(m, source?.standby); return role === m.role ? m : { ...m, role }; });
     const slots = machineSlots(list);
+    const behind = machines.isError && machines.dataUpdatedAt && now - machines.dataUpdatedAt / 1000 >= 45 ? `${agoText(Math.floor(machines.dataUpdatedAt / 1000), now)}の値` : "";
     return { board: buildBoard(list, items, slots, now), standby: source?.standby ?? null, slots, ready: machines.data !== undefined,
       running: missWork ? 0 : work?.running ?? active, waiting: work?.waiting ?? items.filter((w) => w.status === "waiting").length,
-      health: { missWork, missMachines, staleWork: health?.stale.includes("work") ? old("work", health.staleAt.work) : "",
+      health: { missWork, missMachines, behind, stale: health?.stale ?? [], staleAttention: health?.stale.includes("attention") ? old("attention", health.staleAt.attention) : "", staleWork: health?.stale.includes("work") ? old("work", health.staleAt.work) : "",
         staleMachines: missMachines && kept.current && source ? old("machines", kept.current.at) : health?.stale.includes("machines") ? old("machines", health.staleAt.machines) : "" } };
-  }, [machines.data, work, rt, jobs, mac, now, health]);
+  }, [machines.data, machines.isError, machines.dataUpdatedAt, work, rt, jobs, mac, now, health]);
 }

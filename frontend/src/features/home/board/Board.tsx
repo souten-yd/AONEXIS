@@ -5,13 +5,13 @@ import { Link } from "react-router-dom";
 import { useIsMac } from "../../../api/hooks";
 import { selectHost, useHomeSummary } from "../../../api/homeSummary";
 import { formatBps, formatUptime } from "../../../lib/format";
-import { useMetrics } from "../../../stores";
+import { useAuth, useMetrics } from "../../../stores";
 import { machineShape } from "../../machines/colors";
 import { MachineIcon } from "../../machines/MachineIcon";
 import { WakeButton } from "../../machines/MachineParts";
 import { HomeIcon, type HomeIconName } from "../icons";
 import { laneColumns, MobileGraph, PcGraph } from "./Graph";
-import { agoText, busyMachines, downWorry, ROLE_LABEL, sinceText, spanText, STATE_LABEL, trackMeta, type Board, type HomeMachine, type HomeStandby, type Lane, type Track } from "./model";
+import { agoText, busyMachines, canWake, downWorry, ROLE_LABEL, sinceText, spanText, STATE_LABEL, trackMeta, type Board, type HomeMachine, type HomeStandby, type Track } from "./model";
 import { BigTraces } from "./Traces";
 
 const GB = 1024 ** 3;
@@ -83,6 +83,7 @@ const modelLine = (m: HomeMachine) => { const x = m.models[0]; return x ? { id: 
 function MachineDetail({ m, standby, now, full }: { m: HomeMachine; standby: HomeStandby | null; now: number; full: boolean }) {
   const model = modelLine(m);
   const copy = m.role === "standby" ? standbyText(standby, now) : "";
+  const manage = useAuth((s) => s.can)("settings.manage");
   return (
     <div className="hb-open" data-testid="home-machine-detail" data-state={m.state}>
       {full && ROLE_LABEL[m.role] && <Fact k="役">{ROLE_LABEL[m.role]}</Fact>}
@@ -97,7 +98,7 @@ function MachineDetail({ m, standby, now, full }: { m: HomeMachine; standby: Hom
       {m.uses.length > 0 && <Fact k="いまの仕事">{m.uses.join("・")}</Fact>}
       {full && copy && <Fact k="控え">{copy}</Fact>}
       <div className="hb-open-acts">
-        {!m.here && m.state === "asleep" && m.can_wake && <WakeButton id={m.id} label="起こす" className="hb-btn pri" />}
+        {manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn pri" />}
         {m.here ? <><Link className="hb-btn" to="/system">システム</Link><Link className="hb-btn" to="/models?tab=llm">モデル</Link></>
           : m.state === "ready" || m.state === "working" ? <Link className="hb-btn" to={`/files?on=${encodeURIComponent(m.id)}`}>この機械を開く</Link> : null}
       </div>
@@ -121,12 +122,18 @@ function Meta({ t, now, machine, short }: { t: Track; now: number; machine?: str
 const rowClass = (t: Track) => `${t.trunk ? "trunk" : ""} ${t.solo ? "solo" : ""} ${t.status}`;
 const rowLabel = (t: Track) => `${t.title}（${t.status === "running" ? "進行中" : t.status === "waiting" ? "質問待ち" : t.status === "queued" ? "順番待ち" : t.status === "done" ? "完了" : "失敗"}）`;
 
-export interface BoardProps { board: Board; standby: HomeStandby | null; now: number; openId: string | null; onOpen: (id: string | null) => void }
-const slotStyle = (lane: Lane) => ({ "--n": Math.max(lane.tracks.length, 1) } as CSSProperties);
+export interface BoardProps { board: Board; standby: HomeStandby | null; now: number; openId: string | null; onOpen: (id: string | null) => void;
+  /** 機械ごとの隠した行の数・開いている機械・開け閉め（作業が多い時） */ hidden?: Record<string, number>; more?: ReadonlySet<string>; onMore?: (id: string) => void }
+/** 「ほか n」: 押すと、その機械の行を全部出す（開いていれば畳む）。 */
+function More({ id, n, open, onMore, name }: { id: string; n: number; open: boolean; onMore?: (id: string) => void; name?: string }) {
+  if (!n && !open) return null;
+  return <button type="button" className="hb-more" aria-expanded={open} onClick={() => onMore?.(id)} data-testid="home-more">{name ? `${name}　` : ""}{open ? "畳む" : `ほか ${n}`}</button>;
+}
 const layoutKeyOf = (board: Board, openId: string | null) => `${board.lanes.map((l) => `${l.machine.id}:${l.machine.state}:${l.tracks.join(",")}`).join("|")}#${board.columns}#${openId ?? ""}`;
 
-export function PcBoard({ board, standby, now, openId, onOpen }: BoardProps) {
+export function PcBoard({ board, standby, now, openId, onOpen, hidden = {}, more, onMore }: BoardProps) {
   const host = useRef<HTMLElement>(null);
+  const manage = useAuth((s) => s.can)("settings.manage");
   const one = board.lanes.length === 1;
   const busy = busyMachines(board);
   const few = Object.keys(board.tracks).length <= 3;      // 作業が少ない時は、列を畳まず、盤の高さを中身に合わせる
@@ -135,10 +142,10 @@ export function PcBoard({ board, standby, now, openId, onOpen }: BoardProps) {
       <div className="hb-axis"><span>{one ? "この機械" : "機械"}</span><span className="hb-ax-g" data-graph-col>{board.oldest != null && <span>{agoText(board.oldest, now)}</span>}</span><span className="hb-ax-now">いま</span></div>
       {board.lanes.map((lane) => {
         const m = lane.machine, open = openId === m.id, fold = !one && !few && !open && lane.tracks.length === 0;
-        const worry = downWorry(m, busy), label = m.state === "unreachable" && !worry ? "切れている" : STATE_LABEL[m.state], uses = m.state === "working" && !busy.has(m.id) ? m.uses.join("・") : "";
+        const worry = downWorry(m, busy, standby), extra = hidden[m.id] ?? 0, opened = Boolean(more?.has(m.id)), label = m.state === "unreachable" && !worry ? "切れている" : STATE_LABEL[m.state], uses = m.state === "working" && !busy.has(m.id) ? m.uses.join("・") : "";
         const since = sinceText(m, now), model = modelLine(m), copy = m.role === "standby" && m.state !== "unreachable" ? standbyText(standby, now) : "";
         return (
-          <div key={m.id} className={`hb-lane ${fold ? "fold" : ""}`} data-m={m.id} data-m-slot={lane.slot || undefined} data-state={m.state} data-worry={worry ? "1" : undefined} style={slotStyle(lane)} data-testid="home-lane">
+          <div key={m.id} className={`hb-lane ${fold ? "fold" : ""}`} data-m={m.id} data-m-slot={lane.slot || undefined} data-state={m.state} data-worry={worry ? "1" : undefined} style={{ "--n": Math.max(lane.tracks.length + (extra || opened ? 0.6 : 0), 1) } as CSSProperties} data-testid="home-lane">
             <div className="hb-mhead">
               <button type="button" className="hb-mbtn" aria-expanded={open} onClick={() => onOpen(open ? null : m.id)} data-testid={`home-machine-${m.id}`}
                 aria-label={`${m.name}（${label}）。押すと${open ? "閉じます" : "詳しい値を開きます"}`}>
@@ -153,7 +160,7 @@ export function PcBoard({ board, standby, now, openId, onOpen }: BoardProps) {
                 {model && <div className="hb-mline"><code>{model.id}</code>{model.rest ? `　${model.rest}` : ""}</div>}
                 {copy && <div className="hb-mline">{copy}</div>}
               </div>}
-              {!open && !m.here && m.state === "asleep" && m.can_wake && <WakeButton id={m.id} label="起こす" className="hb-btn" />}
+              {!open && manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn" />}
               {open && <MachineDetail m={m} standby={standby} now={now} full={false} />}
             </div>
             <div />
@@ -163,6 +170,7 @@ export function PcBoard({ board, standby, now, openId, onOpen }: BoardProps) {
                   <Link to={t.to} aria-label={rowLabel(t)}><HomeIcon name={KIND_ICON[t.kind] ?? "bolt"} className="hb-ic" /><span className="hb-tt"><b title={t.title}>{t.title}</b><Meta t={t} now={now} /></span><Right t={t} /></Link>
                 </li>
               ); })}
+              {(extra > 0 || opened) && <li className="hb-more-row"><More id={m.id} n={extra} open={opened} onMore={onMore} /></li>}
             </ul>
           </div>
         );
@@ -173,7 +181,7 @@ export function PcBoard({ board, standby, now, openId, onOpen }: BoardProps) {
   );
 }
 
-export function MobileBoard({ board, standby, now, openId, onOpen, narrow }: BoardProps & { narrow: boolean }) {
+export function MobileBoard({ board, standby, now, openId, onOpen, narrow, hidden = {}, more, onMore }: BoardProps & { narrow: boolean }) {
   const host = useRef<HTMLElement>(null);
   const many = board.lanes.length > 1;
   const open = board.lanes.find((l) => l.machine.id === openId)?.machine;
@@ -186,11 +194,11 @@ export function MobileBoard({ board, standby, now, openId, onOpen, narrow }: Boa
       <div className={`hb-mtiles ${many ? "" : "one"} ${board.lanes.length >= 5 ? "dense" : ""}`} style={{ "--m-count": board.lanes.length } as CSSProperties} data-graph-col>
         {board.lanes.map((lane) => { const m = lane.machine; return (
           <button key={m.id} type="button" className="hb-mt" data-m-slot={lane.slot || undefined} data-state={m.state} aria-expanded={openId === m.id} onClick={() => onOpen(openId === m.id ? null : m.id)}
-            data-worry={downWorry(m, busy) ? "1" : undefined}
-            data-testid={`home-machine-${m.id}`} aria-label={`${m.name}（${m.state === "unreachable" && !downWorry(m, busy) ? "切れている" : STATE_LABEL[m.state]}）。押すと${openId === m.id ? "閉じます" : "詳しい値を開きます"}`}>
+            data-worry={downWorry(m, busy, standby) ? "1" : undefined}
+            data-testid={`home-machine-${m.id}`} aria-label={`${m.name}（${m.state === "unreachable" && !downWorry(m, busy, standby) ? "切れている" : STATE_LABEL[m.state]}）。押すと${openId === m.id ? "閉じます" : "詳しい値を開きます"}`}>
             <span data-anchor={m.id} className="hb-mdraw"><MachineIcon shape={machineShape(m)} state={m.state} size={many ? 34 : 44} /></span>
             <span className="hb-mname">{m.name}</span>
-            <span className="hb-mstate"><i className="hb-dot" />{m.state === "unreachable" && !downWorry(m, busy) ? "切れている" : STATE_LABEL[m.state]}</span>
+            <span className="hb-mstate"><i className="hb-dot" />{m.state === "unreachable" && !downWorry(m, busy, standby) ? "切れている" : STATE_LABEL[m.state]}</span>
             <span className="hb-bar">{m.here ? <HereBar m={m} /> : <b style={{ transform: `scaleX(${Math.min(1, tileLoad(m)).toFixed(2)})` }} />}</span>
           </button>
         ); })}
@@ -204,6 +212,7 @@ export function MobileBoard({ board, standby, now, openId, onOpen, narrow }: Boa
           </Link>
         ); })}
       </div>
+      {board.lanes.some((l) => hidden[l.machine.id] || more?.has(l.machine.id)) && <div className="hb-mmore">{board.lanes.map((l) => <More key={l.machine.id} id={l.machine.id} n={hidden[l.machine.id] ?? 0} open={Boolean(more?.has(l.machine.id))} onMore={onMore} name={many ? l.machine.name : ""} />)}</div>}
       {!many && <BigTraces />}
       <MobileGraph host={host} board={board} layoutKey={layoutKeyOf(board, openId)} narrow={narrow} />
     </section>

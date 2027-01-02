@@ -72,8 +72,9 @@ test("見出し: 待っている事 → つながらない → 進行中 → 静
   const base = { attention: [], attentionTotal: 0, board, running: 3, startTo: "/assistant" };
   assert.equal(leadOf(base).title, "質問が 1 件、待っています");
   assert.equal(leadOf(base).ask, "範囲は？");
-  assert.equal(leadOf({ ...base, attention: [{ title: "承認", to: "/a", act: "確認" }], attentionTotal: 1 }).action.to, "/a");
-  assert.equal(leadOf({ ...base, attention: [{ title: "a", to: "/a", act: "開く" }], attentionTotal: 3 }).action.to, null);
+  const quiet = { ...base, board: buildBoard(three, [], {}, NOW), running: 0 };
+  assert.equal(leadOf({ ...quiet, attention: [{ title: "承認", to: "/a", act: "確認" }], attentionTotal: 1 }).action.to, "/a");
+  assert.equal(leadOf({ ...quiet, attention: [{ title: "a", to: "/a", act: "開く" }], attentionTotal: 3 }).action.to, null);
   const down = buildBoard([machine("local"), machine("pc", { state: "unreachable", name: "推論 PC", role: "standby" })], [work("c", "local", 1, [], null)], {}, NOW);
   assert.equal(leadOf({ ...base, board: down, running: 1 }).title, "推論 PC につながりません");
   const calm = leadOf({ ...base, board: buildBoard(three, [], {}, NOW), running: 0 });
@@ -105,7 +106,7 @@ test("電源が切れているだけの機械は警告にしない。作業が�
   // ゲーム用の機械がつながらない → 静か
   const game = mk({ game: { state: "unreachable" } });
   assert.equal(lead(game).tone, "calm");
-  assert.equal(stateText(game[2], false), "切れているか、離れています");
+  assert.equal(stateText(game[2], false), "切れているか、離れている");
   // 起こせる控えが寝ている・つながらない → 静か
   assert.equal(lead(mk({ pc: { state: "unreachable", can_wake: true } })).tone, "calm");
   assert.equal(lead(mk({ pc: { state: "off", can_wake: true } })).tone, "calm");
@@ -119,4 +120,113 @@ test("電源が切れているだけの機械は警告にしない。作業が�
   assert.match(lead(mk({}), [], { active: "local", standby: "pc", copied_at: NOW - 9e5, state: "late" }).title, /写しが遅れています/);
   // 動いている機械は、作業が無くても理由を添える
   assert.match(lead(mk({ pc: { state: "working", uses: ["端末で動いている作業 9 件"] } })).sub, /使われています/);
+});
+
+// ---- 評価のあとの直し（言葉が事実と違う所） ----
+const M = await import("./model.ts");
+const idle = (over = {}) => three.map((m) => ({ ...m, state: "ready", role: m.id === "pc" ? "standby" : m.id === "game" ? "gaming" : "command", ...(over[m.id] ?? {}) }));
+const say = (ms, w = [], o = {}) => M.leadOf({ attention: [], attentionTotal: 0, board: buildBoard(ms, w, {}, NOW), running: w.filter((x) => x.status === "running").length, startTo: "/assistant", ...o });
+const q = (id, m, extra = {}) => work(id, m, NOW - 60, [], null, { status: "queued", ...extra });
+
+test("要対応を読めなかった時・要約そのものを読めなかった時: 読み込み中のままにせず、作業を始められる", () => {
+  const a = say(idle(), [], { missAttention: true });
+  assert.equal(a.title, "要対応を読めませんでした");
+  assert.equal(a.action.label, "作業を始める");
+  const f = say(idle(), [], { failed: true });
+  assert.equal(f.title, "様子を読めませんでした");
+  assert.equal(f.action.to, "/assistant");
+  // 質問は読めている: 質問を先に、読めなかった事は添える
+  const b = say(three, busy, { missAttention: true, attentionTotal: 5 });
+  assert.equal(b.title, "質問が 1 件、待っています");
+  assert.match(b.sub, /要対応は読めませんでした/);
+});
+
+test("順番待ちだけ・外の AI だけの時に「静かです」と言わない", () => {
+  const a = say(idle(), [q("a", "pc"), q("b", "pc"), q("c", "local")]);
+  assert.equal(a.title, "3 件が順番待ち");
+  assert.notEqual(a.tone, "calm");
+  assert.doesNotMatch(`${a.title}${a.sub}`, /静かです|待っていることはありません|動いている作業はありません/);
+  const b = say(idle(), [work("r", "local", NOW - 60), q("a", "pc")]);
+  assert.equal(b.title, "1 つの作業が 1 台で進行中");
+  assert.equal(b.sub, "1 件が順番待ち");
+  const c = say(idle(), [], { cloud: 2 });
+  assert.equal(c.title, "外の AI で 2 件が実行中");
+  assert.notEqual(c.tone, "calm");
+});
+
+test("台数: 実行中で、機械の中で動き、どの機械か分かる物だけ数える", () => {
+  assert.equal(say(idle(), [work("a", "local", NOW - 60, [], null, { via: "OpenRouter" })]).title, "1 つの作業が外の AI で進行中");
+  assert.equal(say(idle(), [work("a", "", NOW - 60)]).title, "1 つの作業が進行中");
+  assert.equal(say(idle(), [work("a", "gone", NOW - 60)]).title, "1 つの作業が進行中");
+  assert.equal(say(idle(), [work("a", "local", NOW - 60), work("b", "pc", NOW - 50, [], null, { via: "OpenRouter" }), q("c", "game")]).title, "2 つの作業が 1 台と外の AI で進行中");
+  // 心配の判断の集合は別: 未定の作業は手元の列に寄せたまま
+  assert.deepEqual([...M.busyMachines(buildBoard(idle(), [work("a", "", NOW - 60)], {}, NOW))], ["local"]);
+  assert.equal(M.runningMachines(buildBoard(idle(), [work("a", "", NOW - 60)], {}, NOW)).size, 0);
+});
+
+test("要対応があっても質問は消えない: 件数に足し、質問を先に出し、ボタンは「答える」。同じ行き先は 2 度数えない", () => {
+  const one = [{ key: "app:1", title: "更新があります", to: "/u", act: "開く" }];
+  const a = say(three, busy, { attention: one, attentionTotal: 1 });
+  assert.equal(a.title, "2 件が待っています");
+  assert.equal(a.count, 2);
+  assert.equal(a.ask, "範囲は？");
+  assert.deepEqual(a.action, { label: "答える", to: "/x" });
+  assert.equal(a.list, "要対応 1 件");
+  assert.match(a.sub, /^質問 1・ほか 1/);
+  const same = say(three, busy, { attention: [{ key: "ask:1", title: "範囲は？", to: "/x", act: "開く" }], attentionTotal: 1 });
+  assert.equal(same.count, 1);
+  assert.equal(same.title, "質問が 1 件、待っています");
+  // 許可待ちは「許可」と言う。1 件だけの要対応は、その場で閉じられる（許可待ちは閉じない）
+  const ok = [{ key: "approval:2", title: "PR のマージ", to: "/?approvals=1", act: "確認" }];
+  assert.equal(say(idle(), [], { attention: ok, attentionTotal: 1 }).title, "許可待ちが 1 件あります");
+  assert.equal(say(idle(), [], { attention: ok, attentionTotal: 1 }).dismiss, null);
+  assert.deepEqual(say(idle(), [], { attention: one, attentionTotal: 1 }).dismiss, { key: "app:1", title: "更新があります" });
+  assert.match(say(three, busy, { attention: [...ok, ...one], attentionTotal: 2 }).sub, /^質問 1・許可 1・ほか 1/);
+});
+
+test("控えの側で開いた時: 司令塔が答えない・写しが遅れているのに「静かです」と言わない", () => {
+  const me = machine("local", { state: "ready", role: "standby", name: "推論 PC" }), mac = machine("pc", { state: "unreachable", role: "node", name: "Mac mini" });
+  const standby = { active: "pc", standby: "local", copied_at: NOW - 90_000, state: "late" };
+  assert.equal(M.roleOf(mac, standby), "command");
+  const a = say([me, mac], [], { standby });
+  assert.equal(a.title, "Mac mini につながりません");
+  assert.match(a.sub, /写しも遅れています/);
+  assert.equal(say([me, { ...mac, state: "ready" }], [], { standby }).title, "この機械への写しが遅れています");
+});
+
+test("寝ている機械に作業が残る時は「寝ています」（つながりませんと言わない）", () => {
+  const a = say(idle({ pc: { state: "asleep", can_wake: true, name: "推論 PC" } }), [work("a", "pc", NOW - 60)]);
+  assert.equal(a.title, "推論 PC は寝ています");
+  assert.match(a.sub, /動いている作業が残っています/);
+  assert.equal(a.tone, "warn");
+});
+
+test("「起こす」を出す条件は 1 つ: 起こせて、寝ている・電源オフ・つながらない。使わない設定の機械には出さない", () => {
+  const m = (state, extra = {}) => machine("pc", { state, can_wake: true, ...extra });
+  for (const s of ["asleep", "off", "unreachable"]) assert.equal(M.canWake(m(s)), true, s);
+  for (const s of ["ready", "working", "gaming", "waking"]) assert.equal(M.canWake(m(s)), false, s);
+  assert.equal(M.canWake(m("asleep", { can_wake: false })), false);
+  assert.equal(M.canWake(m("off", { reason: "使わない設定です" })), false);
+  assert.equal(M.canWake(machine("local", { state: "asleep", can_wake: true })), false);
+});
+
+test("作業が多い時: 機械ごとに上限まで。幹と質問待ちは残し、終わった物から隠す", () => {
+  const w = [work("t", "pc", NOW - 900, Array.from({ length: 8 }, (_, i) => part(`p${i}`, "pc", NOW - 800 + i, i < 3 ? NOW - 100 + i : null, i === 7 ? { status: "waiting", ask: "?" } : {}))),
+    ...Array.from({ length: 6 }, (_, i) => work(`s${i}`, "local", NOW - 500 + i))];
+  const full = buildBoard(three, w, {}, NOW);
+  const { board, hidden } = M.capBoard(full, 4);
+  assert.equal(board.lanes[1].tracks.length, 3);                       // 上限 4 = 行 3 +「ほか」
+  assert.equal(hidden.pc, 6);
+  assert.ok(board.tracks.t && board.tracks.p7, "幹と質問待ちは残る");
+  assert.ok(!board.tracks.p0 && !board.tracks.p1 && !board.tracks.p2, "終わった物から隠す");
+  assert.equal(hidden.local, 3);
+  assert.equal(Object.keys(full.tracks).length, 15, "元の盤は変えない");
+  assert.equal(M.capBoard(full, 4, new Set(["pc"])).board.lanes[1].tracks.length, 9);      // 開いた機械は絞らない
+  for (const t of Object.values(board.tracks)) assert.ok(t.col < board.columns);
+});
+
+test("行の終わりの言葉: 失敗にも時刻、終わったばかりは「たった今、完了」", () => {
+  const b = buildBoard(three, [work("a", "pc", NOW - 900, [], NOW - 7200 + 900, { status: "failed" }), work("b", "pc", NOW - 300, [], NOW - 10)], {}, NOW);
+  assert.match(M.trackMeta(b.tracks.a, NOW).tail, /前に失敗$/);
+  assert.equal(M.trackMeta(b.tracks.b, NOW).tail, "たった今、完了");
 });
