@@ -188,7 +188,7 @@ test("盤: 本物の要約（作り物なし・機械 1 台の使い捨ての AO
 });
 
 // 作業が 1 つも無い時（2027-01-02 利用者の普段の姿）: 空の大きな枠を出さず、機械そのものを主役にする。
-for (const [w, h, scheme] of [[1440, 900, "dark"], [1440, 900, "light"], [390, 844, "dark"], [320, 568, "light"]] as const) {
+for (const [w, h, scheme] of [[1440, 900, "dark"], [1440, 900, "light"], [1280, 720, "dark"], [1920, 1080, "dark"], [390, 844, "dark"], [320, 568, "light"]] as const) {
   test(`盤: 作業が無い時は機械が主役 ${w}x${h} ${scheme}`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E credentials required");
     await establishSession(page, context);
@@ -211,11 +211,18 @@ for (const [w, h, scheme] of [[1440, 900, "dark"], [1440, 900, "light"], [390, 8
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
     if (w >= 1024) {
       expect(await scrolls(page), "PC はスクロールなし").toBeLessThanOrEqual(0);
-      // 枠の中に意味の無い空白を残さない: どの機械の枠も、絵の台と中身で高さを使い切る
-      const fill = await page.locator(".hf-card").evaluateAll((els) => els.map((el) => { const kids = [...el.children] as HTMLElement[]; const r = el.getBoundingClientRect(); return Math.round(r.bottom - Math.max(...kids.map((k) => k.getBoundingClientRect().bottom))); }));
-      for (const f of fill) expect(f, `枠の下の空き ${fill}`).toBeLessThanOrEqual(24);
+      // 絵の台は無い。名前の行は 3 台で同じ高さ・切れている機械の枠は狭い・どの枠も下の端まで中身（操作）がある
+      const cards = await page.locator(".hf-card").evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); const kids = [...el.children] as HTMLElement[];
+        return { w: Math.round(r.width), name: Math.round(el.querySelector(".hf-name")!.getBoundingClientRect().bottom), icon: Math.round(el.querySelector(".hf-draw svg")!.getBoundingClientRect().height), left: Math.round(r.bottom - Math.max(...kids.map((k) => k.getBoundingClientRect().bottom))) }; }));
+      expect(new Set(cards.map((c) => c.name)).size, `名前の高さ ${JSON.stringify(cards)}`).toBe(1);
+      for (const c of cards) { expect(c.icon).toBeLessThanOrEqual(72); expect(c.left, "枠の下の空き").toBeLessThanOrEqual(26); }
+      expect(cards[2].w, "切れている機械の枠は狭い").toBeLessThan(cards[1].w * 0.7);
+      await expect(page.getByTestId("home-traces").locator("svg.hm-spark")).toHaveCount(4);      // GPU・CPU・メモリ・通信の線
+      await expect(page.getByTestId("home-machine-game").getByRole("link", { name: "機械の設定" })).toHaveAttribute("href", "/settings/nodes");
+      // 大きい画面で間延びしない: 機械の枠は高さの 6 割まで
+      expect(await page.getByTestId("home-fleet").evaluate((el) => el.getBoundingClientRect().height)).toBeLessThan(h * 0.6);
       const gap = await page.evaluate(() => document.querySelector("[data-testid=home-strip]")!.getBoundingClientRect().top - document.querySelector("[data-testid=home-starts]")!.getBoundingClientRect().bottom);
-      expect(gap, "入口と帯の間").toBeLessThan(120);
+      expect(gap, "入口と帯の間").toBeLessThan(40);
     } else expect(await small(page), "押す所は 44px").toEqual([]);
     const shot = SHOTS && ({ "1440-dark": "work0-pc", "390-dark": "work0-phone" } as Record<string, string>)[`${w}-${scheme}`];
     if (shot) await page.screenshot({ path: `${SHOTS}/${shot}.png`, fullPage: w < 1024 });
@@ -234,6 +241,7 @@ test("盤: 作業が 1 件だけの時は、盤の高さを中身に合わせ、
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
     if (w >= 1024) {
       await expect(page.locator(".hb-lane.fold")).toHaveCount(0);
+      await expect(page.getByTestId("home-starts").getByRole("link")).toHaveCount(4);      // 下の空きに、始める入口
       const m = await page.evaluate(() => { const b = document.querySelector("[data-testid=home-board]")!.getBoundingClientRect(); const l = [...document.querySelectorAll("[data-testid=home-lane]")].pop()!.getBoundingClientRect(); const s = document.querySelector("[data-testid=home-strip]")!.getBoundingClientRect(); return { inside: b.bottom - l.bottom, below: innerHeight - s.bottom }; });
       expect(m.inside, "盤の中に空白を残さない").toBeLessThanOrEqual(2);
       expect(m.below, "下の空白は画面の半分より小さい").toBeLessThan(h / 2);

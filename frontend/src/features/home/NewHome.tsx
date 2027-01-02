@@ -12,7 +12,7 @@ import { useMetrics } from "../../stores";
 import { ActivityCard } from "./ActivityCard";
 import { AttentionCard } from "./AttentionCard";
 import { MobileBoard, PcBoard } from "./board/Board";
-import { Fleet } from "./board/Fleet";
+import { Fleet, Starts } from "./board/Fleet";
 import { Lead, useLead } from "./board/Lead";
 import { Strip } from "./board/Strip";
 import { useBoard, useMinute } from "./board/useBoard";
@@ -59,6 +59,7 @@ export default function NewHomePage() {
         {empty ? <Fleet board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
           : pc ? <PcBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
           : <MobileBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} narrow={narrow} />}
+        {pc && !empty && Object.keys(board.tracks).length <= 3 && <Starts />}
         <Strip board={board} pc={pc} />
         {(showHere || expert || !pc) && (
           <div className="hm-home hb-detail" data-state="attention" data-testid="home-detail">
