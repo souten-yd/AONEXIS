@@ -18,8 +18,11 @@ import gzip
 import hashlib
 import json
 import logging
+import os
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -1076,6 +1079,82 @@ def test_undelivered_cancels_are_bounded_and_die_with_the_machine(world, monkeyp
     assert [row["key"] for row in _stops()] == ["one"]
     remote.purge("pc")
     assert _stops() == []
+
+
+WRITER = """
+import sys
+from pathlib import Path
+from app.addons import remote, stops
+remote.data_dir = lambda: Path(sys.argv[-1])
+node = {"id": "pc", "created_at": 1}
+print("ready", flush=True)
+sys.stdin.readline()
+for n in range(40):
+    stops._keep(node, stops.WORK, [(f"{sys.argv[1]}:{n}", "")])
+    remote.update(lambda raw: raw.setdefault("machines", {}).update({f"{sys.argv[1]}:{n}": {"state": "approved"}}))
+"""
+
+
+def _process(tmp_path, code: str, *args: str) -> subprocess.Popen:
+    """同じ置き場を使う、本体とは別のプロセス（./deck.sh work run と同じ立場）。"""
+    found = subprocess.Popen([sys.executable, "-c", code, *args, str(tmp_path / "shared")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                             cwd=Path(__file__).parents[1], env={**os.environ, "CONTROL_DECK_ISOLATED": "1"})
+    assert found.stdout.readline().strip() == "ready"
+    return found
+
+
+def test_two_processes_writing_at_once_lose_nothing(tmp_path):
+    """目的: 本体と、コマンドを配る別のプロセスが同時に書いても、取り消しの控えも許可の記録も消えない。錠のファイルは 0600。評価: 2 つのプロセスで 40 件ずつ交互に書き、全部残る。
+    対象: remote.update・jsonfile.locked。根拠: 2027-01-03 の点検（120 件中 66 件しか残らなかった）。"""
+    (tmp_path / "shared").mkdir()
+    both = [_process(tmp_path, WRITER, name) for name in ("a", "b")]
+    for one in both:
+        one.stdin.write("go\n")
+        one.stdin.flush()
+    assert [one.wait(60) for one in both] == [0, 0]
+    raw = json.loads((tmp_path / "shared" / "addon-borrow.json").read_text())
+    assert len(raw["stops"]) == 80 and len(raw["machines"]) == 80
+    assert (tmp_path / "shared" / "addon-borrow.json.lock").stat().st_mode & 0o777 == 0o600
+
+
+HOLDER = """
+import sys
+from pathlib import Path
+from app import jsonfile
+from app.addons import remote
+remote.data_dir = lambda: Path(sys.argv[-1])
+with jsonfile.locked(remote._path()):
+    print("ready", flush=True)
+    sys.stdin.readline()
+"""
+
+
+def test_a_process_stuck_with_the_lock_does_not_stop_the_screen_or_the_health_check(world, monkeypatch, tmp_path):
+    """目的: 錠を持ったまま固まったプロセスがいても、画面の読み込みと健康確認は待たず、書く側も上限だけ待って先へ進む。落ちたプロセスの錠は残らない。
+    評価: 別のプロセスに錠を持たせ、画面の口・健康確認・書き込みの時間を見る。そのプロセスを止めると、すぐ書ける。対象: jsonfile.locked・stops.came。"""
+    from app import jsonfile
+    from app.addons import remote
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    (tmp_path / "shared").mkdir()
+    monkeypatch.setattr(remote, "data_dir", lambda: tmp_path / "shared")
+    (tmp_path / "shared" / "addon-borrow.json").write_bytes((tmp_path / "data" / "addon-borrow.json").read_bytes())
+    holder = _process(tmp_path, HOLDER)
+    try:
+        def seconds(work) -> float:
+            began = time.monotonic()
+            work()
+            return time.monotonic() - began
+
+        assert seconds(lambda: world.client.get("/api/v1/addon-borrow/machines/pc").raise_for_status()) < 1
+        assert seconds(lambda: world.call(nodes.probe, nodes.get("pc"))) < 1
+        assert jsonfile.LOCK_WAIT_S <= seconds(lambda: remote.update(lambda raw: raw.update(mark=1))) < jsonfile.LOCK_WAIT_S + 1
+        assert remote.load()["mark"] == 1 and "pc" in remote.load()["machines"]
+    finally:
+        holder.kill()
+        holder.wait(10)
+    assert seconds(lambda: remote.update(lambda raw: raw.update(mark=2))) < 0.5
 
 
 # ---- 資料を渡す ----

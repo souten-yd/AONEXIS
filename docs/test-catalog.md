@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8083 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8085 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -139,6 +139,8 @@
 - `test_a_cancel_waits_for_a_sleeping_lender_without_waking_it` — 目的: 取り消しを伝えるためだけには、眠っている機械を起こさず、聞きもしない。控えに残し、本体を起動し直しても、相手が次に起きた時に必ず伝える。
 - `test_a_run_the_lender_never_got_is_not_started_by_the_cancel` — 目的: 届く前にやめた仕事を、取り消しのために始めてしまわない。遅れて届くことがあるので、間を空けてもう 1 回だけ聞き、それで終わりにする。
 - `test_undelivered_cancels_are_bounded_and_die_with_the_machine` — 目的: 伝わらない控えを、際限なく溜めない。登録し直した別の機械へ、前の機械の取り消しを送らない。評価: 上限・期限・登録し直し・登録の削除の後の控えを見る。対象: stops._keep・_rows・abandon。
+- `test_two_processes_writing_at_once_lose_nothing` — 目的: 本体と、コマンドを配る別のプロセスが同時に書いても、取り消しの控えも許可の記録も消えない。錠のファイルは 0600。評価: 2 つのプロセスで 40 件ずつ交互に書き、全部残る。
+- `test_a_process_stuck_with_the_lock_does_not_stop_the_screen_or_the_health_check` — 目的: 錠を持ったまま固まったプロセスがいても、画面の読み込みと健康確認は待たず、書く側も上限だけ待って先へ進む。落ちたプロセスの錠は残らない。
 - `test_files_are_sent_in_pieces_and_only_once` — 目的: 入力の中の grant（この機械の id）は中身を送って渡し、切れたら続きから、同じ中身は送り直さないこと。
 - `test_pieces_are_sent_ahead_only_when_the_lender_allows` — 目的: 貸す側が受けると言った数だけ、返事を待たずに続きを送る。途中が抜けたら、貸す側の長さから 1 つずつ送り直す。
 - `test_someone_elses_or_expired_file_is_never_sent` — 目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
@@ -13505,8 +13507,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8943・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 490 件
+- 試験ファイル 910・試験 8945・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 491 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13542,6 +13544,7 @@
   - `backend/tests/test_addon_borrowing.py`: `jobs.cancel。根拠: 約束の「取り消しは貸す側へも伝える」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `stops.stop・came`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `Link.patiently。根拠: 2027-01-02 の v0.492 の点検（前は、起こすか、3 分で忘れて、相手が起きた時に続きを動かした）。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.update・jsonfile.locked。根拠: 2027-01-03 の点検（120 件中 66 件しか残らなかった）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._send。根拠: 約束の `/lend/uploads`。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Papers.check（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._guard（nodes.is_hand）。根拠: 約束の「守る資料」。`（ファイルが無い）

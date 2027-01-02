@@ -24,7 +24,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
-from app import http_body
+from app import http_body, jsonfile
 from app.addons import registry
 from app.addons.schema import AddonHealthReport, AddonManifestV2, parse_manifest
 from app.config import data_dir
@@ -89,8 +89,8 @@ def load() -> dict[str, Any]:
 
 
 def update(change: Callable[[dict[str, Any]], Any]) -> Any:
-    """記録を読んで書き換え、置き直す。change の答えを返す。"""
-    with _LOCK:
+    """記録を読んで書き換え、置き直す。change の答えを返す。本体のほかのプロセス（./deck.sh work run など）も書くので、ファイルの錠も取る。"""
+    with _LOCK, jsonfile.locked(_path()):
         raw = load()
         result = change(raw)
         keystore.write_json(_path(), raw)
