@@ -27,7 +27,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Base64Bytes, Field, model_validator
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.addons import desk_started, lending
+from app.addons import desk_marks, desk_started, lending
 from app.addons.lending import LendError, Session
 from app.addons.lending_router import Borrower, LendRoute, Strict, _gateway_key, _read
 from app.security.deps import ACTING, Acting
@@ -548,6 +548,7 @@ class Relay(Response):
                 _refused_use(use)
                 await _refusal(await asyncio.to_thread(_gone, use))(scope, receive, send)
                 return
+            await asyncio.to_thread(desk_marks.note, self.session.id, self.method, self.shape, self.values)
             done = False
             try:
                 await _app(inner, read, answer)

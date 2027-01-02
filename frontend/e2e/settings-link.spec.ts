@@ -35,6 +35,13 @@ for (const width of WIDTHS) {
     await card.getByRole("checkbox", { name: "コマンドの実行も任せられるようにする" }).click();
     await expect(card.getByTestId("link-things")).toHaveText("使わせる物: モデル・コマンドの実行");
     await expect(shell).toBeDisabled();                                                                // 端末だけは許せない
+    await card.getByRole("button", { name: "自分の機械に使わせる" }).click();
+    await shell.click();                                                                               // どちらの選び方でも、端末の印は 1 つ
+    await card.getByRole("button", { name: "選んで使わせる" }).click();
+    await expect(shell).toBeChecked();
+    await expect(card.getByTestId("link-things")).toHaveText("使わせる物: モデル・コマンドの実行・ファイル・プロジェクト・会話・端末と CLI");
+    await card.getByRole("checkbox", { name: "この機械のファイル・プロジェクト・会話を、そのまま使わせる" }).click();
+    await expect(shell).not.toBeChecked();
     await page.screenshot({ path: `test-results/link-offer-choose-${width}.png`, fullPage: true }); await fits();
 
     await card.getByRole("button", { name: "つなぐ", exact: true }).click();

@@ -287,9 +287,17 @@ async def approve(borrower_id: str, addons: list[str], user_id: int, **permits: 
         return row, older
 
     row, older = await asyncio.to_thread(save)
-    for old in older:
-        await _forget(old)
+    await _taken_over(older, row["id"])
     return row
+
+
+async def _taken_over(older: list[dict[str, Any]], borrower_id: str) -> None:
+    """同じ機械の前の許しを片づける。触った会話の印は、新しい許しに付け替える。"""
+    from app.addons import desk_marks
+
+    for old in older:
+        await asyncio.to_thread(desk_marks.moved, old["id"], borrower_id)
+        await _forget(old)
 
 
 def _replace(rows: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -349,8 +357,7 @@ async def _moved_in(row: dict[str, Any]) -> None:
             _save_borrowers([r for r in rows if r not in older])
         return older
 
-    for old in await asyncio.to_thread(save):
-        await _forget(old)
+    await _taken_over(await asyncio.to_thread(save), row["id"])
 
 
 async def hello(secret: str) -> dict[str, Any]:

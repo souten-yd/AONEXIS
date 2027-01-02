@@ -94,7 +94,7 @@ async def _read(request: Request, limit: int) -> bytes:
         raise LendError(400, "body_cut", "本文が途中で切れました") from None
     session = getattr(request.state, "lend_session", None)
     # 端末の許しだけが変わっても、送っている途中のファイルは断らない。端末の口は、中へ渡す直前に確かめ直す（desk._still_allowed）
-    if session is not None and replace(await lending.open_session(request.headers.get(SECRET, "")), shell=session.shell) != session:
+    if session is not None and replace(await lending.open_session(request.headers.get(SECRET, "")), **{"shell": session.shell}) != session:
         raise LendError(403, "lend_not_allowed", "本文を待つ間に、許可が変わりました")
     return bytes(body)
 

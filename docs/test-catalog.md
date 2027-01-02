@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 626 ファイル、7951 テスト（目的の未記入 7 ファイル）
+- backend: 627 ファイル、7963 テスト（目的の未記入 7 ファイル）
 - E2E: 274 spec、843 テスト
 
 ## backend（backend/tests）
@@ -889,6 +889,7 @@
 - `test_land_refuses_when_nothing_to_land` — 取り込める結果が無いチームは、確認があっても既存の land が 409 で断る。
 - `test_tools_are_listed_and_mutations_are_audited`
 - `test_close_stops_running_worker_and_leader_runs` — 目的: チームを閉じるとき、走っている担い手・リーダーの実行を止めてから閉じる（画面もアシスタントの道具も同じ処理）。
+- `test_a_team_on_another_machine_asks_before_running_checks_too` — ほかの機械のチームでも、確認のコマンドは見せてから動かす。確認を省けるのは司令塔の鍵だけ。
 
 ### backend/tests/test_assistant_planner.py
 
@@ -2719,6 +2720,20 @@
 - `test_a_change_that_breaks_half_way_is_written_as_a_failure` — 中が書いた後に失敗した変更も、だれの物かが残る。答えの途中で失敗したときも、成功とは書かない。
 - `test_sockets_asked_for_at_once_do_not_pass_the_limit` — 数えてから載せるまでの間に、ほかの頼みが入らない。断った物は、端末を開いた記録に残さない。
 
+### backend/tests/test_desk_marks.py
+
+目的: 端末を許していない機械が使った会話・作業場の AI に、この機械の上で直接動く道具を渡さない（docs/one-desk.md の「許可」）。 目的: AI の道具は許した管理者の権限で動くので、端末を許していない相手の会話では、道具の権限を 1 か所で減らし、どの引き継ぎでも落とさない。 評価: 本物の HTTP の口で借り手が会話・作業場を触り、発行された鍵で道具の一覧と呼び出しの両方を叩く。許しを外した直後・許し直した後・取り消した後・つなぎ直した後も見る。 引き継ぎ（鍵の更新・持ち主の返事の途中・作業場の中継・チームの担い手・仕事の番号・分岐）は、1 つずつ同じ検査に通す。 対象: file:backend/app/addons/desk_marks.py, file:backend/app/addons/agent_mcp.py, file:backend/app/integrations/opencode/chat_server.py, feature:one-desk 根拠: 2027-01-02 の改修の段 S1 の、別のチームの点検。
+
+- `test_the_tools_follow_the_permission_of_who_asked` — 画面だけの相手の会話に、強い道具は出ない。許しを変えると、同じ鍵のまますぐ変わる。持ち主の会話は変わらない。
+- `test_reading_and_renaming_leave_no_mark`
+- `test_the_mark_survives_every_handover`
+- `test_a_forked_conversation_keeps_the_mark_through_the_real_entry`
+- `test_linking_again_hands_the_marks_to_the_new_permission` — 同じ機械がつなぎ直すと、許しの行の id が変わる。前に使っていた会話は、新しい許しで決まる。
+- `test_a_lent_conversation_gets_its_own_server_and_key` — 借り手が触った会話は、サーバーも道具の鍵も、持ち主の会話と別。持ち主のサーバーに印が付いたら、空いた時に作り直す。
+- `test_the_key_written_for_the_server_names_the_borrower`
+- `test_a_lent_conversation_cannot_ask_for_a_team`
+- `test_marks_of_a_removed_workspace_do_not_reach_the_next_one`
+
 ### backend/tests/test_desk_shell.py
 
 目的: ほかの機械に許す物のうち、端末だけを別に選べる（docs/one-desk.md の「許可」）。 目的: 画面の許可（desk）だけの相手に、この機械の端末は 1 つも開かないこと。前から許してある相手は、人が選ぶまで前のまま（黙って広げない・黙って切らない）で、版を戻しても広がらないこと。 評価: 通す道の表の全部の行を、許しの 4 通り（無し・desk だけ・desk と端末・取り消した後）× OpenCode を箱で動かすか の 2 通りで、本物の HTTP の口から叩く。端末を作る関数を呼ぶ所の数を固定し、増えたら落ちる。 記録は、前の版のコードそのもの（タグがある所では git show で取り出した物、無ければ同じ読み方の写し）にも読ませる。 対象: file:backend/app/addons/desk.py, file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py, file:backend/app/addons/desk_started.py, file:backend/app/addons/at.py, file:backend/app/cli.py, feature:one-desk 根拠: 2027-01-02 の改修の段 S1（ほかの機械に許す物から、端末を分ける）。利用者は、司令塔の画面から推論 PC の端末とプロジェクトを毎日使っている。
@@ -2865,6 +2880,7 @@
 - `test_suggested_title_without_conversation_uses_workspace_name`
 - `test_check_runs_the_trusted_gate_code_not_the_boxs_copy` — U21: 本体の作業場の関門は、箱のコピーの dev_check ではなく、ホストの main から取り出した版（読み取り専用）で動く。
 - `test_trusted_gate_code_is_extracted_from_host_main` — 取り出すのはホストの本体の origin/main の backend/app だけ。同じ版は作り直さず、古い版は 3 つまで。
+- `test_the_source_project_cannot_run_a_program_on_the_host` — 目的: 作業場の元（CodeDEV のプロジェクト）の中の設定・フックが、作る時と取り込む時のホストの git で動かないこと。
 
 ### backend/tests/test_dev_workspace_devices.py
 
@@ -3540,6 +3556,7 @@
 - `test_secrets_are_denied_for_read_and_write`
 - `test_data_key_store_is_denied`
 - `test_systemd_units_and_shell_rc_are_write_only_denied`
+- `test_what_the_next_terminal_reads_cannot_be_written` — 次に端末か CLI を開いたときに動く物。画面（Files）だけを許した相手が、ここを通って端末と同じ事をできない。
 - `test_deny_is_checked_after_normalization`
 - `test_ordinary_files_still_work`
 - `test_the_python_in_use_cannot_be_written` — 本体を動かしている Python（仮想環境と、その元）は、どこに置いてあっても書けない（2026-12-23 の再評価）。
@@ -13306,7 +13323,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 900・試験 8794・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 901・試験 8806・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13781,7 +13798,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 39 |
+| `addons` | 39 | 40 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
@@ -13803,14 +13820,14 @@
 | `models` | 25 | 157 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 59 |
-| `one-desk` | 9 | 0 |
-| `opencode` | 5 | 39 |
+| `one-desk` | 10 | 0 |
+| `opencode` | 5 | 40 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
 | `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 134 |
+| `self-update` | 7 | 135 |
 | `settings` | 2 | 28 |
 | `shell` | 5 | 2 |
 | `skills` | 2 | 8 |

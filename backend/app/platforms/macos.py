@@ -579,7 +579,7 @@ class MacPlatform(HostPlatform):
         from app.config import REPO_ROOT
 
         home = Path.home()
-        return [home / "Library" / "LaunchAgents", home / ".zlogin", home / ".zlogout", REPO_ROOT,
+        return [home / "Library" / "LaunchAgents", REPO_ROOT,
                 *(data.parent / name for name in ("venv", "python", "tools", "bin", "run", "config"))]
 
     def os_name(self) -> str:

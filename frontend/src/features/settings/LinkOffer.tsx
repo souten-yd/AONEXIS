@@ -31,7 +31,6 @@ export function LinkOffer() {
   const lending = useLending();
   const [mode, setMode] = useState<"all" | "some">("all");
   const [some, setSome] = useState<LentThings>(NOTHING);
-  const [shell, setShell] = useState(false);          // 「自分の機械に使わせる」でも、端末だけは選んでもらう
   const { data: view } = useQuery({
     queryKey: linkKey, queryFn: fetchLinkWindow,
     refetchInterval: (q) => (["open", "joining"].includes(q.state.data?.state ?? "") || q.state.data?.back === "waiting" ? 3000 : false),
@@ -45,14 +44,13 @@ export function LinkOffer() {
   useEffect(() => {
     if (!linked) return;
     void qc.invalidateQueries({ queryKey: lendingKey });
-    setShell(false);          // 次につなぐ機械へ、選びを持ち越さない
-    setSome((before) => ({ ...before, shell: false }));
+    setSome((before) => ({ ...before, shell: false }));          // 次につなぐ機械へ、選びを持ち越さない
   }, [linked, qc]);
   const back = view?.back;
   useEffect(() => { if (back === "linked") void qc.invalidateQueries({ queryKey: nodesKey }); }, [back, qc]);
   if (!view || !lending) return null;
 
-  const all: LentThings = { addons: lending.addons.map((addon) => addon.id), teams: true, work: true, desk: true, shell, power: true };
+  const all: LentThings = { addons: lending.addons.map((addon) => addon.id), teams: true, work: true, desk: true, shell: some.shell, power: true };          // 端末だけは、どちらの選び方でも選んでもらう
   const things = mode === "all" ? all : some;
   const using = lending.borrowers.filter((row) => row.shell).map((row) => row.name);
   const [, , shellLabel, shellHint] = PERMITS.find(([key]) => key === "shell")!;
@@ -85,7 +83,8 @@ export function LinkOffer() {
           {mode === "some" && <LendChoice addons={lending.addons} chosen={some} onChange={setSome} />}
           <p className={`break-words ${settingsHintClass}`} data-testid="link-things">使わせる物: {["モデル", ...(nothing(things) ? [] : [lentNames(things, lending.addons)])].join("・")}</p>
           {mode === "all" && <p className={`break-words ${settingsHintClass}`} data-testid="link-strong">{PERMITS.find(([key]) => key === "desk")![3]}。</p>}
-          {mode === "all" && <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"><SwitchRow label={shellLabel} ariaLabel={shellLabel} hint={shellHint} checked={shell} onChange={setShell} /></div>}
+          {mode === "all" && <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"><SwitchRow label={shellLabel} ariaLabel={shellLabel} hint={shellHint} checked={some.shell}
+            onChange={(shell) => setSome((before) => ({ ...before, shell, desk: before.desk || shell }))} /></div>}
           {using.length > 0 && !things.shell && <p className="break-words rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300" data-testid="link-shell-before">{using.join("・")} は、いま端末と CLI も使えます。同じ機械をつなぎ直すと、切になります。続けて使わせるなら、入にしてからつないでください。</p>}
           <p className={settingsHintClass}>番号を入れた機械が許せば、この機械からも、その機械を「自分の機械」として使えます（守る資料も渡せる相手になります）。</p>
           <button type="button" className={main} disabled={act.isPending} onClick={() => act.mutate(() => openLinkWindow(things))}>{act.isPending ? "番号を出しています…" : "つなぐ"}</button>
