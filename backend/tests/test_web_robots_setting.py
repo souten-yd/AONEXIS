@@ -19,6 +19,7 @@ import shutil
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -348,22 +349,53 @@ ESCAPES = {
 }
 
 
+@asynccontextmanager
+async def _one_chrome(monkeypatch):
+    """中にいる間の browser.session を、1 つの本物の Chrome の使い回しにする（起こすのと閉じるのに、機械によっては 1 回 15 秒ほどかかる）。
+    1 回ごとに、空のページへ戻して、止めた記録を捨てる。関所・中継・読み方は、製品の物のまま。"""
+    async with browser.session(policy=egress.DEFAULT_POLICY, timeout_s=browser.SESSION_TIMEOUT_S) as chrome:
+        @asynccontextmanager
+        async def again(**_opts):
+            for left in range(20, -1, -1):        # 止められた移動の、失敗の面がまだ開いている途中だと割り込まれるので、落ち着くまで
+                try:
+                    await chrome.page.goto("about:blank")
+                    break
+                except Exception:  # noqa: BLE001
+                    if not left:
+                        raise
+                    await asyncio.sleep(0.2)
+            chrome.refusal, chrome.refused_frames = "", 0
+            chrome.proxy.events.clear()
+            yield chrome
+
+        with monkeypatch.context() as patched:
+            patched.setattr(browser, "session", again)
+            yield
+
+
 @needs_chrome
-def test_the_browser_never_asks_for_a_refused_page(site):
+def test_the_browser_never_asks_for_a_refused_page(site, monkeypatch):
     """目的: ブラウザの中のリダイレクト・JavaScript の移動・フォーム・iframe の先が断っているページなら、**取りに行く前に**止まること。
     評価: 本物の Chrome で開き、サーバーに届いた要求の記録に断っているページが無い。iframe だけが断られたときは、外側の本文は渡す。
-    設定を入にすれば、同じ道で読める。根拠: 以前は、取った後に捨てていた。"""
+    設定を入にすれば、同じ道で読める（読めた時に記録へ残るので、上の「無い」は、見落としではない）。根拠: 以前は、取った後に捨てていた。"""
     Site.routes |= ESCAPES
-    for path in ("/go", "/js", "/form"):
-        out = asyncio.run(browser.render(site + path, policy=egress.DEFAULT_POLICY, timeout_s=15))
-        assert out["status"] == "robots_denied" and "断っています" in out["error"] and out["html"] == "", (path, out)
-        with pytest.raises(nodes.NodeError, match="断っています"):
-            asyncio.run(nodes.node_browser({"url": site + path, "action": "content", "timeout": 20}, {}))
-    out = asyncio.run(browser.render(site + "/frame", policy=egress.DEFAULT_POLICY, timeout_s=15))
-    assert out["status"] == "success" and "外側の本文" in out["html"] and "枠 2 件" in out["warnings"][-1], out
-    assert "/go2" in Site.hits and "/js" in Site.hits and not [hit for hit in Site.hits if hit.startswith("/private/")]
-    robots.set_read_disallowed(True)
-    assert "窒化" in asyncio.run(browser.render(site + "/go", policy=egress.DEFAULT_POLICY, timeout_s=15))["html"]
+
+    async def look():
+        async with _one_chrome(monkeypatch):
+            for path in ("/go", "/js", "/form"):
+                out = await browser.render(site + path, policy=egress.DEFAULT_POLICY, timeout_s=15)
+                assert out["status"] == "robots_denied" and "断っています" in out["error"] and out["html"] == "", (path, out)
+                with pytest.raises(nodes.NodeError, match="断っています"):
+                    await nodes.node_browser({"url": site + path, "action": "content", "timeout": 20}, {})
+                assert Site.hits.count(path) == 2
+            out = await browser.render(site + "/frame", policy=egress.DEFAULT_POLICY, timeout_s=15)
+            assert out["status"] == "success" and "外側の本文" in out["html"] and "枠 2 件" in out["warnings"][-1], out
+            assert "/go2" in Site.hits and not [hit for hit in Site.hits if hit.startswith("/private/")]
+            robots.set_read_disallowed(True)
+            assert "窒化" in (await browser.render(site + "/go", policy=egress.DEFAULT_POLICY, timeout_s=15))["html"]
+            assert "/private/a" in Site.hits
+
+    asyncio.run(look())
 
 
 @pytest.fixture()
@@ -377,7 +409,6 @@ def folder():
 def test_a_refused_screenshot_does_not_overwrite_the_old_file(site, folder, monkeypatch):
     """目的: 画面写真を撮っている間・撮った後に「断っています」で失敗したら、同じ名前の前のファイルを上書きしないこと。
     断られなければ、無いフォルダも作って書くこと。画像の形は名前に合わせ、知らない拡張子は書く前に断る。"""
-    from contextlib import asynccontextmanager
     from types import SimpleNamespace
 
     asked = []
