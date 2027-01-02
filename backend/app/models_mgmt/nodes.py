@@ -596,6 +596,10 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         if patch.get("power") is not None:
             before, sent = node.get("power") or {}, _fill_address(node, patch["power"])
             node["power"] = normalize_power(sent, before)
+            if before.get("auto_wake") and not node["power"]["auto_wake"]:
+                node["auto_wake_off"] = True             # 人が入から切に変えた（はじめから切の機械と見分ける）。自動では起こさない
+            elif node["power"]["auto_wake"]:
+                node.pop("auto_wake_off", None)
             _after_hand(node, sent, before, {key for key, value in patch["power"].items() if not value} if isinstance(patch["power"], dict) else set())
             changed.append("power")
         if patch.get("enabled") is not None:
@@ -1485,7 +1489,7 @@ def view(node: dict) -> dict:
 
     rest = node_words.rest(node, st.answered_at) if status in ("asleep", "down") and not provider else ""
     return {"provider": provider, "rest": rest, "rest_text": node_words.REST.get(rest, ""), "seen_at": max(st.answered_at, float(node.get("seen_at") or 0)) or None,
-        "warming": warming, "wake_last": node_wake.last_result(node["id"]), "block_reason": (runpod.block_reason() if provider else ""),
+        "warming": warming, "wake_last": node_wake.last_result(node["id"]), "wake_why": str(((node.get("wake_tries") or [{}])[-1] or {}).get("why") or ""), "block_reason": (runpod.block_reason() if provider else ""),
         "id": node["id"], "name": node["name"], "base_url": node["base_url"], "kind": node["kind"],
         "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
         "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),

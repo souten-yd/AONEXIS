@@ -289,7 +289,7 @@ def test_answer_here_leaves_the_wait_and_the_wake_goes_on(mac, peers, admin_clie
     _sleep(peer)
     state = {"started": 0, "finished": 0}
 
-    async def wake(node):
+    async def wake(node, **_):
         state["started"] += 1
         await asyncio.shield(asyncio.sleep(0.6))            # 本物と同じく、待つ側が抜けても続く
         state["finished"] += 1
@@ -407,7 +407,7 @@ def busy_mac(mac, monkeypatch, peers):
     port = peer.port
     _sleep(peer)
     started: list[str] = []
-    monkeypatch.setattr(node_wake, "start", lambda node: started.append(node["id"]))
+    monkeypatch.setattr(node_wake, "start", lambda node, **_: started.append(node["id"]))
     return free, started, lambda: peers(port)
 
 
@@ -516,7 +516,7 @@ def test_old_screen_put_keeps_refuse(mac, admin_client):
 def _slow_wake(monkeypatch, seconds=3.0):
     state = {"waits": 0}
 
-    async def wake(node):
+    async def wake(node, **_):
         state["waits"] += 1
         await asyncio.shield(asyncio.sleep(seconds))
         return {"ok": False, "error": "起きません", "waited_s": seconds}

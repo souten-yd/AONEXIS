@@ -414,11 +414,14 @@ async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, 
     reads = {ref: value for ref, value in held.items() if value["kind"] == "read"}
     exports = {ref: value for ref, value in held.items() if value["kind"] == "export"}
     await _guard(node, payload, local_only, bool(reads))
+    from app.placement import pick
+
+    need = await pick.need_of(f"addon:{addon_id}", node, local_only=local_only)
     async with Link(node) as link:
         run = _Run(link, watch)
 
         async def work() -> dict[str, Any]:
-            await remote.ready(link, watch.say, owner=actor_user_id)
+            await remote.ready(link, watch.say, owner=actor_user_id, need=need)
             uploads = {ref: await _send(link, papers, ref, str(value["name"]), watch) for ref, value in reads.items()}
             await run.start({"addon": addon_id, "kind": kind, "contribution": contribution_id, "payload": payload, "key": watch.key(),
                              "uploads": uploads, "exports": list(exports), "local_only": local_only})
@@ -686,7 +689,7 @@ async def asset(machine: str, addon_id: str, asset_id: str, *, subject: str, act
     why: dict[str, Exception] = {}
     watch = _Watch("")                     # 作った Job はもう終わっていることが多い。段は書かない
     async with Link(node) as link:
-        await remote.ready(link, watch.say, owner=actor_user_id)
+        await remote.ready(link, watch.say, owner=actor_user_id, need=f"受け取る物が、{node['name']} にしかありません")
         if row is None:
             # 控えが無い（受け取り箱から消えた）物は、守る資料から作ったか分からない。守る側で受け取る
             await _receive_asset(link, {"addon": addon_id, "owner": actor_user_id, "job_id": _job_of(subject), "local_only": True}, asset_id)

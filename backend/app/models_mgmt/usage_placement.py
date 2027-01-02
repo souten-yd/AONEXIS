@@ -303,7 +303,7 @@ def _wake_when_used(chain: list[dict], before: set[str]) -> None:
         return
     for item in chain:
         node = nodes.get(item["node"])
-        if node is None or item["node"] in before or item["when"] or not nodes.can_wake(nodes.view(node)["power"]):
+        if node is None or item["node"] in before or item["when"] or node.get("auto_wake_off") or not nodes.can_wake(nodes.view(node)["power"]):
             continue
         nodes.update(item["node"], {"power": {"auto_wake": True}})
 
