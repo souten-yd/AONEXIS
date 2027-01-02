@@ -233,39 +233,66 @@ def _own_place(model: str) -> bool:
     return bool(model) and not _outside(model) and usage_placement.resolve("subagent")["from"] == "subagent"
 
 
-def _seat(model: str, since: float | None = None):
-    """子が動く所（node_router.Outlook）。since からの間に送った記録があれば、それ。無ければ、いま起こすと動く所。"""
+def _sent(model: str, since: float | None):
+    """since からの間に、子の依頼を実際に送った所（node_router.Outlook）。記録が無ければ None。"""
     from app.models_mgmt import node_router, nodes
 
     seen = node_router.answered("subagent", model, since) if since else None
-    if seen and seen[1]:
-        node = None if seen[0] == nodes.LOCAL_ID else nodes.get(seen[0])
-        if node is not None or seen[0] == nodes.LOCAL_ID:
-            return node_router.Outlook(node, seen[1])
-    return node_router.look(model, "subagent")
+    if not seen or not seen[1]:
+        return None
+    node = None if seen[0] == nodes.LOCAL_ID else nodes.get(seen[0])
+    return node_router.Outlook(node, seen[1]) if node is not None or seen[0] == nodes.LOCAL_ID else None
 
 
-def _room(model: str, parent: str) -> tuple[str, int, bool]:
-    """このモデルの子の (枠の名前, 同時に動かしてよい数, 親と枠を分け合うか)。枠は、子の割り当てがあれば、その行き先の機械・モデルの物。"""
-    from app.models_mgmt import node_router, nodes, parallel_slots
+def _seat(model: str, since: float | None = None):
+    """子が動く所。送った記録があれば、それ。無ければ、いま起こすと動く所。"""
+    from app.models_mgmt import node_router
+
+    return _sent(model, since) or node_router.look(model, "subagent")
+
+
+def _beside(seat: Any, parent: str) -> tuple[bool, bool]:
+    """(親が子と同じ枠で動く見込みか, 同じ枠へ来るかもしれないか)。混み具合で答えが変わらないよう、設定と機械の生き死にだけで決める:
+    「自動」の親はこの機械にいると見て（node_router.destination）、空いている機械へ回る分（auto_spread）は「来るかもしれない」に数える。"""
+    from app.models_mgmt import auto_spread, local_llm, node_router, nodes
+
+    if not parent or _outside(parent):
+        return False, False
+    home = node_router.destination(parent, "opencode")
+    if seat.node is None:
+        named = None if parent == "auto" else local_llm.find(parent)
+        same = home is None and (named is None or str(named.get("alias") or parent) == seat.model)          # どのモデルか決まらない親は、同じ枠と見る
+        return same, same
+    same = home is not None and home[0]["id"] == seat.node["id"]
+    return same, same or nodes.is_hand(seat.node) and auto_spread.may_spread(parent, "opencode")
+
+
+def _room(model: str, parent: str) -> tuple[str, int]:
+    """このモデルの子の (枠の名前, 同時に動かしてよい数)。子の割り当てがあれば、行き先の枠（別の機械は、モデルが違っても機械ごとに 1 つ）。"""
+    from app.models_mgmt import nodes, parallel_slots
 
     if not _own_place(model):
-        return model, shared_limit(model), model == parent
+        return model, shared_limit(model)
     seat = _seat(model)
     if seat.how == "refuse":          # いまは動く所が無い。1 本ずつ
-        return model, 1, False
+        return model, 1
     slots = nodes.slots_total(seat.node) if seat.node is not None else slots_for(seat.model)
-    beside = None if not parent or _outside(parent) else node_router.look(parent, "opencode")
-    here = beside is not None and beside.how != "refuse" and (beside.node or {}).get("id") == (seat.node or {}).get("id") and (seat.node is not None or beside.model == seat.model)
-    name = f"{seat.model or model}（{seat.node.get('name') or seat.node['id']}）" if seat.node is not None else seat.model or model
-    return name, parallel_slots.helper_slots(slots) if here else min(parallel_slots.MAX_HELPERS, slots), here          # 会話の親に 1 つ残すのは、同じ枠を使うときだけ
+    name = f"機械 {seat.node.get('name') or seat.node['id']}" if seat.node is not None else seat.model or model
+    return name, parallel_slots.helper_slots(slots) if _beside(seat, parent)[1] else min(parallel_slots.MAX_HELPERS, slots)          # 会話の親に 1 つ残すのは、同じ枠を使いうるときだけ
 
 
-def contends(model: str, parent_model: str) -> bool:
-    """子を起こすと、親が待たされるか（親と同じ、同時 1 の枠で動く）。"""
+def contends(parent_model: str) -> bool:
+    """親と同じモデルの子を、起こさずに親が自分でするか（親と同じ、同時 1 の枠で動く・子の行き先がいま断る）。"""
+    from app.models_mgmt import nodes, parallel_slots
+
     parent = str(parent_model or "").removeprefix("controldeck/")
-    _, limit, here = _room(str(model or "").removeprefix("controldeck/") or parent, parent)
-    return here and limit <= 1
+    if not _own_place(parent):
+        return shared_limit(parent) <= 1
+    seat = _seat(parent)
+    if seat.how == "refuse":
+        return True
+    slots = nodes.slots_total(seat.node) if seat.node is not None else slots_for(seat.model)
+    return _beside(seat, parent)[0] and parallel_slots.helper_slots(slots) <= 1
 
 
 def place_mark() -> str:
@@ -278,11 +305,11 @@ def place_mark() -> str:
 
 def limits_for(agent_models: dict[str, str], parent_model: str) -> dict[str, Any]:
     """権限プラグインへ渡す形: {agents: {名前: モデル}, limits: {モデル: 同時の上限}}。モデルが空の子は親のモデル。
-    「子エージェント」の割り当てがあれば、モデルの代わりに行き先の枠（同じ機械の同じモデルへ行く子は、1 つの枠に数える）。"""
+    「子エージェント」の割り当てがあれば、モデルの代わりに行き先の枠（_room。同じ機械へ行く子は 1 つの枠に数える）。"""
     parent = str(parent_model or "").removeprefix("controldeck/")
     agents = {name: (str(model or "").removeprefix("controldeck/") or parent) for name, model in agent_models.items()}
     rooms = {model: _room(model, parent) for model in sorted(set(agents.values()))}
-    return {"agents": {name: rooms[model][0] for name, model in agents.items()}, "limits": {name: limit for name, limit, _ in rooms.values()}}
+    return {"agents": {name: rooms[model][0] for name, model in agents.items()}, "limits": dict(rooms.values())}
 
 
 def waiting_state(model: str, since: float | None = None) -> dict | None:
@@ -319,11 +346,35 @@ def waiting_state(model: str, since: float | None = None) -> dict | None:
     return {"slots": slots, "busy": busy, "waiting": waiting}
 
 
+REFUSED = "いまは動かせません。"          # 断られている間だけカードに出す文の頭
+
+
+def _place_info(model: str, seat: Any) -> dict:
+    """行き先を、カードの {machine, external, ran} に。ran は、割り当てが別のモデルへ替えたときだけ（無ければ空）。"""
+    from app.models_mgmt import nodes
+
+    far = seat.node if seat.node is not None and not nodes.on_this_machine(seat.node) else None
+    return {"machine": str(far.get("name") or far["id"]) if far else LOCAL_MACHINE, "external": far is not None and not nodes.is_hand(far), "ran": seat.model if seat.model != model else ""}
+
+
+def settle_card(tool: dict, *, over: bool = False) -> bool:
+    """子のカードの機械・外部の印・モデルを、実際に送った記録に合わせる（起こした時の見込みのままにしない）。動いた・終わった（over）子に「いまは動かせません」を残さない。
+    変えたら True。割り当てが無い・外部のモデル・記録が無いときは、機械を変えない。"""
+    from app.models_mgmt import usage_placement
+
+    value = str(tool.get("model") or "").removeprefix("controldeck/")
+    seat = _sent(value, tool.get("started_at")) if value and not _outside(value) and usage_placement.wants_nodes("subagent") else None
+    now = {**(_place_info(value, seat) if seat else {}), **({"note": ""} if (seat or over) and str(tool.get("note") or "").startswith(REFUSED) else {})}
+    changed = {key: new for key, new in now.items() if (tool.get(key) or "") != (new or "")}
+    tool.update({key: new or None for key, new in changed.items()})          # 消えた印も空の値で書く（保存と画面は行を上書きで混ぜるので、項目を消すだけでは前の文が残る）
+    return bool(changed)
+
+
 def card_info(model: str, parent_model: str, since: float | None = None) -> dict:
     """子のカードに出す、機械・外部の印・親へ戻した理由。{machine, external, note}。割り当てが別のモデルへ替えるときは、その名前 ran も。
     動く所が決まっていなければ machine は空で、note に理由。since = 子の始まり（動き始めた子は、実際に送った機械）。"""
     from app.integrations.opencode import provider
-    from app.models_mgmt import nodes, usage_placement
+    from app.models_mgmt import usage_placement
     from app.security import caller_tier
 
     value = str(model or "").removeprefix("controldeck/")
@@ -334,12 +385,9 @@ def card_info(model: str, parent_model: str, since: float | None = None) -> dict
             info["note"] = decision["reason"]
         if not _outside(value) and usage_placement.wants_nodes("subagent"):
             seat = _seat(value, since)
-            far = seat.node if seat.node is not None and not nodes.on_this_machine(seat.node) else None
-            info.update(machine=str(far.get("name") or far["id"]) if far else LOCAL_MACHINE, external=far is not None and not nodes.is_hand(far))
-            if seat.model and seat.model != value:
-                info["ran"] = seat.model          # 割り当てが、別のモデルへ替えた
+            info.update({key: new for key, new in _place_info(value, seat).items() if new or key != "ran"})
             if seat.how == "refuse":          # どこで動くか決まっていない（ホーム・早見表と同じ）。この PC とは言わない
-                info.update(machine="", note=f"いまは動かせません。{seat.detail}")
+                info.update(machine="", note=REFUSED + seat.detail)
     except Exception:  # noqa: BLE001 - 表示だけ
         pass
     return info

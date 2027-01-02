@@ -559,7 +559,7 @@ def _workflow(runtime: str, model: str, *, local_only: bool = False) -> dict:
     reviewer_model = review   # 同じモデルでも明示する（空だと呼んだ側のモデルを引き継ぐ）
     parent = str(model or "").removeprefix("controldeck/")
     # 子が親と同じ同時 1 のモデルで動くか（子のモデルの設定が別のモデルを指していない・親が同時 1）。そうなら子を起こすと親が待たされる
-    children_contend = (str(child_plan.get("model") or "") or parent) == parent and child_models.contends(parent, parent)
+    children_contend = (str(child_plan.get("model") or "") or parent) == parent and child_models.contends(parent)
     reviewer_solo = str(review).removeprefix("controldeck/") == parent and children_contend
     return {"plugins": plugins, "models": list(dict.fromkeys(models)), "agents": agents,
             "child_plan": child_plan, "reviewer_model": reviewer_model, "reviewer_solo": reviewer_solo, "children_contend": children_contend,

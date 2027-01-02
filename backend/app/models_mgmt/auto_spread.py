@@ -158,6 +158,11 @@ def _open(asked: str, usage: str) -> bool:
     return not placed["chain"] and placed["last"] == "auto"
 
 
+def may_spread(model: str, usage: str) -> bool:
+    """混めば、手元の別の機械へ回りうる頼みか（設定だけで決まる。いまの混み具合は見ない）。"""
+    return _open(model, usage)
+
+
 def helpers(model: str, usage: str) -> list[tuple[dict, str | None]]:
     """「自動」の仕事を、この機械が埋まっている・まだ読み込んでいないときに受ける手元の機械 (機械, そこでのモデル)。見るだけ。
     いま受けられない機械（寝ている・ゲーム中・読み込み済みの空きが無い）は、モデルを None にして後ろへ並べる。"""

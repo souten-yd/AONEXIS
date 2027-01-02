@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7935 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7941 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -6800,6 +6800,7 @@
 - `test_switching_agent_also_switches_the_session_model_to_the_role` — 役割ごとのモデル: プランへ切り替えたら計画のモデル、ビルドへ戻したら開発のモデルへ、セッションのモデルも切り替える。
 - `test_child_activity_is_stamped_on_the_running_task_row_at_most_every_ten_seconds` — 目的: 裏の子エージェントが動いている印（最後に動いた時刻）を道具の行に載せ、送りすぎない。
 - `test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity` — 目的: task の道具の行に、係のモデル（設定の agents.<係>.model）と子の最後に動いた時刻が付く。
+- `test_a_refused_child_loses_the_note_and_shows_where_it_ran` — 目的: 断られている時に起こした子が動いたら、次の確かめ（15 秒おき・静かな時だけ）を待たず、カードを実際に動いた機械に直す。
 - `test_background_subagent_row_never_flips_to_completed_and_never_loses_last_active` — 目的: 裏で動く子の task の行は、親の部分が成功で返っても一度も completed を流さず（running のまま）、
 - `test_child_activity_never_moves_last_active_backwards` — 目的: 古い時刻で last_active_at を戻さない。根拠: 同上（2026-12-19）。
 - `test_stale_server_is_rebuilt_only_when_idle` — 目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
@@ -6859,11 +6860,16 @@
 - `test_limits_group_agents_by_model`
 - `test_shared_limit_follows_parallel_slots`
 - `test_plugin_denies_second_child_on_one_slot_model_but_not_on_other_machine`
+- `test_plugin_names_the_machine_not_a_model_when_the_limit_is_per_machine` — 機械ごとの上限で断るとき、機械の名前を「モデル」と呼ばない。
 - `test_plugin_has_no_limit_without_state`
 - `test_waiting_state_reports_queue`
 - `test_card_names_the_machine_the_placement_sends_children_to` — 子のカードの機械は、「子エージェント」の割り当ての行き先（動き始めた子は、実際に送った機械）。割り当てが無い時・外部のモデルは、今までどおり。
 - `test_card_does_not_say_this_machine_when_the_child_is_refused` — 「その機械だけ」の相手がゲーム中などで断られるとき、カードに「この PC」と出さず、訳を出す（ホーム・早見表と同じ）。
 - `test_limits_follow_the_machine_children_are_sent_to` — 同時の上限は、子の行き先の枠。親と分け合わない枠は全部使い、分け合うなら 1 つ残す。割り当てが無ければ親のモデルの枠（今までどおり）。
+- `test_the_parent_reviews_by_itself_while_the_child_is_refused` — 子の行き先がいま断る間は、断られる子を起こさず、親が自分でレビューする（割り当てを足す前と同じ）。
+- `test_an_auto_parent_gets_the_same_limits_however_busy_this_machine_is` — 親が「自動」でも、上限と「親が自分でするか」は、この機械の混み具合で変わらない。親が来るかもしれない枠は、1 つ残す。
+- `test_children_of_two_models_share_the_slots_of_one_machine` — 別の機械の枠は、モデルが違っても機械ごとに 1 つに数える（2 枠の機械に 4 本出さない）。
+- `test_the_card_is_settled_by_the_record_of_where_it_was_sent` — 起こした時の見込みは、送った記録で上書きする。断りの文は、動いた子・終わった子に残さない。記録も割り当ても無ければ触らない。
 - `test_waiting_is_read_from_the_machine_children_are_sent_to` — 順番待ちの印は、子の行き先の枠で決まる（親の機械が混んでいても出さず、行き先で枠が空くのを待っていれば出す）。
 - `test_requests_waiting_for_a_slot_are_counted` — 枠が空くのを送る前に待つ依頼も、その機械の待ちに数える。終われば戻る。
 - `test_changing_the_child_placement_renews_the_chat_server` — 子の割り当てを変えると、会話のサーバーの作り直しの印が変わる（外したときも）。
@@ -13277,7 +13283,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8775・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 898・試験 8781・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -692,6 +692,8 @@ def _background_child(tool: dict) -> str | None:
     return found.group(1) if found else None
 
 
+# 子が本当に動いていると分かるイベント（モデルが答え始めた後にしか来ない）
+MOVING = ("session.text.", "session.reasoning.", "session.tool.")
 WAITING_CHECK_SECONDS = 15.0     # 裏の子がモデルの順番待ちか確かめる間隔
 
 
@@ -1031,6 +1033,15 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 running[name] = running.get(name, 0) + 1
         await asyncio.to_thread(publish_child_state, server, running)
 
+    settle_at: dict[str, float] = {}          # 道具の ID → 次にカードの機械を見直す時刻
+
+    async def settle(tool: dict) -> None:
+        """子のカードの機械を、実際に送った所に合わせる（child_models.settle_card）。"""
+        from app.integrations.opencode import child_models
+
+        if await asyncio.to_thread(child_models.settle_card, tool):
+            await on_tool(tool)
+
     async def refresh_waiting() -> None:
         """裏の子がモデルの順番待ちをしていれば、道具の行に印を付ける（「止まっているかも」と見分けるため）。"""
         from app.integrations.opencode import child_models
@@ -1041,12 +1052,12 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             if tool is None or tool.get("status") != "running":
                 continue
             model = str(tool.get("model") or "").partition("/")[2] or parent_model
+            await settle(tool)
             if not tool.get("machine") and tool.get("model"):          # 起こした時は、動く所が決まっていなかった
                 provider_id, _, name = str(tool["model"]).partition("/")
                 info = await asyncio.to_thread(child_card_info, server, {"providerID": provider_id, "id": name}, tool.get("started_at"))
                 if info.get("machine"):
-                    tool.pop("note", None)
-                    tool.update({k: v for k, v in info.items() if v})
+                    tool.update({"note": "", **{k: v for k, v in info.items() if v}})
                     await on_tool(tool)
             state = await asyncio.to_thread(child_models.waiting_state, model, tool.get("started_at"))
             if state != tool.get("waiting"):
@@ -1057,6 +1068,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 await on_tool(tool)
 
     async def child_ended(child: str, kind: str) -> None:
+        from app.integrations.opencode import child_models
+
         nonlocal follow_up_due, follow_up_until
         tool = tools.get(background.pop(child, ""), None)
         await publish_children()
@@ -1065,6 +1078,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             if child in tracks:
                 tracks[child].finish(ok, time.time())
                 tracks[child].export(time.time())
+            await asyncio.to_thread(child_models.settle_card, tool, over=True)
             tool["status"] = "completed" if ok else "failed"
             tool["output"] = "裏のエージェントが終わりました" if ok else "裏のエージェントが途中で止まりました"
             tool["ended_at"] = time.time()
@@ -1126,6 +1140,8 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         return any(track.dirty for track in tracks.values())
 
     async def stop_children(reason: str) -> None:
+        from app.integrations.opencode import child_models
+
         for child, tool_id in list(background.items()):
             try:
                 await interrupt(server, child)
@@ -1136,6 +1152,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 if child in tracks:
                     tracks[child].finish(False, time.time())
                     tracks[child].export(time.time())
+                await asyncio.to_thread(child_models.settle_card, tool, over=True)
                 tool.update(status="failed", output=reason, ended_at=time.time())
                 await on_tool(tool)
         background.clear()
@@ -1240,6 +1257,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             elif sid not in (None, session_id):
                 # 子エージェントの道具・文章・todo は、親の Task の行の child へまとめる（孫は子の道具の 1 行）
                 track = track_for(str(sid)) if (sid in family or sid in background) else None
+                moving = track.tool if track is not None and kind.startswith(MOVING) else None
+                if moving is not None and moving.get("status") == "running" and time.monotonic() >= settle_at.get(moving["id"], 0.0):
+                    settle_at[moving["id"]] = time.monotonic() + CHILD_TOUCH_SECONDS
+                    await settle(moving)
                 if track is not None:
                     track.on_event(kind, data, time.time())
                     await flush_children()
@@ -1311,6 +1332,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                         if track.tool is tool:
                             track.finish(tool["status"] == "completed", tool["ended_at"])
                             track.export(tool["ended_at"])
+                if tool["name"] in child_steps.SUBAGENT_TOOLS and (not child or child in ended_children):          # もう終わった子
+                    from app.integrations.opencode import child_models
+
+                    await asyncio.to_thread(child_models.settle_card, tool, over=True)
                 if child and child in ended_children:
                     follow_up_due = True                # 結果の知らせより先に終わっていた
                 elif child:

@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from app.integrations.opencode import child_models
+from tests.test_inference_nodes import _register, mocks  # noqa: F401
 
 PLUGIN = Path(__file__).resolve().parents[1] / "app" / "integrations" / "opencode" / "plugins" / "controldeck-permission"
 
@@ -193,6 +194,17 @@ def test_plugin_denies_second_child_on_one_slot_model_but_not_on_other_machine()
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
+def test_plugin_names_the_machine_not_a_model_when_the_limit_is_per_machine():
+    """機械ごとの上限で断るとき、機械の名前を「モデル」と呼ばない。"""
+    children = {"agents": {"reviewer": "機械 game", "evaluator": "機械 game"}, "limits": {"機械 game": 1}, "running": {"evaluator": 1}, "updated_at": 0}
+    script = f"""
+      import {{ childLimit }} from {json.dumps((PLUGIN / "index.mjs").as_uri())};
+      console.log(JSON.stringify(childLimit("reviewer", {json.dumps(children)}, 1000, []).message));
+    """
+    assert json.loads(_node(script)).startswith("機械 game は同時 1 本まで")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node が無い")
 def test_plugin_has_no_limit_without_state():
     script = f"""
       import {{ childLimit }} from {json.dumps((PLUGIN / "index.mjs").as_uri())};
@@ -216,12 +228,12 @@ PC = {"id": "pc", "name": "推論 PC", "slots": 2}
 
 @pytest.fixture
 def placed(world, monkeypatch):
-    """「子エージェント」の割り当て。look["subagent"] が子の、look["opencode"] が親の行き先。on を False にすると割り当てなし。"""
+    """「子エージェント」の割り当て。state["subagent"] が子の行き先、state["home"] が親の居場所（None はこの機械）。on を False にすると割り当てなし。"""
     from app.models_mgmt import node_router, nodes, usage_placement
 
-    here = node_router.Outlook(None, "maya")
-    state = {"on": True, "subagent": node_router.Outlook(PC, "small"), "opencode": here}
+    state = {"on": True, "subagent": node_router.Outlook(PC, "small"), "home": None}
     monkeypatch.setattr(node_router, "look", lambda model, usage, **_: state[usage])
+    monkeypatch.setattr(node_router, "destination", lambda model, usage="": state["home"])
     monkeypatch.setattr(node_router, "_answers", {})
     monkeypatch.setattr(usage_placement, "resolve", lambda usage: {"chain": [{"node": "pc", "model": "small", "when": []}], "last": "auto", "mode": "prefer", "from": "subagent"}
                         if state["on"] and usage == "subagent" else {"chain": [], "last": "auto", "mode": "auto", "from": ""})
@@ -256,17 +268,94 @@ def test_limits_follow_the_machine_children_are_sent_to(placed, monkeypatch):
     from app.models_mgmt import node_router
 
     agents = {"reviewer": "", "developer": "radiance-x"}
-    assert child_models.limits_for(agents, "maya") == {"agents": {"reviewer": "small（推論 PC）", "developer": "small（推論 PC）"}, "limits": {"small（推論 PC）": 2}}
-    assert not child_models.contends("maya", "maya")          # 親の同時 1 の枠を使わないので、レビューも子で起こせる
-    placed["opencode"] = node_router.Outlook(PC, "big")          # 親も同じ機械: 枠を分け合う
-    assert child_models.limits_for(agents, "maya")["limits"] == {"small（推論 PC）": 1} and child_models.contends("maya", "maya")
-    placed["opencode"], placed["subagent"] = node_router.Outlook(PC, "big"), node_router.Outlook(None, "maya")          # 親だけが別の機械
-    assert child_models.limits_for({"reviewer": ""}, "big") == {"agents": {"reviewer": "maya"}, "limits": {"maya": 1}} and not child_models.contends("big", "big")
+    assert child_models.limits_for(agents, "maya") == {"agents": {"reviewer": "機械 推論 PC", "developer": "機械 推論 PC"}, "limits": {"機械 推論 PC": 2}}
+    assert not child_models.contends("maya")          # 親の同時 1 の枠を使わないので、レビューも子で起こせる
+    placed["home"] = (PC, "big")          # 親も同じ機械: 枠を分け合う
+    assert child_models.limits_for(agents, "maya")["limits"] == {"機械 推論 PC": 1} and child_models.contends("maya")
+    placed["home"], placed["subagent"] = (PC, "big"), node_router.Outlook(None, "maya")          # 親だけが別の機械
+    assert child_models.limits_for({"reviewer": ""}, "big") == {"agents": {"reviewer": "maya"}, "limits": {"maya": 1}} and not child_models.contends("big")
     placed["subagent"] = node_router.Outlook(None, "", "refuse", "x")
     assert child_models.limits_for({"reviewer": ""}, "maya")["limits"] == {"maya": 1}
     placed["on"] = False
     monkeypatch.setattr(child_models, "slots_for", lambda m: 4)
     assert child_models.limits_for(agents, "maya") == {"agents": {"reviewer": "maya", "developer": "radiance-x"}, "limits": {"maya": 3, "radiance-x": 3}}
+
+
+def test_the_parent_reviews_by_itself_while_the_child_is_refused(placed):
+    """子の行き先がいま断る間は、断られる子を起こさず、親が自分でレビューする（割り当てを足す前と同じ）。"""
+    from app.models_mgmt import node_router
+
+    placed["subagent"] = node_router.Outlook(None, "", "refuse", "機械 推論 PC はゲーム中です")
+    assert child_models.contends("maya")
+
+
+@pytest.fixture
+def real_nodes(mocks, monkeypatch):  # noqa: F811
+    """2 枠の機械 game（モデル small・big）と、この機械の同時 1 の maya。返す関数で、この機械の使用中の数を変える。"""
+    from app.models_mgmt import gateway, live_stats, local_llm, node_router, nodes
+
+    _register(mocks(models=("small", "big"), loaded=["small"]), "game", slots=2)
+    mine = {"alias": "maya", "runtime": "llama.cpp", "n_parallel": 1, "port": 1, "loaded": True, "role": "llm"}
+    monkeypatch.setattr(nodes, "on_this_machine", lambda node: False)
+    monkeypatch.setattr(nodes, "fact_of", lambda ident, model: {"ctx": 200000, "tools": True})
+    monkeypatch.setattr(nodes, "has_loaded", lambda ident, model: True)
+    monkeypatch.setattr(local_llm, "find", lambda alias: mine if alias == "maya" else None)
+    monkeypatch.setattr(gateway, "resolve_instance", lambda model: mine)
+    monkeypatch.setattr(gateway, "settle_auto", lambda model: model)
+    monkeypatch.setattr(node_router, "_answers", {})
+
+    def busy(count: int) -> None:
+        monkeypatch.setattr(live_stats, "snapshot", lambda port: {"busy": count})
+        monkeypatch.setattr(node_router, "_local_candidate", lambda alias: node_router.Candidate(nodes.LOCAL_ID, None, True, 1 - count, 0.0, False, 0.0, True)
+                            if alias in ("maya", "auto") else None)
+
+    yield busy
+    nodes.put_raw_setting("usage_placement", None)
+
+
+@pytest.mark.parametrize("children", ["game", "local"])
+def test_an_auto_parent_gets_the_same_limits_however_busy_this_machine_is(real_nodes, children):
+    """親が「自動」でも、上限と「親が自分でするか」は、この機械の混み具合で変わらない。親が来るかもしれない枠は、1 つ残す。"""
+    from app.models_mgmt import node_router, usage_placement
+
+    usage_placement.set_placement("subagent", *(("only", "game", "small") if children == "game" else ("local",)))
+    seen, heads = [], []
+    for count in (0, 1):
+        real_nodes(count)
+        heads.append((node_router.look("auto", "opencode").node or {}).get("id"))
+        seen.append((list(child_models.limits_for({"reviewer": ""}, "auto")["limits"].values()), child_models.contends("auto")))
+    assert heads == [None, "game"], "混むと親の行き先が変わる場面で確かめる"
+    assert seen == [([1], children == "local")] * 2
+
+
+def test_children_of_two_models_share_the_slots_of_one_machine(real_nodes):
+    """別の機械の枠は、モデルが違っても機械ごとに 1 つに数える（2 枠の機械に 4 本出さない）。"""
+    from app.models_mgmt import usage_placement
+
+    real_nodes(0)
+    usage_placement.set_placement("subagent", "only", "game", "")
+    limits = child_models.limits_for({"reviewer": "small", "evaluator": "big"}, "maya")
+    assert limits["agents"]["reviewer"] == limits["agents"]["evaluator"] and list(limits["limits"].values()) == [2]
+
+
+def test_the_card_is_settled_by_the_record_of_where_it_was_sent(placed):
+    """起こした時の見込みは、送った記録で上書きする。断りの文は、動いた子・終わった子に残さない。記録も割り当ても無ければ触らない。"""
+    from app.models_mgmt import node_router
+
+    def card(**more):
+        return {"model": "controldeck/maya", "started_at": 1.0, "machine": "推論 PC", "external": True, "ran": "small", **more}
+
+    refused = child_models.REFUSED + "機械 推論 PC はゲーム中です"
+    waiting, ended = card(note=refused), card(note=refused)
+    assert not child_models.settle_card(waiting) and waiting["note"] == refused          # まだ送っていない
+    assert child_models.settle_card(ended, over=True) and not ended["note"]
+    node_router.note_answer("subagent", "maya", "local", "maya")
+    moved = card(note="親へ戻しました")
+    assert child_models.settle_card(moved) and (moved["machine"], moved["external"], moved["ran"], moved["note"]) == ("この PC", None, None, "親へ戻しました")
+    assert not child_models.settle_card(moved)          # 2 度目は変えない
+    placed["on"] = False
+    kept = card()
+    assert not child_models.settle_card(kept, over=True) and kept == card()
 
 
 def test_waiting_is_read_from_the_machine_children_are_sent_to(placed, monkeypatch):

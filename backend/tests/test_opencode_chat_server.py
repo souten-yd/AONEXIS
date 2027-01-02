@@ -939,6 +939,52 @@ def test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity(monkeyp
     assert any(t.get("last_active_at") for t in tools)
 
 
+@pytest.mark.parametrize("moves", [True, False])
+def test_a_refused_child_loses_the_note_and_shows_where_it_ran(monkeypatch, tmp_path, moves):
+    """目的: 断られている時に起こした子が動いたら、次の確かめ（15 秒おき・静かな時だけ）を待たず、カードを実際に動いた機械に直す。
+    終わった子には、動きを見ていなくても「いまは動かせません」を残さない。根拠: 2027-01-02 の評価（完了した子のカードに文が残った）。"""
+    from app.integrations.opencode import chat_server, child_models
+    from app.models_mgmt import node_router, usage_placement
+
+    (tmp_path / "opencode").mkdir()
+    (tmp_path / "opencode" / "opencode.json").write_text(json.dumps({
+        "model": "controldeck/main", "agents": {"reviewer": {"model": "controldeck/main"}}}), encoding="utf-8")
+    monkeypatch.setattr(usage_placement, "wants_nodes", lambda usage: usage == "subagent")
+    monkeypatch.setattr(node_router, "_answers", {})
+    monkeypatch.setattr(chat_server, "child_card_info", lambda *_a, **_k: {"machine": "", "external": False, "note": child_models.REFUSED + "ゲーム中"})
+    sid, child = "ses_parent", "ses_child1"
+    events = [{"type": "session.execution.started", "data": {"sessionID": sid}},
+              {"type": "session.created", "data": {"id": child, "parentID": sid}},
+              {"type": "session.tool.input.started", "data": {"sessionID": sid, "id": "c1", "name": "subagent"}},
+              {"type": "session.tool.called", "data": {"sessionID": sid, "id": "c1", "input": {"agent": "reviewer"}}},
+              {"type": "session.tool.success", "data": {"sessionID": sid, "id": "c1", "content": [
+                  {"type": "text", "text": f"working in the background (sessionID: {child})."}]}},
+              *([{"type": "session.text.delta", "data": {"sessionID": child, "delta": "子の出力"}}] if moves else []),
+              {"type": "session.execution.succeeded", "data": {"sessionID": child}},
+              {"type": "session.execution.succeeded", "data": {"sessionID": sid}}]
+    _fake_events(monkeypatch, events, [])
+    monkeypatch.setattr(chat_server, "FOLLOW_UP_SECONDS", 0.2)
+    monkeypatch.setattr(chat_server, "BACKGROUND_CHECK_SECONDS", 0.0)
+    rows: list = []
+    saved: dict = {}          # 保存と画面は、届いた行を前の行へ上書きで混ぜる
+
+    async def noop(_):
+        return None
+
+    async def keep(item):
+        saved.update(json.loads(json.dumps(item)))
+        rows.append(dict(saved))
+        if moves and item.get("model") and not node_router._answers:  # noqa: SLF001
+            node_router.note_answer("subagent", "main", "local", "main")
+
+    asyncio.run(asyncio.wait_for(chat_server.run_turn(
+        _server(tmp_path), sid, "x", on_text=noop, on_reasoning=noop, on_tool=keep, on_permission=noop), 5))
+    assert any(str(row.get("note") or "").startswith(child_models.REFUSED) for row in rows)
+    if moves:
+        assert any(row["status"] == "running" and row.get("machine") == "この PC" and not row["note"] for row in rows)
+    assert saved["status"] == "completed" and not saved["note"] and bool(saved.get("machine")) == moves
+
+
 def test_background_subagent_row_never_flips_to_completed_and_never_loses_last_active(monkeypatch, tmp_path):
     """目的: 裏で動く子の task の行は、親の部分が成功で返っても一度も completed を流さず（running のまま）、
     「最後に動いた」は裏で動き出した時点で入り、後から戻らない。子が終わって初めて completed。
