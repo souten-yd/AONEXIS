@@ -99,6 +99,7 @@ test("the menu follows the finger and settles without a jump", async ({ page, co
   await page.evaluate(() => localStorage.removeItem("cd-ux-prefs-v1"));
   await page.goto("/");
   await expect(page.locator("[data-shell-main]")).toBeVisible();
+  await expect(page.getByTestId("home-board")).toBeVisible();      // 盤（スマホの 1 画面）の上で始めた指で確かめる。読み込み中の枠は消えるので、そこで始めない
   const run = (from: number, to: number, where: "page" | "backdrop" | "panel") => page.evaluate(async ({ from, to, where }) => {
     const target = where === "page" ? document.elementFromPoint(from, 500)! : document.querySelector(where === "backdrop" ? "[data-nav-backdrop]" : "[data-nav-drawer] [role='dialog']")!;
     const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -176,6 +177,8 @@ test("home graph reloads server history after the stream was interrupted", async
       }
     });
   });
+  // スマホの 1 画面では、グラフはエキスパート（と機械のシート）の中にある
+  await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));
   await page.goto("/");
   await expect.poll(() => count, { timeout: 20_000 }).toBeGreaterThanOrEqual(4);
   await expect.poll(() => historyCalls, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);

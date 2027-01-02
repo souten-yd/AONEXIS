@@ -249,10 +249,14 @@ test("1 画面: PC（1440）とタブレット（768）の形は変えない・�
   await expect(page.locator(".hd-board, .hd-starts, .hd-foot")).toHaveCount(0);
   await expect(page.locator(".hb-board")).toBeVisible();
   await expect(page.getByTestId("home-news-brief")).toBeVisible();
+  // PC の板にも RAM（GPU のメモリが別にある機械だけ）
+  await expect(page.getByTestId("home-machine-pc").locator("xpath=ancestor-or-self::*[contains(@class,'hb-')][1]/..")).toContainText("RAM");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/pc-1440-busy.png`, scale: "css" });
   await open(page, "busy", { w: 768, h: 1024 });
   await expect(page.getByTestId("home-grid")).toHaveAttribute("data-view", "mobile");
   await expect(page.locator(".hd-board")).toHaveCount(0);
   await expect(page.getByTestId("home-graph").locator("path").first()).toBeAttached();
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/tablet-768-busy.png`, scale: "css" });
   await open(page, "busy", SAFARI, "light", { expert: true });
   for (const id of ["home-gpu", "home-system", "home-activity", "home-next", "home-news", "home-ai"]) await expect(page.getByTestId(id), id).toBeVisible();
   await expect(page.getByTestId("home-track")).toHaveCount(TOTAL.busy);      // エキスパートは畳まない
