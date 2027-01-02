@@ -38,7 +38,7 @@ function HereStats() {
     <div className="hf-stats" data-testid="home-traces">
       {gpu != null && <Stat k="GPU" v={Math.round(gpu)} u="%" sub={vram}><Spark still values={s.gpu} xs={xs} shift={shift} tone="gpu" flowKey={key} label="GPU 使用率の推移" /></Stat>}
       <Stat k="CPU" v={Math.round(m.cpu.percent)} u="%"><Spark still values={s.cpu} xs={xs} shift={shift} tone="cpu" flowKey={key} label="CPU 使用率の推移" /></Stat>
-      <Stat k="メモリ" v={Math.round(m.memory.percent)} u="%" sub={`${Math.round(m.memory.used / GB)}/${Math.round(m.memory.total / GB)} GB`}><Spark still values={s.mem} xs={xs} shift={shift} tone="ram" flowKey={key} label="メモリ使用率の推移" /></Stat>
+      <Stat k={vram ? "RAM" : "メモリ"} v={Math.round(m.memory.percent)} u="%" sub={`${Math.round(m.memory.used / GB)}/${Math.round(m.memory.total / GB)} GB`}><Spark still values={s.mem} xs={xs} shift={shift} tone="ram" flowKey={key} label="メモリ使用率の推移" /></Stat>
       <Stat k="通信" v={`↓ ${formatBps(m.io.net_rx_bps)}`} sub={`↑ ${formatBps(m.io.net_tx_bps)}`}><Spark still values={s.net} xs={xs} shift={shift} tone="net" flowKey={key} label="通信の速さの推移" max={niceMax(s.net, 100_000)} /></Stat>
     </div>
     {temps.length > 0 && <p className="hf-note num">{temps.join("　")}</p>}
@@ -58,7 +58,7 @@ function ThereStats({ m }: { m: HomeMachine }) {
     {big.length > 0 && <div className="hf-stats">{big}</div>}
     {small && <div className="hf-meters">
       {m.cpu != null && <Meter label="CPU" ratio={m.cpu / 100} text={`${Math.round(m.cpu)}%`} />}
-      {m.memory?.total_mb ? <Meter label="メモリ" ratio={m.memory.used_mb / m.memory.total_mb} text={`${Math.round(m.memory.used_mb / 1024)}/${Math.round(m.memory.total_mb / 1024)} GB`} /> : null}
+      {m.memory?.total_mb ? <Meter label={g?.vram_total_mb ? "RAM" : "メモリ"} ratio={m.memory.used_mb / m.memory.total_mb} text={`${Math.round(m.memory.used_mb / 1024)}/${Math.round(m.memory.total_mb / 1024)} GB`} /> : null}
     </div>}
   </>;
 }

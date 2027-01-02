@@ -16,7 +16,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { presetNewHome } from "./support/new-home-mock";
+import { mockNewHome, presetNewHome } from "./support/new-home-mock";
 import { DENSE_STATES, mockDenseHome, type DenseState } from "./support/home-dense-mock";
 
 const SHOTS = process.env.SHOTS_DIR || (existsSync(".shots-dir") ? readFileSync(".shots-dir", "utf8").trim() : "");
@@ -105,6 +105,19 @@ for (const state of DENSE_STATES) for (const size of SIZES) for (const scheme of
       await expect(page.getByTestId("home-machine-local")).toContainText(/\d+°C/);
       await expect(page.getByTestId("home-machine-local")).toContainText("gemma-4-26b");
       await expect(page.getByTestId("home-machine-local")).toContainText(/\d+ tok\/s/);
+    }
+    // メモリ: GPU のメモリが別にある機械は GPU → VRAM → RAM の 3 段。共用の機械（Mac）は「メモリ」1 段（2 重に出さない）。値が無い機械は段を出さない
+    const labels = (id: string) => page.getByTestId(`home-machine-${id}`).locator(".hb-meter > span:first-child").allTextContents();
+    expect((await labels("local")).filter((l) => l !== "CPU")).toEqual(["GPU", "メモリ"]);
+    if (state === "normal" || state === "busy") {
+      expect(await labels("pc")).toEqual(["GPU", "VRAM", "RAM"]);
+      await expect(page.getByTestId("home-machine-pc")).toContainText(/RAM\s*\d+\/128 GB/);
+    }
+    if (state === "busy") expect(await labels("game")).toEqual(["GPU", "VRAM", "RAM"]);
+    if (state === "quiet") for (const id of ["pc", "game"]) expect(await labels(id), "寝ている・つながらない機械は今のまま").toEqual([]);
+    if (state !== "quiet") {                                                          // 板の高さは機械どうしでそろう
+      const hs = await page.locator(".hd-tile").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+      expect(new Set(hs).size, `板の高さ ${hs}`).toBe(1);
     }
     // 作業: 入るだけ出して、残りは「ほか n」（捨てない）
     const rows = await page.getByTestId("home-track").count();
@@ -202,6 +215,29 @@ test("1 画面: 320×568 でも横にはみ出さず、何も捨てない（4 �
       if (rows < TOTAL[state]) await expect(page.getByTestId("home-more")).toHaveText(new RegExp(`ほか ${TOTAL[state] - rows}`));
     }
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/small-${state}.png`, fullPage: true });
+  }
+});
+
+test("1 画面: 機械が 4 台・5 台でも板を 2 列に折り返して崩れない（名前・様子・値 1 本。細かい値はシート）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const n of [4, 5]) {
+    await page.setViewportSize({ width: SAFARI.w, height: SAFARI.h });
+    await presetNewHome(page, { theme: "light", motion: "calm" });
+    await mockNewHome(page, { board: "busy", machines: n, longName: true, attention: [], appsOk: true });
+    await page.goto("/");
+    await expect(page.getByTestId("home-tiles")).toHaveAttribute("data-layout", "grid");
+    await expect(page.getByTestId("home-tiles").getByRole("button")).toHaveCount(n);
+    await page.waitForTimeout(500);
+    const m = await measure(page);
+    expect(m.x, "横のはみ出し").toBeLessThanOrEqual(0);
+    expect(await tiny(page)).toEqual([]);
+    expect(await small(page)).toEqual([]);
+    expect(await broken(page)).toEqual([]);
+    const rows = await page.getByTestId("home-track").count();
+    expect(rows).toBeGreaterThanOrEqual(2);
+    if (rows < 7) await expect(page.getByTestId("home-more")).toHaveText(new RegExp(`ほか ${7 - rows}`));
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/machines-${n}.png`, fullPage: true });
   }
 });
 

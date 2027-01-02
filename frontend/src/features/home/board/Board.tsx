@@ -24,12 +24,13 @@ export function Meter({ label, ratio, text }: { label: string; ratio: number; te
 /** 要約の値（ほかの機械。5 に丸めてある）。値が無い行は出さない。full は CPU とメモリも。 */
 export function Meters({ m, full }: { m: HomeMachine; full?: boolean }) {
   const vram = m.gpu?.vram_total_mb ? <Meter label="VRAM" ratio={(m.gpu.vram_used_mb ?? 0) / m.gpu.vram_total_mb} text={`${gbOf(m.gpu.vram_used_mb ?? 0)}/${gbOf(m.gpu.vram_total_mb)} GB`} /> : null;
-  const mem = m.memory?.total_mb ? <Meter label="メモリ" ratio={m.memory.used_mb / m.memory.total_mb} text={`${gbOf(m.memory.used_mb)}/${gbOf(m.memory.total_mb)} GB`} /> : null;
+  // GPU のメモリが別にある機械は「RAM」、共用の機械（Mac）は「メモリ」1 段（2 重に出さない）
+  const mem = m.memory?.total_mb ? <Meter label={vram ? "RAM" : "メモリ"} ratio={m.memory.used_mb / m.memory.total_mb} text={`${gbOf(m.memory.used_mb)}/${gbOf(m.memory.total_mb)} GB`} /> : null;
   return <>
     {m.gpu?.busy != null && <Meter label="GPU" ratio={m.gpu.busy / 100} text={`${Math.round(m.gpu.busy)}%`} />}
     {vram}
+    {mem}
     {full && m.cpu != null && <Meter label="CPU" ratio={m.cpu / 100} text={`${Math.round(m.cpu)}%`} />}
-    {(full || !vram) && mem}
   </>;
 }
 /** この機械の値（メトリクスの WebSocket。届くまでは要約の値） */
@@ -42,8 +43,8 @@ export function HereMeters({ m, full }: { m: HomeMachine; full?: boolean }) {
   return <>
     {gpu?.utilization_percent != null && <Meter label="GPU" ratio={gpu.utilization_percent / 100} text={`${Math.round(gpu.utilization_percent)}%`} />}
     {vram}
+    {mem ? <Meter label={vram ? "RAM" : "メモリ"} ratio={mem.percent / 100} text={`${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`} /> : null}
     {full && cpu != null && <Meter label="CPU" ratio={cpu / 100} text={`${Math.round(cpu)}%`} />}
-    {(full || !vram) && mem ? <Meter label="メモリ" ratio={mem.percent / 100} text={`${Math.round(mem.used / GB)}/${Math.round(mem.total / GB)} GB`} /> : null}
   </>;
 }
 const tileLoad = (m: HomeMachine) => (m.gpu?.busy ?? m.cpu ?? 0) / 100;
@@ -92,7 +93,7 @@ export function MachineDetail({ m, standby, now, full }: { m: HomeMachine; stand
       {m.here ? <HereFacts /> : <>
         {m.gpu?.temp != null && <Fact k="温度">GPU {Math.round(m.gpu.temp)}°C</Fact>}
         {m.cpu != null && <Fact k="CPU">{Math.round(m.cpu)}%</Fact>}
-        {m.gpu?.vram_total_mb && m.memory ? <Fact k="メモリ">{gbOf(m.memory.used_mb)}/{gbOf(m.memory.total_mb)} GB</Fact> : null}
+        {m.gpu?.vram_total_mb && m.memory ? <Fact k="RAM">{gbOf(m.memory.used_mb)}/{gbOf(m.memory.total_mb)} GB</Fact> : null}
       </>}
       {full && model && <Fact k="モデル"><code>{model.id}</code>{model.rest ? `　${model.rest}` : ""}</Fact>}
       {m.uses.length > 0 && <Fact k="いまの仕事">{m.uses.join("・")}</Fact>}
