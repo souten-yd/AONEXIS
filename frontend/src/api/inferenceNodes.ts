@@ -29,6 +29,11 @@ export interface InferenceNode {
   on_demand: boolean;
   enabled: boolean;
   status: NodeStatus;
+  /** 応答しない機械の見分け（言葉の表は features/machines/mood.ts）: resting = こちらが休ませた記録がある / silent = 記録が無い / unreachable = 起こしたが応答しない。応答していれば空。 */
+  rest?: "" | "resting" | "silent" | "unreachable";
+  rest_text?: string;
+  /** 最後に応答した時刻（秒）。まだ 1 度も無ければ null。 */
+  seen_at?: number | null;
   /** RunPod など外部の GPU を自動登録したノード（trust は external 固定）。 */
   provider?: string;
   block_reason?: string;
@@ -60,6 +65,10 @@ export interface InferenceNode {
   wake_seen?: { interface: string; mac: string; broadcast: string; reason: string; sure: boolean; reason_text: string; auto: boolean } | null;
   /** つないだ直後の応答だけ: ハブがつながっていれば、機械の名前に似た電源つきの機器の id（無ければ空）。 */
   homehub_suggest?: string;
+  /** 最後に起こした訳（ゲームをする機械を、要ると決めて起こした時の 1 文。無ければ空）。 */
+  wake_why?: string;
+  /** 機械ごとの「休んでいたら自動で起こす」は、いま入か（切り替えが見せる値。サーバーが、決まりと同じ物から出す）。 */
+  wake_on?: boolean;
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
   /** 代理（node-agent）の遠隔操作の状態。paired でなければ reason に理由。 */
   remote?: NodeRemote;
@@ -92,6 +101,8 @@ export interface NodeModelInfo {
 export interface NodePower {
   /** none = 起こさない・wol = Wake-on-LAN・homehub = 家のハブ（QnapHomeHub）の SwitchBot が電源ボタンを押す（切った状態からも起こせる）。 */
   wake: "none" | "wol" | "homehub"; mac_address: string; broadcast: string; wake_port: number; wake_timeout_s: number; auto_wake: boolean;
+  /** 「まかせ方」を選んだ後の、機械ごとの例外: 人が頼んだ仕事でも、自動では起こさない。 */
+  keep_asleep?: boolean;
   can_suspend: boolean; idle_suspend_min: number;
   /** 使われていないとき: そのまま・眠らせる・電源を切る。古いサーバーは返さない（can_suspend だけ）。 */
   idle_action?: "none" | "suspend" | "poweroff";

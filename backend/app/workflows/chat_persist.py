@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
+from app.addons import desk_marks
 from app.audit import service as audit
 from app.jobs import service as jobs
 from app.models import ChatMessage, ChatQueuedRequest, ChatReference, Conversation, User
@@ -448,6 +449,7 @@ def fork_conversation(
             canonical_key=ref.canonical_key, kind=ref.kind, title=ref.title, url=ref.url,
             provider=ref.provider, excerpt=ref.excerpt, metadata_json=ref.metadata_json,
         ))
+    desk_marks.copy(conv_id, target.id)
     db.commit()
     # 会話の資料（📎 文書・検索資料）も写す。失敗しても分岐は成り立つので、記録だけ残す
     from app.workflows import rag
@@ -645,7 +647,8 @@ NEXARCH_TEAM_NOTE = (
     "- チームの番号が分からないとき・「前のチーム」と言われたときは `nexarch_team_list`。止める・続けるは"
     "`nexarch_team_control`（利用者がそう言ったときだけ）。\n"
     "- 止まった・やり直したい仕事は `nexarch_team_status` の tasks（blocked_reason・failed_check）で理由を見て、"
-    "`nexarch_team_task`（redo・drop・fix_checks・reassign・stop）で直す。利用者が頼んだことだけ。\n"
+    "`nexarch_team_task`（redo・drop・fix_checks・reassign・stop）で直す。利用者が頼んだことだけ。"
+    "fix_checks はコマンドが動くので、まず confirmed_by_user なしで呼んで利用者に見せ、はっきり頼まれた後にだけ付けて呼ぶ。\n"
     "- 元のブランチへの取り込み・チームを閉じるのは `nexarch_team_finish`。まず confirmed_by_user なしで呼んで内容を利用者に見せ、"
     "はっきり頼まれた後にだけ confirmed_by_user=true で呼ぶ。\n"
     "- チームの設定（自走度・並列と上限・通知・ローカルだけ・リーダーのモデル・メンバー）は `nexarch_team_settings`、"
@@ -821,7 +824,7 @@ async def _turn_server(meta: dict, conv_id: str, user_id: int):
     if not meta.get("opencode_message") or not await asyncio.to_thread(project.is_dir):
         raise HTTPException(status_code=409, detail="この回の変更はもう確かめられません")
     await asyncio.to_thread(_check_opencode_conversation, conv_id, user_id)
-    return await chat_server.ensure(project, user_id)
+    return await chat_server.ensure(project, user_id, conversation=conv_id)
 
 
 @router.get("/conversations/{conv_id}/opencode/changes")
@@ -1875,7 +1878,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
             selected = str(params.get("chat_model") or params.get("model") or "")
             await cloud.prepare_context(selected, "opencode")
-            server = await chat_server.ensure(project, job.owner_user_id)
+            server = await chat_server.ensure(project, job.owner_user_id, conversation=conv_id)
             session_id, previous_project = await asyncio.to_thread(_last_code_session, project)
             # セッションは作った時の作業フォルダで動き続ける。フォルダを変えたら作り直す
             # （2026-11-18 本番: mokei を選んでも conv のセッションのまま、箱の中の空の conv で作業していた）
@@ -3416,6 +3419,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         owner = db.get(User, owner_user_id) if owner_user_id else None
         if owner is None or "terminal.use" not in user_permissions(owner):      # OpenCode の道具（agent_mcp._nexarch_tools）と同じ条件
             raise HTTPException(status_code=403, detail="AI チームに頼む権限（terminal.use）がありません")
+    if body.code_team and await asyncio.to_thread(lambda: desk_marks.limited(desk_marks.who(desk_marks.TALK + conv_id))):
+        raise HTTPException(status_code=403, detail="端末を許していない機械が使った会話では、AI チームに頼めません")
     if conv.confidential_at is not None:
         # 秘密の会話: OpenCode（ネットワークありの箱）へは流さない。外部のモデルを選んでいてもローカルで答える
         from app.security import offline

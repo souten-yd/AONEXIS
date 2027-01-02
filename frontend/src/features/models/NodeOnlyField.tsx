@@ -2,6 +2,7 @@
  *  入のモデルは、ゲートウェイがこの PC へ回さず、自動でも載せない。ノードがゲーム中・応答なしのときは「あとで再試行」を返す。
  *  2026-12-20 利用者「ゲーム PC 側へ委譲したい。メイン PC は別で使いたい」。細かい設定なのでエキスパートで開く（入のときは常に出す）。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
@@ -31,13 +32,13 @@ export function NodeOnlyField({ alias }: { alias: string }) {
     <div className="rounded-2xl border border-zinc-200 p-3 dark:border-zinc-800">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="text-xs font-medium">この PC では動かさない（別の機械だけで使う）</p>
+          <p className="text-xs font-medium">この機械では動かさない（別の機械だけで使う）</p>
           <p className="mt-1 text-[11px] text-zinc-500">
-            入にすると、このモデルの依頼は登録したノード（別の機械）だけへ回し、この PC では自動で起動しません。
-            ノードがゲーム中・応答なしのときは、この PC へ落とさず「あとで再試行」を返します。枠（並列数）が埋まっているあいだは、空くまで待ちます。
+            入にすると、このモデルの依頼は登録した別の機械だけへ回し、この機械では自動で起動しません。
+            別の機械がゲーム中のとき・応答が無いときは、この機械へ落とさず「あとで再試行」を返します。枠（並列数）が埋まっているあいだは、空くまで待ちます。
           </p>
           <p className="mt-1 text-[11px] text-zinc-500" data-testid="node-only-usage-hint">
-            作業ごとに分けたいとき（例: 会話は推論 PC、Add-on はゲーム PC）は、設定 › AI の使い方 › 入り切り で選びます。
+            作業ごとに分けたいとき（例: 会話は 1 台、Add-on は別の 1 台）は、<Link to="/settings/placement" state={{ anchor: "[data-testid='usage-placement']" }} className="font-semibold text-accent-700 underline dark:text-accent-400">仕事の配り方</Link> で選びます。
           </p>
         </div>
         <button type="button" role="switch" aria-checked={on} aria-label="この PC では動かさない" disabled={save.isPending}

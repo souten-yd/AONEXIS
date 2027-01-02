@@ -180,7 +180,7 @@ def notices(teams: list[dict]) -> list[dict]:
                 continue
             level, title = _NOTICE[item["kind"]]
             ident = item.get("id") or item.get("task") or ""
-            out.append({"key": f"nexarch:{team.get('id')}:{item['kind']}:{ident}"[:80], "level": level,
+            out.append({"key": f"nexarch:{team.get('id')}:{item['kind']}:{ident}"[:80], "level": level, "owner": team.get("owner_user_id"),
                         "title": title, "message": _short(f"{team.get('name')}: {item.get('text') or ''}".rstrip(": "), 120),
                         "to": f"/commander?view=team&team={team.get('id')}",
                         "at": float(item.get("at") or team.get("updated_at") or team.get("created_at") or 0)})

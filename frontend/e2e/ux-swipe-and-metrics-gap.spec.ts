@@ -90,6 +90,93 @@ test("flick opens and closes the menu, and can be turned off", async ({ page, co
   await page.screenshot({ path: "test-results/ux-experience-390.png" });
 });
 
+// 2027-01-02 利用者「左から右に画面スライドでメニューが出る際に、バー自体の表示が不安定になっている」。
+// 画面の外に置く指定（translate）と、指に付ける指定（transform）が足し算になり、引いている間は出ず、離すと飛び込んでいた。
+// 評価: 引いている間の毎回の位置が指と同じ・離した後は行き過ぎも後戻りもしない・開いた所で止まる・閉じる時も同じ。
+test("the menu follows the finger and settles without a jump", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await page.evaluate(() => localStorage.removeItem("cd-ux-prefs-v1"));
+  await page.goto("/");
+  await expect(page.locator("[data-shell-main]")).toBeVisible();
+  await expect(page.getByTestId("home-board")).toBeVisible();      // 盤（スマホの 1 画面）の上で始めた指で確かめる。読み込み中の枠は消えるので、そこで始めない
+  const run = (from: number, to: number, where: "page" | "backdrop" | "panel") => page.evaluate(async ({ from, to, where }) => {
+    const target = where === "page" ? document.elementFromPoint(from, 500)! : document.querySelector(where === "backdrop" ? "[data-nav-backdrop]" : "[data-nav-drawer] [role='dialog']")!;
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    const right = () => { const el = document.querySelector("[data-nav-drawer] [role='dialog']"); return el ? Math.round(el.getBoundingClientRect().right) : null; };
+    const send = (type: string, x: number, end = false) => {
+      const touch = new Touch({ identifier: 1, target, clientX: x, clientY: 500 });
+      target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: end ? [] : [touch], changedTouches: [touch] }));
+    };
+    send("touchstart", from);
+    const held: [number, number | null][] = [];
+    for (let i = 1; i <= 10; i += 1) {
+      const x = from + ((to - from) * i) / 10;
+      send("touchmove", x); await frame(); await frame();
+      held.push([Math.round(x - from), right()]);
+    }
+    send("touchend", to, true);
+    const after: (number | null)[] = [];
+    const t0 = performance.now();
+    while (performance.now() - t0 < 600) { await frame(); after.push(right()); }
+    return { held, after };
+  }, { from, to, where });
+
+  const opened = await run(60, 260, "page");
+  const width = opened.after.at(-1)!;
+  for (const [dx, right] of opened.held.slice(2)) expect(Math.abs(right! - Math.min(width, dx)), `指 ${dx} のとき右端 ${right}`).toBeLessThanOrEqual(2);
+  const steady = (row: (number | null)[], sign: 1 | -1) => row.every((v, i) => i === 0 || v === null || row[i - 1] === null || (v - row[i - 1]!) * sign >= -1);
+  expect(steady(opened.after, 1), `開く途中で戻った ${opened.after}`).toBe(true);
+  expect(opened.after[0]!).toBeGreaterThanOrEqual(198);
+
+  for (const where of ["backdrop", "panel"] as const) {
+    const closed = await run(where === "backdrop" ? 370 : 250, where === "backdrop" ? 200 : 80, where);
+    for (const [dx, right] of closed.held.slice(2)) expect(Math.abs(right! - (width + dx)), `${where}: 指 ${dx} のとき右端 ${right}`).toBeLessThanOrEqual(2);
+    expect(steady(closed.after, -1), `${where}: 閉じる途中で戻った ${closed.after}`).toBe(true);
+    await expect(page.locator("[data-nav-drawer]")).toHaveCount(0);
+    if (where === "backdrop") await run(60, 260, "page");
+  }
+});
+
+/** 目的: 引き始めた所の部品が途中で消えても（読み込み中の枠が本物に変わる）、メニューは指に付いて出て、離せば閉じるか開くかに決まる。
+ *  根拠: 利用者 2027-01-02「スライドでメニューが出る際にバーの表示が不安定」。消えた部品の指の動きは document まで上がらない（DOM の決まり）。 */
+test("the menu keeps following when the touched element disappears", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await page.evaluate(() => localStorage.removeItem("cd-ux-prefs-v1"));
+  await page.goto("/");
+  await expect(page.locator("[data-shell-main]")).toBeVisible();
+  for (const to of [260, 90]) {
+    const seen = await page.evaluate(async (to) => {
+      const target = document.createElement("div");
+      document.querySelector("[data-shell-main]")!.append(target);
+      const send = (type: string, x: number, end = false) => {
+        const touch = new Touch({ identifier: 1, target, clientX: x, clientY: 500 });
+        target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: end ? [] : [touch], changedTouches: [touch] }));
+      };
+      const held: [number, number][] = [];
+      send("touchstart", 60);
+      for (let i = 1; i <= 10; i += 1) {
+        if (i === 5) target.remove();
+        const x = 60 + ((to - 60) * i) / 10;
+        send("touchmove", x);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        held.push([Math.round(x - 60), Math.round(document.querySelector("[data-nav-drawer] [role='dialog']")?.getBoundingClientRect().right ?? 0)]);
+      }
+      send("touchend", to, true);
+      return held;
+    }, to);
+    for (const [dx, right] of seen.slice(4)) expect(Math.abs(right - dx), `指 ${dx} のとき右端 ${right}`).toBeLessThanOrEqual(2);
+    if (to === 90) await expect(page.locator("[data-nav-drawer]")).toHaveCount(0);
+    else {
+      await expect(page.locator("[data-nav-drawer] [role='dialog']")).toBeVisible();
+      await page.waitForTimeout(400);
+      await page.keyboard.press("Escape");
+      await expect(page.locator("[data-nav-drawer]")).toHaveCount(0);
+    }
+  }
+});
+
 test("tapping the title scrolls back to the top", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
@@ -129,6 +216,8 @@ test("home graph reloads server history after the stream was interrupted", async
       }
     });
   });
+  // スマホの 1 画面では、グラフはエキスパート（と機械のシート）の中にある
+  await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));
   await page.goto("/");
   await expect.poll(() => count, { timeout: 20_000 }).toBeGreaterThanOrEqual(4);
   await expect.poll(() => historyCalls, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);

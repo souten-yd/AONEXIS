@@ -407,7 +407,8 @@ def ensure_member(team: dict, role: dict, ep: dict) -> dict | None:
     cwd = teams.ensure_workdir_for(team)
     try:
         opened = consoles.create_consoles(cli=accounts.CLIS[ep["cli"]], account=ep["account"], cwd=cwd, count=1,
-                                          label=role["name"], created_by="Nexarch", model=ep["model"], effort=ep["effort"])
+                                          label=role["name"], created_by="Nexarch", model=ep["model"], effort=ep["effort"],
+                                          owner=int(team.get("owner_user_id") or 0))
     except (OSError, ValueError, RuntimeError, FileNotFoundError, PermissionError) as exc:
         logger.warning("役割のコンソールを開けませんでした: %s", exc)
         return None

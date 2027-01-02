@@ -24,6 +24,7 @@ from fastapi import HTTPException, Request
 from app.models_mgmt import usage_placement
 from app.news import hub_link, hub_route, settings
 from app.security import localhost
+from app.security.localhost import bearer_of
 
 logger = logging.getLogger("control_deck.news.hub_main")
 
@@ -85,11 +86,6 @@ def _links_at(request: Request, links: list[dict]) -> list[dict]:
     except ValueError:
         return []
     return [s for s in links if (hub_route.is_local(s["url"]) if here else peer in _addresses(urlsplit(s["url"]).hostname or ""))]
-
-
-def bearer_of(request: Request) -> str:
-    header = request.headers.get("authorization") or ""
-    return header[7:].strip() if header.lower().startswith("bearer ") else ""
 
 
 def refuse_other(request: Request) -> None:

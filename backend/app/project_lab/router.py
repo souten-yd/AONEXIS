@@ -20,7 +20,7 @@ from app.project_lab import cast_router, export, far_runs, publish, runs, servic
 from app.schemas.project_lab import (
     ProjectFileRunCreate, ProjectLabSettingsBody, ProjectPublishBody, ProjectRunCreate,
 )
-from app.security.deps import require_permission
+from app.security.deps import require_permission, sight
 
 router = APIRouter(prefix="/project-lab", tags=["project-lab"])
 router.include_router(cast_router.router)   # 声と立ち絵（docs/project-lab-cast.md）
@@ -158,7 +158,7 @@ def project_team(project_id: str, user: User = Depends(require_permission("proje
         path = service.resolve_project(project_id)
     except service.ProjectLabError as exc:
         raise _not_found(exc) from exc
-    return {"team": team_view.team_summary(path)}
+    return {"team": team_view.team_summary(path, sight(user))}
 
 
 @router.get("/projects/{project_id}/team/diff")
@@ -169,7 +169,7 @@ def project_team_diff(project_id: str, path: str = Query(min_length=1, max_lengt
 
     try:
         root = service.resolve_project(project_id)
-        return team_view.team_file_diff(root, path)
+        return team_view.team_file_diff(root, path, sight(user))
     except service.ProjectLabError as exc:
         raise _not_found(exc) from exc
     except KeyError as exc:
@@ -183,7 +183,7 @@ def project_team_output(project_id: str, path: str = Query(min_length=1, max_len
     from app.project_lab import team_view
 
     try:
-        file = team_view.output_file(service.resolve_project(project_id), path)
+        file = team_view.output_file(service.resolve_project(project_id), path, sight(user))
     except service.ProjectLabError as exc:
         raise _not_found(exc) from exc
     except KeyError as exc:

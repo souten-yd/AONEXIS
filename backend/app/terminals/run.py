@@ -107,7 +107,7 @@ def start_run(
         raise HTTPException(status_code=422, detail="コマンドが不正です")
     cwd = resolve_session_cwd(body.cwd)
     try:
-        session = manager.create_session(cwd=cwd)
+        session = manager.create_session(cwd=cwd, owner=user.id)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except RuntimeError as exc:

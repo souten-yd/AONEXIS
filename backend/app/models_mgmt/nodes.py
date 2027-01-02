@@ -692,7 +692,7 @@ def auth_headers(node: dict) -> dict[str, str]:
 class State:
     __slots__ = ("stat", "fetch", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
                  "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used",
-                 "in_use", "answered_at", "stood", "turned_at", "system", "game", "busy_since")
+                 "in_use", "answered_at", "stood", "turned_at", "system", "game", "busy_since", "stayed")
 
     def __init__(self) -> None:
         self.stat = Stat()
@@ -722,6 +722,7 @@ class State:
         self.system: dict | None = None         # 相手の AONEXIS が言った CPU・メモリ（古い版と代理は言わない）
         self.game: str | None = None            # 代理が言った、動いているゲームの名前（分からなければ None）
         self.busy_since = 0.0                   # 代理が言った、ゲーム・配信が始まった時刻（言わなければ 0）
+        self.stayed = ""                        # 相手の AONEXIS が、使い始めたので止まるのをやめた頼みの番号
         self.stood = ""                         # いまの様子（答える・答えない・使えない理由）。turned_at が変わり目を知るのに使う
         self.turned_at = 0.0                    # その様子になった時刻（0 = この AONEXIS が始まる前からなので、分からない）
 
@@ -871,6 +872,8 @@ def parse_status(body: Any) -> dict:
                          if isinstance(value := body["system"].get(key), (int, float)) and not isinstance(value, bool) and 0 <= value < 1e9}
     if isinstance(body.get("in_use"), list):
         out["in_use"] = [str(one)[:200] for one in body["in_use"][:20]]
+    if isinstance(body.get("stayed"), str):
+        out["stayed"] = body["stayed"][:64]
     if "fetch" in body:
         f = body["fetch"]
         out["fetch"] = ({k: f.get(k) for k in ("queued", "running", "state", "target", "bytes_done", "bytes_total", "speed_bps", "eta_s", "paused_reason", "message")}
@@ -1306,7 +1309,7 @@ async def probe(node: dict) -> dict:
             st.loaded = parsed.get("loaded")
             st.fetch = parsed.get("fetch")
             st.in_use, st.answered_at = parsed.get("in_use") or [], time.time()
-            st.system, st.game, st.busy_since = parsed.get("system"), None, 0.0
+            st.system, st.game, st.busy_since, st.stayed = parsed.get("system"), None, 0.0, parsed.get("stayed") or ""
             st.turn()
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0

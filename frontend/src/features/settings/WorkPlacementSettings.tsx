@@ -1,4 +1,4 @@
-/** 設定 › AI を動かす場所 ›「仕事の配り方」（2026-12-28。docs/distributed-work.md の 1 節）。
+/** 設定 › まかせ方 › くわしく ›「仕事の配り方」（2026-12-28。docs/distributed-work.md の 1 節）。
  *  上に機械（今の様子と、任せられること）、下に仕事の種類ごとの「どこで動かすか」。選んだらその場で保存する。
  *  AI のモデルの作業ごとの割り当て（UsagePlacementSettings）と、ほかの機械に許可を頼む・Add-on を選ぶ面（BorrowedAddons）は、ここから開く詳しい設定。
  *  同じ値を変える部品を、ほかの画面には置かない（値と、ここへの行き先だけを出す）。 */
@@ -6,10 +6,11 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { setChatMain } from "../../api/inferenceNodes";
-import { machineLabel, placementKey, useWorkPlacement, useSavePlacement, type PlacementKind, type PlacementMachine, type PlacementSetting, type Spread } from "../../api/placement";
+import { WAKE_LABEL, machineLabel, placementKey, usePrefs, useWorkPlacement, useSavePlacement, type PlacementKind, type PlacementMachine, type PlacementSetting, type Spread } from "../../api/placement";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useAuth } from "../../stores";
 import { ASK, BorrowSheet } from "../addons/BorrowedAddons";
+import { MoodDot, moodOf, moodText } from "../machines/MachineParts";
 import { UsagePlacementList } from "./UsagePlacementSettings";
 import { ChoiceButtons, FoldButton, RelatedLinks, SettingsCard, SwitchRow, foldBodyClass, settingsHintClass } from "./primitives";
 
@@ -88,7 +89,10 @@ const gb = (value: number) => (value >= 10 ? Math.round(value) : Math.round(valu
 
 function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; kinds: PlacementKind[]; onAsk?: () => void }) {
   const expert = useExpert();
-  const state = m.awake ? "起きている" : m.wakeable ? `寝ている（使うときに起こします${m.wake_s ? `・約 ${Math.round(m.wake_s)} 秒` : ""}）` : "つながりません";
+  // 応答しない機械の言葉と形は、様子の表から（休ませた記録がある時だけ「休んでいます」）。起こすかどうかは「まかせ方」の今の値で言う
+  const mood = m.awake ? "ready" : m.facts?.waking ? "waking" : moodOf("asleep", m.rest);
+  const wakes = m.wake_note ?? "";      // 使うとどうなるか（起こす・聞く・起こさない訳）は、サーバーの一言
+  const state = m.awake ? "起きている" : [moodText(mood, { rest_text: m.rest_text, wake_s: m.wakeable ? m.wake_s : null, seen_at: mood === "resting" ? null : m.seen_at, now: Date.now() / 1000 }), wakes].filter(Boolean).join("。");
   const free = m.slots ? Math.max(0, m.slots.total - m.slots.busy) : null;
   const facts = m.awake ? [
     free !== null && <>枠の空き <b className="font-semibold">{free}</b> / {m.slots!.total}</>,
@@ -104,7 +108,7 @@ function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; k
     <li className="py-3 first:pt-0 last:pb-0" data-placement-machine={m.id}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
         <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
-          <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${m.awake ? "bg-emerald-500" : m.wakeable ? "border-2 border-zinc-400" : "bg-zinc-300 dark:bg-zinc-600"}`} />
+          <span className={m.awake ? "text-emerald-500" : "text-zinc-400"} data-machine-mood={mood}><MoodDot mood={mood} /></span>
           <span className="min-w-0 break-words">{machineLabel(m)}</span>
         </span>
         <span className={settingsHintClass}>{state}</span>
@@ -139,6 +143,7 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
   const save = useSavePlacement(k.kind);
   const [open, setOpen] = useState(false);
   const expert = useExpert();
+  const prefs = usePrefs().data;
   const set = save.isPending ? save.variables : k.setting;              // 保存の途中は、選んだ方を見せる。失敗したら元の値へ戻る
   const name = (id: string) => { const m = machines.find((x) => x.id === id); return m ? machineName(m) : "登録の消えた機械"; };
   const put = (patch: Partial<PlacementSetting>) => save.mutate({ ...set, ...patch });
@@ -152,6 +157,7 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
   const lost = chosen !== "auto" && !k.choices.some((c) => c.machine === chosen);
   const others = set.mode === "fixed" ? k.choices.filter((c) => c.ok && c.machine !== chosen) : [];
   const now = k.now.machines.map(name).join("・");
+  const asks = (k.now.ask ?? []).map(name).join("・");      // 聞けば使える機械（使う前に、その場で問いが出る）
   const more = set.spread !== undefined || set.wake !== undefined || set.unavailable !== undefined;
   const stands = set.unavailable !== undefined && set.unavailable !== "refuse";
   return (
@@ -167,7 +173,9 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
       <p className="mt-2 text-xs leading-relaxed" data-placement-now>
         <span className="text-zinc-500 dark:text-zinc-400">今頼むと </span>
         {now ? <><b className="font-semibold text-accent-800 dark:text-accent-200">{now}</b>{k.now.why && <span className="text-zinc-500 dark:text-zinc-400">（{k.now.why}）</span>}</>
-          : <span className="text-amber-800 dark:text-amber-300">動かせません{k.now.why && `: ${k.now.why}`}</span>}
+          : asks ? <span data-placement-asks><b className="font-semibold">{asks}</b> を起こしてよいか、その場で聞きます{k.now.why && <span className="text-zinc-500 dark:text-zinc-400">（{k.now.why}）</span>}</span>
+            : <span className="text-amber-800 dark:text-amber-300">動かせません{k.now.why && `: ${k.now.why}`}</span>}
+        {now && asks && <span className="text-zinc-500 dark:text-zinc-400" data-placement-asks>　{asks} は、使う前に起こしてよいか聞きます</span>}
       </p>
       {lost && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">選んでいた機械の登録がありません。選び直してください。</p>}
       {refused.length > 0 && <ul className={`mt-1 ${settingsHintClass}`} data-placement-refused>{refused.map((c) => (
@@ -180,7 +188,7 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
       {more && (
         <div className="mt-1">
           <FoldButton open={open} onToggle={() => setOpen((v) => !v)} label="動かし方" value={[
-            set.spread && SPREAD_NOW[set.spread], set.wake !== undefined && (set.wake ? "寝ている機械は起こす" : "寝ている機械は起こさない"),
+            set.spread && SPREAD_NOW[set.spread], set.wake !== undefined && (prefs?.chosen.wake ? `休んでいる機械: ${WAKE_LABEL[prefs.wake]}` : set.wake ? "休んでいる機械は起こす" : "休んでいる機械は起こさない"),
             set.unavailable !== undefined && (stands ? "選んだ機械が使えなければ、この機械で答える" : "選んだ機械が使えなければ断る"),
           ].filter(Boolean).join("・")} />
           {open && (
@@ -213,10 +221,11 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
                 <SwitchRow label="外からの API の名指しも、この機械で答える" hint="切のときは、名乗らないプログラムからの依頼は今までどおり断ります。入のときは、返事の model と見出し（X-Control-Deck-Stand-In）で分かります"
                   ariaLabel="外からの API の名指しも、この機械で答える" checked={set.unavailable === "here_api"} disabled={!canEdit || save.isPending} onChange={(on) => put({ unavailable: on ? "here_api" : "here" })} />
               )}
-              {set.wake !== undefined && (
-                <SwitchRow label="寝ている機械を起こして使う" hint="切にすると、起きている機械だけを使います" ariaLabel={`${k.label}で、寝ている機械を起こす`}
-                  checked={set.wake} disabled={!canEdit || save.isPending} onChange={(wake) => put({ wake })} />
-              )}
+              {/* 起こすかどうかは、「まかせ方」を選んだ後は 1 つの設定が決める（種類ごとの切り替えは、選ぶ前だけに効く）。変える所を 2 つ作らない */}
+              {set.wake !== undefined && (prefs?.chosen.wake
+                ? <p className={settingsHintClass} data-placement-wake-moved>休んでいる機械を起こすかは、<Link to="/settings/prefs" className="font-semibold text-accent-700 underline dark:text-accent-300">まかせ方</Link> で決めています（いま: {WAKE_LABEL[prefs.wake]}）。</p>
+                : <SwitchRow label="休んでいる機械を起こして使う" hint="切にすると、起きている機械だけを使います" ariaLabel={`${k.label}で、休んでいる機械を起こす`}
+                  checked={set.wake} disabled={!canEdit || save.isPending} onChange={(wake) => put({ wake })} />)}
               {expert && set.mode === "fixed" && set.machines.length > 1 && <p className={settingsHintClass}>使う順: {set.machines.map(name).join(" → ")}</p>}
             </div>
           )}

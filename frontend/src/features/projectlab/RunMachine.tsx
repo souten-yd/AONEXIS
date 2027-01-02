@@ -1,5 +1,7 @@
 import { useId } from "react";
 import { useMachine } from "../../api/machine";
+import { MOOD, moodOf } from "../machines/mood";
+import { useRests } from "../machines/machines";
 import { machineLabel, useWorkPlacement, type PlacementMachine } from "../../api/placement";
 
 /** コマンドを動かせる、ほかの機械（仕事の配り方の「頼まれたコマンド」で使える物）。選んである機械は、使えなくなっても残す。 */
@@ -19,6 +21,7 @@ export function RunMachine({ stays = "", value, onChange, className = "" }: {
   const id = useId();
   const place = useMachine();
   const { here, others, fixed } = useOthers(value);
+  const rests = useRests(others.some((m) => !m.awake));
   // ほかの機械のプロジェクトは、その機械で動かす（手元の配り方は使わない）
   if (!place.here || !here || !others.length) return null;
   if (stays) return <p data-run-stays className={`break-words text-xs text-zinc-500 dark:text-zinc-400 ${className}`}>{stays}</p>;
@@ -31,7 +34,7 @@ export function RunMachine({ stays = "", value, onChange, className = "" }: {
           {/* 決めてなければこの機械（作ったファイルが相手の写しに残るので、自動では送らない） */}
           <option value="">{fixed ? "仕事の配り方のとおり" : machineLabel(here)}</option>
           {fixed && <option value={here.id}>{machineLabel(here)}</option>}
-          {others.map((m) => <option key={m.id} value={m.id}>{m.name}{m.awake ? "" : "（寝ています。起こしてから始めます）"}</option>)}
+          {others.map((m) => <option key={m.id} value={m.id}>{m.name}{m.awake ? "" : `（${MOOD[moodOf("asleep", rests.get(m.id)?.rest)].word}。起こしてから始めます）`}</option>)}
         </select>
       </div>
       {others.some((m) => m.id === value) && (

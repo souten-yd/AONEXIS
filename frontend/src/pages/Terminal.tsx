@@ -39,7 +39,9 @@ interface TerminalSession {
 export default function TerminalPage() {
   const [searchParams] = useSearchParams();
   const { api, key, here } = useMachine();
-  const { ready, view } = useMachineView();
+  const { ready: up, view } = useMachineView();
+  const refusal = view?.shell_refusal ?? "";          // 端末だけを許されていない機械。聞かずに、理由を出す
+  const ready = up && !refusal;
   const terminalLabV2 = searchParams.get("terminalLab") === "v2";
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
@@ -111,7 +113,7 @@ export default function TerminalPage() {
   };
 
   // 接続中は全画面ターミナル（回線が切れただけなら、端末の側がつなぎ直すので閉じない）
-  if (active && (ready || view?.state === "unreachable")) {
+  if (active && !refusal && (up || view?.state === "unreachable")) {
     const shared = {
       sessionId: active,
       sessions: visibleSessions,
@@ -163,7 +165,10 @@ export default function TerminalPage() {
         </IconButton>}
       </>} />
       <div className="mb-3 max-w-md empty:hidden"><MachineSwitch to="/terminal" label="端末を開く機械" /></div>
-      {!ready && <MachineNotice />}
+      {refusal ? <section role="status" data-testid="terminal-refusal" className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+        <h2 className="break-words font-semibold">{view?.name} の端末は使えません</h2>
+        <p className="mt-1.5 break-words text-sm leading-relaxed text-zinc-500 dark:text-zinc-400">{refusal}</p>
+      </section> : !up && <MachineNotice />}
 
       {ready && data && !data.tmux && (
         <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">

@@ -118,8 +118,8 @@ def test_requests_from_other_machines_need_an_answer(admin_client, tmp_path, mon
     lend, standby = Permits(lambda: tmp_path / "borrowers.json"), Permits(lambda: tmp_path / "peers.json", "peers")
     monkeypatch.setattr(lending, "_permits", lend)
     monkeypatch.setattr(peer, "permits", standby)
-    first, _secret = lend.ask("司令塔", "one")
-    standby.ask("司令塔", "one")
+    first, _secret = lend.ask("司令塔", "one", key="鍵")
+    standby.ask("司令塔", "one", key="鍵")
     items = admin_client.get(URL).json()["items"]
     assert {(i["key"].split(":")[0], i["title"], i["to"], i["level"]) for i in items} == {
         ("lend", "司令塔 が、この機械を使いたいと頼んでいます", "/settings/nodes", "attention"),

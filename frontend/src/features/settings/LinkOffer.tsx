@@ -7,7 +7,7 @@ import { nodesKey } from "../../api/inferenceNodes";
 import { type LinkWindow, closeLinkWindow, fetchLinkWindow, linkKey, openLinkWindow } from "../../api/link";
 import { useToasts } from "../../stores";
 import { LendChoice, NOTHING, PERMITS, lentNames, nothing, useLending } from "./AddonLendingSettings";
-import { AttentionMark, ChoiceButtons, SettingsCard, settingsHintClass } from "./primitives";
+import { AttentionMark, ChoiceButtons, SettingsCard, SwitchRow, settingsHintClass } from "./primitives";
 
 const btn = "min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-medium disabled:opacity-40";
 const main = `${btn} bg-accent-600 text-white hover:bg-accent-700`;
@@ -41,13 +41,19 @@ export function LinkOffer() {
     onError: (e) => show(e instanceof Error ? e.message : "操作できませんでした", "error"),
   });
   const linked = view?.state === "linked";
-  useEffect(() => { if (linked) void qc.invalidateQueries({ queryKey: lendingKey }); }, [linked, qc]);
+  useEffect(() => {
+    if (!linked) return;
+    void qc.invalidateQueries({ queryKey: lendingKey });
+    setSome((before) => ({ ...before, shell: false }));          // 次につなぐ機械へ、選びを持ち越さない
+  }, [linked, qc]);
   const back = view?.back;
   useEffect(() => { if (back === "linked") void qc.invalidateQueries({ queryKey: nodesKey }); }, [back, qc]);
   if (!view || !lending) return null;
 
-  const all: LentThings = { addons: lending.addons.map((addon) => addon.id), teams: true, work: true, desk: true, power: true };
+  const all: LentThings = { addons: lending.addons.map((addon) => addon.id), teams: true, work: true, desk: true, shell: some.shell, power: true };          // 端末だけは、どちらの選び方でも選んでもらう
   const things = mode === "all" ? all : some;
+  const using = lending.borrowers.filter((row) => row.shell).map((row) => row.name);
+  const [, , shellLabel, shellHint] = PERMITS.find(([key]) => key === "shell")!;
   return (
     <SettingsCard title="ほかの AONEXIS につながせる" testId="link-offer"
       description="手元の AONEXIS（司令塔）から、この機械を使えるようにします。ここで出した 6 桁の番号を、手元の「設定 › 別の機械 › 機械を追加」に入れます。">
@@ -73,10 +79,13 @@ export function LinkOffer() {
             </p>
           )}
           {ENDED[view.state] && <p role="alert" className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300" data-testid="link-ended">{ENDED[view.state]}</p>}
-          <ChoiceButtons ariaLabel="使わせる物" value={mode} onChange={setMode} options={[["all", "自分の機械に全部使わせる"], ["some", "選んで使わせる"]]} />
+          <ChoiceButtons ariaLabel="使わせる物" value={mode} onChange={setMode} options={[["all", "自分の機械に使わせる"], ["some", "選んで使わせる"]]} />
           {mode === "some" && <LendChoice addons={lending.addons} chosen={some} onChange={setSome} />}
           <p className={`break-words ${settingsHintClass}`} data-testid="link-things">使わせる物: {["モデル", ...(nothing(things) ? [] : [lentNames(things, lending.addons)])].join("・")}</p>
           {mode === "all" && <p className={`break-words ${settingsHintClass}`} data-testid="link-strong">{PERMITS.find(([key]) => key === "desk")![3]}。</p>}
+          {mode === "all" && <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700"><SwitchRow label={shellLabel} ariaLabel={shellLabel} hint={shellHint} checked={some.shell}
+            onChange={(shell) => setSome((before) => ({ ...before, shell, desk: before.desk || shell }))} /></div>}
+          {using.length > 0 && !things.shell && <p className="break-words rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300" data-testid="link-shell-before">{using.join("・")} は、いま端末と CLI も使えます。同じ機械をつなぎ直すと、切になります。続けて使わせるなら、入にしてからつないでください。</p>}
           <p className={settingsHintClass}>番号を入れた機械が許せば、この機械からも、その機械を「自分の機械」として使えます（守る資料も渡せる相手になります）。</p>
           <button type="button" className={main} disabled={act.isPending} onClick={() => act.mutate(() => openLinkWindow(things))}>{act.isPending ? "番号を出しています…" : "つなぐ"}</button>
         </div>

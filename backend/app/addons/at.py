@@ -70,10 +70,16 @@ def _away(node: dict) -> RemoteError | None:
     return None
 
 
+def _where(node: dict) -> str:
+    return f"{node['name']} の「設定 › 別の機械 › ほかの機械へ貸す」で、「端末と CLI」を許すと使えます"
+
+
 async def _said(node: dict, exc: RemoteError) -> RemoteError:
     """借りる側の失敗を、画面が見分ける言い方にそろえる。"""
     if exc.code in _ALLOW:
         return RemoteError("desk_not_allowed", str(exc), 403)
+    if exc.code == "desk_shell_not_allowed":
+        return RemoteError(exc.code, f"{exc}。{_where(node)}", 403)
     if exc.code == "lend_unsupported":
         return RemoteError("desk_version", f"{node['name']} の AONEXIS が古い版です。自動で更新されるまで待ってください", 409)
     if exc.code == "lender_unreachable":
@@ -141,7 +147,11 @@ async def _look(node: dict) -> dict[str, Any] | None:
         return None
     error = await _trouble(node)
     state = told(error)
-    return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or ""), **nodes.mood(nodes.view(node))}
+    # 端末だけを許されていないとき、画面は聞く前に理由を出す。寝ている機械は、前に聞いた許しで言う（分からなければ言わない）
+    allows = (await asyncio.to_thread(remote.permission, node)).get("allows") or {}
+    return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or ""),
+            "shell_refusal": f"{node['name']} の端末を使う許可がありません。{_where(node)}" if allows.get("desk") and allows.get("shell") is False else "",
+            **nodes.mood(nodes.view(node))}
 
 
 # ---------------------------------------------------------------- HTTP

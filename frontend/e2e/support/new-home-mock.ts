@@ -40,7 +40,7 @@ export function boardSections(state: BoardState) {
   const standby = { active: "local", standby: "pc", copied_at: ago(190), state: "ok" };
   if (state === "quiet") {
     return { machines: { standby, items: [{ ...mac, state: "ready", gpu: { ...mac.gpu, busy: 5 }, memory: gb(22, 64), slots: { total: 4, busy: 0 }, uses: [] },
-      { ...pc, state: "asleep", reason: "02:14 から寝ています", can_wake: true, since: ago(400), gpu: null, memory: null, cpu: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
+      { ...pc, state: "asleep", rest: "resting", rest_text: "休んでいます", reason: "02:14 から休んでいます", can_wake: true, since: ago(400), gpu: null, memory: null, cpu: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
       { ...game, state: "ready", gpu: { ...game.gpu, busy: 0, vram_used_mb: 1024 }, memory: gb(6, 32), models: [], slots: { total: 1, busy: 0 }, uses: [] }] },
     work: { running: 0, waiting: 0, items: [
       { ...part("w-week", "週報をまとめる", "local", 41, 12), kind: "team", to: "/teams?id=w-week", branch: { repo: "notes", name: "weekly", base: "main", changes: 3 }, parts: [part("q-a", "記録を集める", "pc", 38, 21), part("q-b", "下書きを書く", "local", 30, 15)] },

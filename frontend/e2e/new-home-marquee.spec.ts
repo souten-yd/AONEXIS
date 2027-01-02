@@ -71,7 +71,7 @@ test("新しいホームのテロップ: 320px で文字が切れて崩れず、
   await expect(box).toBeVisible();
   const r = await page.evaluate((sel) => {
     const el = document.querySelector<HTMLElement>(sel)!;
-    const card = el.closest<HTMLElement>(".hm-card")!;
+    const card = el.closest<HTMLElement>(".hm-card, .hd-news")!;      // スマホの 1 画面では、下の行のニュースの枠
     const b = el.getBoundingClientRect(), c = card.getBoundingClientRect();
     return { inside: b.left >= c.left - 1 && b.right <= c.right + 1, h: b.height, page: document.documentElement.scrollWidth <= window.innerWidth };
   }, TELOP);

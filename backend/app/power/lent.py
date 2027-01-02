@@ -59,9 +59,25 @@ def accept(session: Session, action: str) -> None:
         raise LendError(409, "in_use", f"使用中なので止めません（{'・'.join(reasons)[:200]}）", reasons=reasons[:8])
 
 
-def run(session: Session, action: str) -> None:
-    """答えを返し終えてから止める。"""
+_stayed = ""                              # 受けた後で、使い始めたのでやめた頼みの番号（いちばん新しい物）
+
+
+def stayed() -> str:
+    return _stayed
+
+
+def run(session: Session, action: str, ask: str = "") -> None:
+    """答えを返し終えてから止める。その間に使い始めていたら、やめる（番号 ask を状態の stayed で知らせる。node_status.build）。
+    全部の理由を見るには時間がかかるので、止める直前に、よく来る物だけをもう一度見る。その後に届いた仕事は受けたまま眠る（司令塔が起こす。addons/remote.Link）。"""
+    global _stayed
+    from app.models_mgmt import node_status
+
     time.sleep(1)
+    if reasons := node_status.in_use() or node_status.taken():
+        _stayed = ask
+        _audit("power.lend", borrower=session.id, result="canceled", name=session.name, power=action)
+        logger.info("使い始めたので、頼まれた電源の操作をやめました action=%s: %s", action, "・".join(reasons)[:200])
+        return
     ok, error = host.power("shutdown" if action == "poweroff" else action)
     _audit("power.lend", borrower=session.id, result="success" if ok else "failure", name=session.name, power=action)
     if not ok:

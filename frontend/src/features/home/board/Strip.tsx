@@ -1,7 +1,7 @@
 /** 盤の下の帯（枠で囲まず線で分ける）: AI（どの機械のどのモデルか・速さ・並列・文脈・外部の AI の実行中と残高）・常駐アプリと Add-on（落ちた物だけ目立つ）・
  *  ニュースの先頭（PC。スマホは下のニュースのカード）・この機械の線（広い PC）。値は要約とメトリクスの WebSocket だけ。 */
 import { Link } from "react-router-dom";
-import { selectHealth, selectAddons, selectApps, selectCloud, selectNews, selectRuntimes, useHomeSummary } from "../../../api/homeSummary";
+import { selectHealth, selectAddons, selectApps, selectCloud, selectNews, selectRuntimes, useHomeSummary, type HomeSections } from "../../../api/homeSummary";
 import { relativeTime, useNewsAction } from "../../../api/news";
 import { useIsMac } from "../../../api/hooks";
 import { useExpert } from "../../../components/ExpertSwitch";
@@ -15,20 +15,27 @@ import type { Board } from "./model";
 const GB = 1024 ** 3;
 const ADDON_BAD = (state: string) => !["healthy", "enabling", "setup_required", "degraded", "installed_disabled"].includes(state);
 /** 区画が前の値の時の小さい印 */
-const Old = ({ on }: { on: boolean }) => (on ? <small className="hb-old" data-testid="home-old">前の値</small> : null);
+export const Old = ({ on }: { on: boolean }) => (on ? <small className="hb-old" data-testid="home-old">前の値</small> : null);
+
+/** どの機械にどのモデルが載っているか（帯の AI と、スマホの機械の板が同じ行を使う）。この機械は、手元のモデルの細かい値（速さ・並列・文脈）。 */
+export function aiRows(board: Board, rt: HomeSections["runtimes"]) {
+  const many = board.lanes.length > 1;
+  const local = rt?.endpoints ?? [];
+  const hereLane = board.lanes.find((l) => l.machine.here);
+  const here = local.map((e) => ({ key: `e:${e.id}`, id: e.running_alias, machine: hereLane?.machine.id ?? "", slot: hereLane?.slot, at: many ? hereLane?.machine.name ?? "" : "",
+    tps: e.busy > 0 && (e.tokens_per_second || e.tokens_per_second_single) ? Math.round(e.tokens_per_second || e.tokens_per_second_single) : 0, slots: `並列 ${e.busy}/${e.slots}`,
+    ctx: e.ctx_total ? `文脈 ${Math.round((e.timed_by_controldeck ? e.ctx_active ?? e.ctx_used : e.ctx_used) / 1024)}k/${Math.round(e.ctx_total / 1024)}k` : "" }));
+  const others = board.lanes.filter((l) => !l.machine.here || !local.length).flatMap((l) => l.machine.models.map((x) => ({ key: `${l.machine.id}:${x.id}`, id: x.id, machine: l.machine.id, slot: l.slot, at: many ? l.machine.name : "",
+    tps: x.tps ? Math.round(x.tps) : 0, slots: l.machine.slots.total ? `並列 ${l.machine.slots.busy}/${l.machine.slots.total}` : "", ctx: "" })));
+  return [...here, ...others].map((r) => ({ ...r, right: [r.tps ? `${r.tps} tok/s` : "", r.slots, r.ctx].filter(Boolean).join("　") }));
+}
 
 function AiCell({ board, stale }: { board: Board; stale: string[] }) {
   const expert = useExpert();
   const rt = useHomeSummary(selectRuntimes).data;
   const cloud = useHomeSummary(selectCloud).data;
-  const many = board.lanes.length > 1;
-  const local = rt?.endpoints ?? [];
   const failed = rt?.failed ?? [];
-  const here = local.map((e) => ({ key: `e:${e.id}`, id: e.running_alias, slot: board.lanes.find((l) => l.machine.here)?.slot, at: many ? board.lanes.find((l) => l.machine.here)?.machine.name ?? "" : "",
-    right: [e.busy > 0 && (e.tokens_per_second || e.tokens_per_second_single) ? `${Math.round(e.tokens_per_second || e.tokens_per_second_single)} tok/s` : "", `並列 ${e.busy}/${e.slots}`, e.ctx_total ? `文脈 ${Math.round((e.timed_by_controldeck ? e.ctx_active ?? e.ctx_used : e.ctx_used) / 1024)}k/${Math.round(e.ctx_total / 1024)}k` : ""].filter(Boolean).join("　") }));
-  const others = board.lanes.filter((l) => !l.machine.here || !local.length).flatMap((l) => l.machine.models.map((x) => ({ key: `${l.machine.id}:${x.id}`, id: x.id, slot: l.slot, at: many ? l.machine.name : "",
-    right: [x.tps ? `${Math.round(x.tps)} tok/s` : "", l.machine.slots.total ? `並列 ${l.machine.slots.busy}/${l.machine.slots.total}` : ""].filter(Boolean).join("　") })));
-  const rows = [...here, ...others];
+  const rows = aiRows(board, rt);
   const account = cloud?.account && cloud.account.supported ? cloud.account : null;
   const last = rt?.last_local;
   const lostAi = useHomeSummary(selectHealth).data?.errors.includes("runtimes") ?? false;
@@ -50,28 +57,40 @@ function AiCell({ board, stale }: { board: Board; stale: string[] }) {
 /** 読めなかった区画: その場所だけに出す（全体は止めない） */
 const Lost = ({ title, testId }: { title: string; testId: string }) => <div className="hb-cell" data-testid={testId} data-lost="1"><div className="hb-cap"><span>{title}</span></div><ul className="hb-rows"><li className="quiet"><span>読めませんでした</span></li></ul></div>;
 
-function AppsCell({ stale }: { stale: string[] }) {
+/** 常駐アプリと Add-on の様子（帯と、スマホの 1 画面の下の行が同じ数え方を使う）。
+ *  動いていると言えるのは、動いているアプリ（不調を除く）と healthy の Add-on だけ。設定待ち・不調・切は分けて数える。 */
+export function useAppsState() {
   const apps = useHomeSummary(selectApps).data;
   const addons = useHomeSummary(selectAddons).data;
+  const lost = useHomeSummary(selectHealth).data?.errors.some((e) => e === "apps" || e === "addons") ?? false;
+  if (!apps && !addons) return { known: false as const, lost };
   const failedApps = (apps?.items ?? []).filter((a) => a.status === "FAILED");
   const badAddons = (addons?.items ?? []).filter((a) => ADDON_BAD(a.state));
-  // 動いていると言えるのは、動いているアプリ（不調を除く）と healthy の Add-on だけ。設定待ち・不調・切は分けて数える
   const list = addons?.items ?? [];
   const setup = list.filter((a) => a.state === "setup_required").length, off = list.filter((a) => a.state === "installed_disabled").length;
   const weak = list.filter((a) => a.state === "degraded").length + ((apps as { degraded?: number } | undefined)?.degraded ?? 0);
   const ok = Math.max(0, (apps?.running ?? 0) - ((apps as { degraded?: number } | undefined)?.degraded ?? 0)) + list.filter((a) => a.state === "healthy" || a.state === "enabling").length;
   const others = [setup ? `設定待ち ${setup}` : "", weak ? `不調 ${weak}` : "", off ? `切 ${off}` : ""].filter(Boolean).join("・");
   const bad = [...failedApps.map((a) => ({ key: `a${a.id}`, name: a.name, to: `/logs?app=${a.id}&stream=stderr` })), ...badAddons.map((a) => ({ key: `d${a.id}`, name: a.name, to: "/addons" }))];
-  const lost = useHomeSummary(selectHealth).data?.errors.some((e) => e === "apps" || e === "addons");
-  if (!apps && !addons) return lost ? <Lost title="常駐と Add-on" testId="home-apps" /> : null;
+  const text = ok === 0 ? "動いている物はありません" : bad.length ? `ほか ${ok} 個は動いています` : others ? `${ok} 個が動いています` : "すべて動いています";
+  const counts = [apps ? `アプリ ${apps.running}` : "", addons?.items.length ? `Add-on ${addons.items.length}` : ""].filter(Boolean).join("・");
+  return { known: true as const, lost, ok, bad, others, text, counts };
+}
+/** 動いている数の点（落ちた物は形の違う赤い点） */
+export const Pips = ({ ok, bad }: { ok: number; bad: { key: string }[] }) => <span className="hb-pips" aria-hidden>{Array.from({ length: Math.min(ok, 12) }, (_, i) => <i key={i} />)}{bad.map((b) => <i key={b.key} className="bad" />)}</span>;
+
+function AppsCell({ stale }: { stale: string[] }) {
+  const a = useAppsState();
+  if (!a.known) return a.lost ? <Lost title="常駐と Add-on" testId="home-apps" /> : null;
+  const { bad } = a;
   return (
     <div className="hb-cell" data-testid="home-apps">
       <div className="hb-cap"><span>常駐と Add-on<Old on={stale.includes("apps") || stale.includes("addons")} /></span><span><Link to="/apps">アプリ ›</Link></span></div>
       <ul className="hb-rows">
         {bad.slice(0, 2).map((b, i) => <li key={b.key} className="bad" data-testid="home-app-failed"><span>{b.name} が止まりました{i === 1 && bad.length > 2 ? `　ほか ${bad.length - 2}` : ""}</span><Link className="r" to={b.to}>開く ›</Link></li>)}
-        <li><span><span className="hb-pips" aria-hidden>{Array.from({ length: Math.min(ok, 12) }, (_, i) => <i key={i} />)}{bad.map((b) => <i key={b.key} className="bad" />)}</span>{ok === 0 ? "動いている物はありません" : bad.length ? `ほか ${ok} 個は動いています` : others ? `${ok} 個が動いています` : "すべて動いています"}</span></li>
-        {others && <li className="quiet" data-testid="home-apps-others"><span>{others}</span></li>}
-        <li className="quiet"><span>{[apps ? `アプリ ${apps.running}` : "", addons?.items.length ? `Add-on ${addons.items.length}` : ""].filter(Boolean).join("・")}</span></li>
+        <li><span><Pips ok={a.ok} bad={bad} />{a.text}</span></li>
+        {a.others && <li className="quiet" data-testid="home-apps-others"><span>{a.others}</span></li>}
+        <li className="quiet"><span>{a.counts}</span></li>
       </ul>
     </div>
   );

@@ -32,10 +32,11 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${shotDir}/accept-${name}.png`, fullPage: true });
 }
 
-const AITASK_FACES = ["早見表", "入り切り", "チャットと記憶", "調査", "資料", "開発", "AI チーム"];
-const MODEL_FACES = ["この機械", "別の機械", "仕事の配り方", "外部の GPU", "クラウドの AI", "モデルの共有"];
+const AITASK_FACES = ["入り切り", "チャットと記憶", "調査", "資料", "開発", "AI チーム"];
+const MODEL_FACES = ["この機械", "外部の GPU", "クラウドの AI", "モデルの共有"];
+const DETAIL_FACES = ["早見表", "仕事の配り方", "別の機械"];      // まかせ方 › くわしく（2027-01-02 に移した。URL は同じ）
 
-test("Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）", async ({ page, context }) => {
+test("Settings: 12 のカテゴリと面で並び、面には案内でなく部品がある（1280px）", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, false);
@@ -46,23 +47,30 @@ test("Settings: 11 のカテゴリと面で並び、面には案内でなく部�
   // PC（1100px〜）は先頭に入口の盤「今の様子」が付く。分類の並びはそのあと
   const names = (await nav.getByRole("link").allInnerTexts()).map((n) => n.trim()).filter((n) => n !== "今の様子");
   expect(names).toEqual(SETTINGS_CATEGORIES.map((c) => c.label));
-  expect(names).toEqual(["アカウント", "表示と操作", "時計", "AI の使い方", "AI を動かす場所", "鍵・守り・費用", "ニュースと Noesis",
+  expect(names).toEqual(["アカウント", "表示と操作", "時計", "まかせ方", "AI の使い方", "AI を動かす場所", "鍵・守り・費用", "ニュースと Noesis",
     "静かさと電力", "予定と通知", "機能と拡張", "更新と管理"]);
 
   const models = page.getByRole("navigation", { name: "AI を動かす場所" });
   await expect(models.getByRole("link")).toHaveText(MODEL_FACES);
   await expect(page.getByTestId("models-guide").getByRole("link", { name: /検索に使うモデル/ })).toHaveAttribute("href", "/models?tab=embed");
   await expect(page.getByTestId("llm-common")).toBeVisible();
-  await models.getByRole("link", { name: "別の機械" }).click();
+  // まかせ方: ふだんは面の札を並べず、くわしくの面は下の一覧から。くわしくの面どうしは札で替わる
+  await nav.getByRole("link", { name: "まかせ方" }).click();
+  await expect(page.getByTestId("prefs")).toBeVisible();
+  await expect(page.locator("[data-settings-faces]")).toHaveCount(0);
+  await page.getByTestId("prefs-details").getByRole("link", { name: /別の機械/ }).click();
+  const detail = page.getByRole("navigation", { name: "まかせ方" });
+  await expect(detail.getByRole("link")).toHaveText(DETAIL_FACES);
   await expect(page.getByTestId("inference-nodes")).toBeVisible();
   await expect(page.getByTestId("machine-ledger")).toBeVisible();
+  await nav.getByRole("link", { name: "AI を動かす場所" }).click();
   await models.getByRole("link", { name: "クラウドの AI" }).click();
   await expect(page.getByRole("list", { name: "プロバイダ" })).toBeVisible();
 
   await nav.getByRole("link", { name: "AI の使い方" }).click();
   const usage = page.getByRole("navigation", { name: "AI の使い方" });
   await expect(usage.getByRole("link")).toHaveText(AITASK_FACES);
-  await expect(usage.locator("[aria-current='page']")).toHaveText("早見表");      // 最初の面は早見表（中身は settings-ai-map の spec が見る）
+  await expect(usage.locator("[aria-current='page']")).toHaveText("入り切り");
   await usage.getByRole("link", { name: "入り切り" }).click();
   await expect(page.getByTestId("ai-tasks")).toBeVisible();
   await usage.getByRole("link", { name: "チャットと記憶" }).click();
@@ -85,8 +93,8 @@ test("Settings: 11 のカテゴリと面で並び、面には案内でなく部�
 const OLD_URLS: [string, string, string | null][] = [
   ["account", "アカウント", null], ["companion", "時計", null], ["appearance", "表示と操作", null], ["experience", "表示と操作", null],
   ["news", "ニュースと Noesis", null], ["news?tab=display", "ニュースと Noesis", null],
-  ["ai-map", "AI の使い方", "早見表"], ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI を動かす場所", "仕事の配り方"],
-  ["models", "AI を動かす場所", "この機械"], ["compute", "AI を動かす場所", "この機械"], ["nodes", "AI を動かす場所", "別の機械"],
+  ["ai-map", "まかせ方", "早見表"], ["prefs", "まかせ方", null], ["aitasks", "AI の使い方", "入り切り"], ["placement", "まかせ方", "仕事の配り方"],
+  ["models", "AI を動かす場所", "この機械"], ["compute", "AI を動かす場所", "この機械"], ["nodes", "まかせ方", "別の機械"],
   ["modelshare", "AI を動かす場所", "モデルの共有"], ["runpod", "AI を動かす場所", "外部の GPU"], ["cloud", "AI を動かす場所", "クラウドの AI"],
   ["frontier", "AI を動かす場所", "クラウドの AI"], ["keys", "鍵・守り・費用", "API キー"],
   ["usage", "AI の使い方", "チャットと記憶"], ["assistant", "AI の使い方", "チャットと記憶"], ["memory", "AI の使い方", "チャットと記憶"], ["chat", "AI の使い方", "チャットと記憶"],
@@ -184,7 +192,8 @@ const NEEDS: Record<string, string[]> = {
   "settings.manage": [
     "AI の早見表（どの作業が、どのモデル・どの機械で動くか）",
     "場所ごとに、頼っている作業を見る（推論 PC を止めると何が止まるか）",
-    "確かめる AI の設定（鍵が無い・寝ている機械だけの指定・切）",
+    "確かめる AI の設定（鍵が無い・休んでいる機械だけの指定・切）",
+    "自分で決めた物（前に決めた指定を見る・おまかせに戻す）",
     "受け取った物の置き場（ほかの機械で作った成果物・外付けの SSD・自動で消す日数）",
     "外付けディスクへの毎日のバックアップ",
     "開ける名前",
@@ -241,6 +250,8 @@ const NEEDS: Record<string, string[]> = {
     "拡張機能"
   ],
   "settings.manage | workflows.run": [
+    "休んでいる機械を起こすか（自動で起こす・聞いてから・起こさない）",
+    "家の外の AI を使うか（使わない・聞いてから・上限まで自動）",
     "役割とモデル・子エージェント",
     "開発ワークフロー（箱・自動レビュー・道具）",
     "接続先（LLM endpoint）",
@@ -352,7 +363,7 @@ test("Settings: 検索は項目に当たり、前の名前でも探せて、結�
   await search.fill("推論の機械");
   const node = results.locator("[data-search-hit]", { hasText: "別の機械を登録する" });
   await expect(node).toContainText("前の名前: 推論の機械");
-  await expect(node.locator("[data-search-where]")).toHaveText("AI とニュース › AI を動かす場所 › 別の機械");
+  await expect(node.locator("[data-search-where]")).toHaveText("AI とニュース › まかせ方 › くわしく › 別の機械");
   // 全角・半角・大文字小文字は区別しない。語は空白で区切って全部に当てる
   await search.fill("ｒｕｎｐｏｄ 上限");
   await expect(results.locator("[data-search-hit]").first()).toContainText("RunPod の 1 日の上限・自動停止");

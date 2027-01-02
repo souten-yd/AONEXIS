@@ -26,6 +26,9 @@ from tests.test_commander_team_t3b import _clean_settings_and_models  # noqa: F4
 from tests.test_commander_team_t3c import call, get_team, mk_leader_team
 
 
+def ANYONE(_owner): return True                    # 見せてよい人の決まり（security/deps.py の sight）は tests/test_owned_shells_and_teams.py が見る
+
+
 @pytest.fixture(autouse=True)
 def _exe(monkeypatch):
     from app.commander import accounts
@@ -131,9 +134,9 @@ def test_project_lab_output_file_only_from_listing(tmp_path, monkeypatch):
     (tmp_path / "secret").write_text("s")
     monkeypatch.setattr(teams, "list_teams", lambda: [{"id": "t9", "workdir": str(work)}])
     monkeypatch.setattr(teams, "outputs_dir", lambda tid: root)
-    assert team_view.output_file(work, "t/a.png") == root / "t" / "a.png"
+    assert team_view.output_file(work, "t/a.png", ANYONE) == root / "t" / "a.png"
     for bad in ("../secret", "/etc/passwd", "t", "t/nope"):
         with pytest.raises(KeyError):
-            team_view.output_file(work, bad)
+            team_view.output_file(work, bad, ANYONE)
     with pytest.raises(KeyError):
-        team_view.output_file(tmp_path, "t/a.png")
+        team_view.output_file(tmp_path, "t/a.png", ANYONE)

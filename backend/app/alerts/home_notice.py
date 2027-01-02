@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.config import data_dir
 from app.database import get_db
 from app.models import AlertEvent, ManagedApplication, User
-from app.security.deps import get_current_user, user_permissions
+from app.security.deps import get_current_user, sight, user_permissions
 
 router = APIRouter(tags=["alerts"])
 logger = logging.getLogger("control_deck.alerts.home_notice")
@@ -138,6 +138,10 @@ def _collect(db: Session, user: User | None, can, app_states: list[dict] | None 
                 items.extend({"key": f"{key}:{row['id']}", "level": "attention", "title": f"{_short(row['name'], 60)} が、この機械を{what}と頼んでいます",
                               "message": "両方の画面の番号を見くらべて、許可するかを決めてください", "to": "/settings/nodes", "at": _ts(row["created_at"])}
                              for row in permits.rows() if row["state"] == "pending")
+            # 端末を別の許可に分ける前から使わせている機械。続けるか外すかを選ぶと消える
+            items.extend({"key": f"lend-shell:{row['id']}", "level": "attention", "title": f"{_short(row['name'], 60)} は、この機械の端末も使えます",
+                          "message": "端末は、別に選べるようになりました。続けるか、外すかを選んでください", "to": "/settings/nodes", "at": _ts(row["approved_at"])}
+                         for row in lending._borrowers() if row["carried"])  # noqa: SLF001
         except Exception:  # noqa: BLE001
             logger.debug("ほかの機械からの頼みを読めません", exc_info=True)
         # 5) 試験の失敗（この変更で新しく落ちた・期限切れの隔離・3 日動かない失敗）。台帳を読むだけ（15 秒の使い回し）。
@@ -186,7 +190,9 @@ def build(db: Session, user: User, can) -> dict:
 
 
 def finalize(user: User, items: list[dict]) -> dict:
-    """集めた一覧から、本人が閉じたものを外して並べる（`/home-notices` とホームの要約が同じ並びになる共通の後段）。"""
+    """集めた一覧から、本人に見せてよくない物（owner のある行）と、本人が閉じたものを外して並べる（`/home-notices` とホームの要約が同じ並びになる共通の後段）。"""
+    sees = sight(user)
+    items = [{key: value for key, value in i.items() if key != "owner"} for i in items if "owner" not in i or sees(i["owner"])]
     alive = {i["key"] for i in items}
     with _lock:
         everything = _read_all()

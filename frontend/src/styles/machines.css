@@ -13,3 +13,10 @@
 /* 要素に data-m-slot="1".. を付けると、その中で --m がその機械の色になる */
 [data-m-slot="1"] { --m: var(--m-1); } [data-m-slot="2"] { --m: var(--m-2); } [data-m-slot="3"] { --m: var(--m-3); }
 [data-m-slot="4"] { --m: var(--m-4); } [data-m-slot="5"] { --m: var(--m-5); } [data-m-slot="6"] { --m: var(--m-6); }
+
+/* 様子の形（features/machines/MachineParts.tsx の MoodDot）。動くのは「起こしている」の脈だけ。 */
+.mood-dot { vertical-align: -1px; }
+.mood-pulse { transform-origin: 6px 6px; animation: mood-pulse 1.6s ease-in-out infinite; }
+@keyframes mood-pulse { 50% { opacity: .3; transform: scale(.62); } }
+:root[data-motion="reduce"] .mood-pulse { animation: none; }
+@media (prefers-reduced-motion: reduce) { .mood-pulse { animation: none; } }

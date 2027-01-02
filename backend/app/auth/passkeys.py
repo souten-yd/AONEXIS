@@ -106,15 +106,14 @@ def register_options(body: PasskeyRegistration, request: Request, response: Resp
     origin, rp_id = _origin(request)
     key = _check_credential_limit("passkey.register", request, user, db,
                                  window_seconds=_PASSWORD_WINDOW_SECONDS)
-    valid = verify_password(user.password_hash, body.password)
+    valid, refused = verify_password(user.password_hash, body.password), ""
     if valid and user.totp_enabled:
-        secret = totp.get_secret(user)
-        valid = bool(body.totp_code and ((secret and totp.verify_code(secret, body.totp_code))
-                     or totp.consume_recovery_code(user, body.totp_code)))
+        refused = totp.refusal(user, body.totp_code or "")
+        valid = not refused
     if not valid:
         failed_attempts.record(key)
         audit.record(db, "passkey.register", user=user, result="failure", request=request)
-        raise HTTPException(400, "パスワードまたは認証コードが正しくありません")
+        raise HTTPException(400, refused if refused == totp.USED else "パスワードまたは認証コードが正しくありません")
     existing = list(db.scalars(select(Passkey).where(Passkey.user_id == user.id)))
     if len(existing) >= 10:
         raise HTTPException(409, "登録上限です。不要なパスキーを削除してください")

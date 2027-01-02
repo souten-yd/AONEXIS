@@ -974,7 +974,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     fields: [
       { key: "cwd", label: "作業ディレクトリ", type: "text", placeholder: "/home/user/app", hint: "git のフォルダ（許可ルート配下のみ）。中身の写しで動くので、元のファイルは変わりません" },
       { key: "commands", label: "コマンド（1 行に 1 つ）", type: "textarea", placeholder: "python -m pytest -q tests/unit\npython -m pytest -q tests/api", hint: "複数の行は並べて動きます。前の行が作ったファイルは見えません。パイプ・&& は使えません" },
-      { key: "machine", label: "動かす機械", type: "machine", hint: "「設定に従う」は、設定 › 仕事の配り方 の「頼まれたコマンド」の選び方です" },
+      { key: "machine", label: "動かす機械", type: "machine", hint: "「設定に従う」は、設定 › まかせ方 › くわしく › 仕事の配り方 の「頼まれたコマンド」の選び方です" },
       { key: "spread", label: "何台で動かすか", type: "select", options: [{ value: "", label: "設定に従う" }, { value: "one", label: "1 台で" }, { value: "many", label: "使える機械へ並べて" }] },
       { key: "timeout", label: "1 つの最長の時間（秒）", type: "number", placeholder: "900" },
       { key: "stop_on_failure", label: "落ちたら、ここで失敗にする", type: "checkbox", hint: "無効なら先へ進みます。{{ID.ok}} で分けられます" },

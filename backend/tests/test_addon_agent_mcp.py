@@ -212,7 +212,7 @@ def test_runtime_config_projects_mcp_only_with_user_authority(monkeypatch, tmp_p
     monkeypatch.setattr(provider, "_integration_dir", lambda: tmp_path)
     issued = []
 
-    def issue_token(user_id, correlation, *, project_id=None):
+    def issue_token(user_id, correlation, *, project_id=None, lent=()):
         issued.append((user_id, correlation, project_id))
         return "signed-user-token"
 

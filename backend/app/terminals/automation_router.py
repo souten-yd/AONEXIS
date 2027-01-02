@@ -21,12 +21,25 @@ from app.schemas.terminal_automation import (
     SnippetUpdate,
 )
 from app.security.crypto import encrypt_text
-from app.security.deps import require_permission
+from app.security.deps import require_permission, sight
 from app.terminals import automation, automation_systemd
+from app.terminals.manager import manager
 
 router = APIRouter(prefix="/terminal-automation", tags=["terminal-automation"])
 use_terminal = require_permission("terminal.use")
 manage_automation = require_permission("settings.manage")
+
+
+def _need_target(body: ComposeRequest, user: User) -> None:
+    """ほかの人の端末へは送れない。無いときと同じ答えにする。"""
+    if body.mode != "terminal" or not body.target_session_id or (sees := sight(user))(0):
+        return
+    try:
+        if sees(manager.session_owner(body.target_session_id)):
+            return
+    except KeyError:
+        pass
+    raise HTTPException(status_code=404, detail="対象のTerminalが見つかりません")
 
 
 def _validate_execution_policy(body: ComposeRequest) -> None:
@@ -133,6 +146,7 @@ def delete_snippet(
 def preview_compose(
     body: ComposeRequest, user: User = Depends(use_terminal), db: Session = Depends(get_db),
 ):
+    _need_target(body, user)
     return automation.preview(db, body)
 
 
@@ -142,6 +156,7 @@ def start_run(
     user: User = Depends(use_terminal), db: Session = Depends(get_db),
 ):
     _validate_execution_policy(body)
+    _need_target(body, user)
     run = automation.create_run(db, body, user)
     audit.record(
         db, "terminal.automation_start", user=user, request=request,
@@ -159,9 +174,10 @@ def list_runs(
     limit: int = Query(30, ge=1, le=100),
     user: User = Depends(use_terminal), db: Session = Depends(get_db),
 ):
-    rows = db.execute(select(TerminalCommandRun).order_by(
-        TerminalCommandRun.id.desc(),
-    ).limit(limit)).scalars()
+    query = select(TerminalCommandRun).order_by(TerminalCommandRun.id.desc()).limit(limit)
+    if not sight(user)(0):
+        query = query.where(TerminalCommandRun.created_by == user.id)
+    rows = db.execute(query).scalars()
     return {"runs": [automation.run_dict(row) for row in rows]}
 
 
@@ -170,7 +186,7 @@ def run_output(
     run_id: int, user: User = Depends(use_terminal), db: Session = Depends(get_db),
 ):
     row = db.get(TerminalCommandRun, run_id)
-    if row is None:
+    if row is None or not sight(user)(row.created_by):
         raise HTTPException(status_code=404, detail="Runが見つかりません")
     if not row.output_path:
         return {"output": "", "available": False}
@@ -192,8 +208,10 @@ def list_schedules(
     rows = db.execute(select(TerminalAutomationSchedule).order_by(
         TerminalAutomationSchedule.enabled.desc(), TerminalAutomationSchedule.next_run_at,
     )).scalars()
-    result = []
+    result, sees = [], sight(user)
     for row in rows:
+        if not sees(row.created_by):
+            continue
         item = automation.schedule_dict(row)
         item["parameters"] = automation.schedule_parameters(row)
         result.append(item)
@@ -297,6 +315,8 @@ def run_schedule_now(
 ):
     row = db.get(TerminalAutomationSchedule, schedule_id)
     if row is None:
+        raise HTTPException(status_code=404, detail="Scheduleが見つかりません")
+    if not sight(user)(row.created_by):
         raise HTTPException(status_code=404, detail="Scheduleが見つかりません")
     run = automation.create_run(db, automation.schedule_compose(row), user, schedule_id=row.id)
     audit.record(

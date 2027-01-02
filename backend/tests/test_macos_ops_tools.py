@@ -301,7 +301,7 @@ def test_every_line_of_the_web_log_has_a_time_where_there_is_no_journal(monkeypa
     from app import server
 
     monkeypatch.setattr(server, "platform_host", SimpleNamespace(has_systemd=True))
-    assert server.log_config() == LOGGING_CONFIG
+    assert server.log_config()["formatters"] == LOGGING_CONFIG["formatters"]          # 鍵を消す filter は両方の OS に付く（test_log_keys）
     monkeypatch.setattr(server, "platform_host", SimpleNamespace(has_systemd=False))
     formatter = logging.config.DictConfigurator(server.log_config()).configure_formatter(server.log_config()["formatters"]["access"])
     record = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("127.0.0.1:1", "GET", "/x", "1.1", 200), None)

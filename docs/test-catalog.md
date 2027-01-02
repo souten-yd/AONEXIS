@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 629 ファイル、8001 テスト（目的の未記入 7 ファイル）
-- E2E: 273 spec、840 テスト
+- backend: 634 ファイル、8060 テスト（目的の未記入 7 ファイル）
+- E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
 
@@ -336,6 +336,7 @@
 - `test_nothing_is_lent_before_the_administrator_compares_the_number`
 - `test_a_wrong_or_missing_secret_is_refused_everywhere`
 - `test_pending_requests_are_few_and_short_lived`
+- `test_one_key_holds_only_one_waiting_request` — 1 つの鍵が名前を変えて何度頼んでも、待ちは 1 件。ほかの機械の頼みは届き、ほかの鍵の待ちを消すこともできない。
 - `test_the_same_machine_connecting_again_replaces_its_old_permission`
 - `test_only_lent_addons_can_be_seen_and_used`
 - `test_the_page_needs_the_administrator`
@@ -890,6 +891,7 @@
 - `test_land_refuses_when_nothing_to_land` — 取り込める結果が無いチームは、確認があっても既存の land が 409 で断る。
 - `test_tools_are_listed_and_mutations_are_audited`
 - `test_close_stops_running_worker_and_leader_runs` — 目的: チームを閉じるとき、走っている担い手・リーダーの実行を止めてから閉じる（画面もアシスタントの道具も同じ処理）。
+- `test_a_team_on_another_machine_asks_before_running_checks_too` — ほかの機械のチームでも、確認のコマンドは見せてから動かす。確認を省けるのは司令塔の鍵だけ。
 
 ### backend/tests/test_assistant_planner.py
 
@@ -1224,6 +1226,24 @@
 - `test_after_run_refuses_secret_like_values`
 - `test_swarm_finish_run_transitions`
 - `test_runner_hooks_are_empty_for_readonly_or_no_tools`
+
+### backend/tests/test_body_limit.py
+
+目的: 送られて来る本文の大きさの上限と、422 の答え。 目的: ログインしていない人の大きな本文で、メモリと置き場が埋まらない。添付・Files・LLM の長い文脈・写し・Add-on への中継は、今までどおり通る。 評価: 長さを名乗る物は 1 バイトも読まずに、名乗らない物は上限を超えた所で 413。大きい物を受ける口は、口の側の上限より先に断られない。 本体の口を全部並べ、ファイルを受ける口・本文をそのまま読む口が、表か「小さい」の一覧にある。中身が自由な JSON は、作る口（取り込み）と保存する口の 上限がそろう。広い上限は、ログインか鍵らしい物が付いた要求だけ。422 の答えに、送った値が無い。 対象: file:backend/app/security/body_limit.py, file:backend/app/main.py, api:POST /workflows, api:POST /hooks/{token}, config:security.max_body_mb 根拠: 2027-01-02 の守りの見直し
+
+- `test_a_large_body_is_refused_before_it_is_read`
+- `test_ordinary_bodies_pass_and_a_disconnect_is_left_alone`
+- `test_the_inside_sees_a_cut_and_a_started_answer_is_not_rewritten` — 上限を超えたとき、中は「途中で切れた」と見て後始末をする。もう返し始めた答えに、413 を重ねない。
+- `test_the_limit_can_be_changed_and_turned_off`
+- `test_the_places_that_take_large_things_are_wide_enough`
+- `test_every_place_that_takes_files_or_raw_bodies_is_known` — 口を足した人が、大きい物を受けることを表へ書き忘れない。
+- `test_what_can_be_saved_can_be_brought_back` — 保存の口で受けた大きさの物を、書き出して取り込めないと、控えにならない。中身が自由な JSON の口を全部数え、同じ物の「作る」と「保存」の上限をくらべる。
+- `test_a_large_workflow_is_saved_and_brought_back` — 3 MB のワークフローを保存し、書き出した物を取り込める。
+- `test_the_wide_limit_needs_something_that_looks_like_a_key` — ログインも鍵も無い要求は、広い口でも、ふだんの 2 MB で断る。切れたログインの人に「大きすぎる」と言わないよう、答えは 401。
+- `test_a_call_from_inside_the_same_process_keeps_the_wide_limit` — 借り手の頼みを中の口へ渡すとき（addons/desk.py）は、Cookie も鍵の見出しも付いていない。
+- `test_every_wide_place_is_opened_by_something_the_limit_can_see` — 広い口の守り（ログイン・枠・鍵）が、どれも _has_key に見える物か。別の鍵の付け方の口を足した人に、気付いてもらう。
+- `test_a_refusal_from_a_registered_app_says_how_to_widen_it`
+- `test_the_422_answer_does_not_hold_what_was_sent`
 
 ### backend/tests/test_book_detail_progress.py
 
@@ -2721,6 +2741,36 @@
 - `test_a_change_that_breaks_half_way_is_written_as_a_failure` — 中が書いた後に失敗した変更も、だれの物かが残る。答えの途中で失敗したときも、成功とは書かない。
 - `test_sockets_asked_for_at_once_do_not_pass_the_limit` — 数えてから載せるまでの間に、ほかの頼みが入らない。断った物は、端末を開いた記録に残さない。
 
+### backend/tests/test_desk_marks.py
+
+目的: 端末を許していない機械が使った会話・作業場の AI に、この機械の上で直接動く道具を渡さない（docs/one-desk.md の「許可」）。 目的: AI の道具は許した管理者の権限で動くので、端末を許していない相手の会話では、道具の権限を 1 か所で減らし、どの引き継ぎでも落とさない。 評価: 本物の HTTP の口で借り手が会話・作業場を触り、発行された鍵で道具の一覧と呼び出しの両方を叩く。許しを外した直後・許し直した後・取り消した後・つなぎ直した後も見る。 引き継ぎ（鍵の更新・持ち主の返事の途中・作業場の中継・チームの担い手・仕事の番号・分岐）は、1 つずつ同じ検査に通す。 対象: file:backend/app/addons/desk_marks.py, file:backend/app/addons/agent_mcp.py, file:backend/app/integrations/opencode/chat_server.py, feature:one-desk 根拠: 2027-01-02 の改修の段 S1 の、別のチームの点検。
+
+- `test_the_tools_follow_the_permission_of_who_asked` — 画面だけの相手の会話に、強い道具は出ない。許しを変えると、同じ鍵のまますぐ変わる。持ち主の会話は変わらない。
+- `test_reading_and_renaming_leave_no_mark`
+- `test_the_mark_survives_every_handover`
+- `test_a_forked_conversation_keeps_the_mark_through_the_real_entry`
+- `test_linking_again_hands_the_marks_to_the_new_permission` — 同じ機械がつなぎ直すと、許しの行の id が変わる。前に使っていた会話は、新しい許しで決まる。
+- `test_a_lent_conversation_gets_its_own_server_and_key` — 借り手が触った会話は、サーバーも道具の鍵も、持ち主の会話と別。持ち主のサーバーに印が付いたら、空いた時に作り直す。
+- `test_the_key_written_for_the_server_names_the_borrower`
+- `test_a_lent_conversation_cannot_ask_for_a_team`
+- `test_marks_of_a_removed_workspace_do_not_reach_the_next_one`
+- `test_a_broken_store_restricts_instead_of_opening` — 印の控えが壊れたら、だれが触ったか分からない。新しく出す鍵も、端末を許していない機械がある間は制限する（書き直しても解けない）。
+- `test_deleting_the_conversation_does_not_free_a_team_started_from_it`
+
+### backend/tests/test_desk_shell.py
+
+目的: ほかの機械に許す物のうち、端末だけを別に選べる（docs/one-desk.md の「許可」）。 目的: 画面の許可（desk）だけの相手に、この機械の端末は 1 つも開かないこと。前から許してある相手は、人が選ぶまで前のまま（黙って広げない・黙って切らない）で、版を戻しても広がらないこと。 評価: 通す道の表の全部の行を、許しの 4 通り（無し・desk だけ・desk と端末・取り消した後）× OpenCode を箱で動かすか の 2 通りで、本物の HTTP の口から叩く。端末を作る関数を呼ぶ所の数を固定し、増えたら落ちる。 記録は、前の版のコードそのもの（タグがある所では git show で取り出した物、無ければ同じ読み方の写し）にも読ませる。 対象: file:backend/app/addons/desk.py, file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py, file:backend/app/addons/desk_started.py, file:backend/app/addons/at.py, file:backend/app/cli.py, feature:one-desk 根拠: 2027-01-02 の改修の段 S1（ほかの機械に許す物から、端末を分ける）。利用者は、司令塔の画面から推論 PC の端末とプロジェクトを毎日使っている。
+
+- `test_every_row_opens_only_with_its_permission` — 表の全部の行 × 許し × OpenCode を箱で動かすか。箱を使わない機械では、OpenCode の会話の行も端末の許可が要る。
+- `test_a_row_without_its_kind_stops_the_start` — 要る許可を書き忘れた行は、黙って通さず、読み込みで落ちる。
+- `test_every_way_to_make_a_terminal_needs_the_terminal_permission`
+- `test_an_earlier_permission_stays_as_it_was_until_someone_chooses` — 更新しただけでは、記録も使える物も変わらない。画面が印を出し、更新の前から開いていた画面で保存しても、そのまま。
+- `test_the_version_before_opens_nothing_it_was_not_given` — 版を戻しても広がらない。前の版が書き直した後に、また新しい版へ上げても広がらない。
+- `test_taking_the_terminal_away_leaves_everything_else` — 相手が開いた端末と、開いている流れは止まる。持ち主の端末・流れているファイル・送っている途中の本文は止まらない。外す前に、止まる数を言う。
+- `test_what_was_started_with_the_terminal_permission_ends_with_it` — 箱を使わない機械で相手が送った会話は、端末の許可で始まっているので、外すと止まる。箱の中の会話は続く。
+- `test_the_terminal_is_off_unless_chosen`
+- `test_the_command_that_shows_a_number_leaves_the_terminal_off` — 画面の無い機械の命令でも、端末は書いたときだけ許す。切のときは、何が使えないかを言う。
+
 ### backend/tests/test_dev_check.py
 
 目的: 開発の関門 `./deck.sh dev-check`（app.maintenance.dev_check）の各検査。 目的: 検査ごとに「見つけるべきものを見つけ、問題の無い差分は通す」ことを確かめる（判定は文字列・辞書だけで決まる関数なので git・pytest・npm を呼ばずに確かめられる）。最後に、小さな git リポジトリで差分の収集と終了の判定を通しで確かめる。 根拠: 開発の作業場 1 段目（2026-11-21）。箱の OpenCode（ローカル LLM・GLM）が Opus の監査に頼らず開発するために、Opus の監査で 見つかった機械的な問題（目録の説明の消失・依存や venv の取得・状態記録の未更新・作者の不定）を、完了の前に自分で検出させる。 秘密や shell=True の見本は、この検査自身に引っかからないよう実行時に組み立てる。
@@ -2853,6 +2903,7 @@
 - `test_suggested_title_without_conversation_uses_workspace_name`
 - `test_check_runs_the_trusted_gate_code_not_the_boxs_copy` — U21: 本体の作業場の関門は、箱のコピーの dev_check ではなく、ホストの main から取り出した版（読み取り専用）で動く。
 - `test_trusted_gate_code_is_extracted_from_host_main` — 取り出すのはホストの本体の origin/main の backend/app だけ。同じ版は作り直さず、古い版は 3 つまで。
+- `test_the_source_project_cannot_run_a_program_on_the_host` — 目的: 作業場の元（CodeDEV のプロジェクト）の中の設定・フックが、作る時と取り込む時のホストの git で動かないこと。
 
 ### backend/tests/test_dev_workspace_devices.py
 
@@ -3532,6 +3583,7 @@
 - `test_secrets_are_denied_for_read_and_write`
 - `test_data_key_store_is_denied`
 - `test_systemd_units_and_shell_rc_are_write_only_denied`
+- `test_what_the_next_terminal_reads_cannot_be_written` — 次に端末か CLI を開いたときに動く物。画面（Files）だけを許した相手が、ここを通って端末と同じ事をできない。
 - `test_deny_is_checked_after_normalization`
 - `test_ordinary_files_still_work`
 - `test_the_python_in_use_cannot_be_written` — 本体を動かしている Python（仮想環境と、その元）は、どこに置いてあっても書けない（2026-12-23 の再評価）。
@@ -4807,6 +4859,7 @@
 - `test_the_power_of_a_connected_machine_can_be_asked_for` — 代理が無くても、電源を任せてくれた相手には頼める。断りは相手の理由のまま、相手の名前で出す。再起動は頼めない。
 - `test_the_abilities_follow_the_other_machine` — 相手の機械で OS の許可を足したら、つなぎ直さずに使えるようになる。
 - `test_without_the_permission_the_power_is_not_offered`
+- `test_a_machine_that_changed_its_mind_about_sleeping_is_said_so` — 目的: 眠る頼みを受けた機械が、使い始めたのでやめたと知らせてきたら、次の健康確認でその 1 文を出す。「動いたまま」と出すのを 3 分待たず、眠った回数にも数えない。
 - `test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not` — 自動で眠らせる: 使われている間は理由を出して待ち、空いて決めた時間がたったら頼む。任されていない機械・外の機械は見張らない。
 
 ### backend/tests/test_link_offer.py
@@ -4833,6 +4886,7 @@
 - `test_the_key_stops_when_the_administrator_is_gone`
 - `test_this_machine_itself_is_refused`
 - `test_the_machine_sleeps_only_when_lent_allowed_and_unused`
+- `test_a_machine_taken_into_use_after_it_said_yes_does_not_sleep` — 目的: 眠る頼みを受けてから実際に眠るまでの間に仕事が届いたら、眠らずに、その頼みをやめたと知らせる。失敗とは数えない。
 - `test_a_copy_for_checking_never_touches_the_power` — この Mac で並べて動かす検証用の本体（CONTROL_DECK_ISOLATED=1）は、頼まれても機械を止めない。
 - `test_the_values_needed_to_wake_it_are_handed_over` — 有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は、起こせない理由と一緒に渡す。
 - `test_linux_reports_its_ports_and_what_logind_allows`
@@ -5184,6 +5238,14 @@
 - `test_two_hosts_are_not_local` — 目的: Host が 2 つある要求で、都合のよい方だけを見ない。
 - `test_relay_headers_spelled_with_other_marks_are_seen` — 目的: 下線で書いた中継の header も見る（下線とハイフンを同じ名前として渡す中継がある）。
 - `test_the_client_header_given_twice_is_not_local`
+
+### backend/tests/test_log_keys.py
+
+目的: アクセスログに、URL に入る鍵を残さない。 目的: 道そのものが鍵の口（Webhook・下見・画面の配信）の鍵が、ログのファイルや journal に残らない。鍵の入る口を足した人が、消す所を足し忘れない。 評価: 組み上がった本体のルートから鍵の入る道を全部数え、本番と同じ書き方のログに鍵の字が出ない。ふつうの道・番号・状態は読めるまま残る。 対象: file:backend/app/security/log_keys.py, file:backend/app/server.py, api:POST /hooks/{token} 根拠: 2027-01-02 の守りの見直し
+
+- `test_every_route_with_a_key_in_its_path_is_covered` — 本体のルートから数える。守りが「道に入る鍵」だけの口は、鍵の所の名前も token などにする（名前で数えるため）。
+- `test_ordinary_lines_stay_readable`
+- `test_the_real_log_lines_do_not_hold_the_keys` — 本番と同じ書き方（server.log_config）の uvicorn を別のプロセスで起こし、HTTP と WebSocket の行を読む。
 
 ### backend/tests/test_logs_redaction.py
 
@@ -7159,6 +7221,20 @@
 - `test_nothing_is_changed_from_here`
 - `test_one_installed_here_can_still_be_repaired`
 - `test_an_unregistered_one_still_offers_install`
+
+### backend/tests/test_owned_shells_and_teams.py
+
+目的: 端末・コンソール・自動実行・AI チームは、作った本人と管理者だけのもの。 目的: 端末を使える利用者が 2 人以上いるとき、ほかの人の端末とチームを見たり、つないだり、消したりできない。管理者は今までどおり全部を扱える。 評価: operator には、管理者の物と持ち主の記録が無い物が「無い」と見える（一覧に無い・404・WebSocket は 4404）。自分の物は作って・つないで・消せる。 管理者は、自分の物・operator の物・記録の無い物を全部扱える。道に {team_id} のある口は、全部が同じ守りを通る。 対象: file:backend/app/security/deps.py, file:backend/app/terminals/router.py, file:backend/app/commander/router.py, file:backend/app/terminals/automation_router.py, feature:terminal 根拠: 2027-01-02 の守りの見直し
+
+- `test_terminals_belong_to_the_one_who_opened_them`
+- `test_the_owner_is_written_on_the_session_itself` — 本体を起動し直しても分かるように、tmux の側に残る（別の TerminalManager が読む）。
+- `test_consoles_belong_to_the_one_who_opened_them`
+- `test_teams_belong_to_the_one_who_made_them`
+- `test_every_entry_with_a_team_in_its_path_is_guarded` — 口を足した人が守りを忘れない: 道に {team_id} のある /commander の口を本体から数え、全部へ operator で当てる。
+- `test_waiting_teams_are_told_only_to_their_people` — ナビの印・ホームの要対応・Project Lab も、同じ決まり。
+- `test_automation_runs_and_schedules_belong_to_their_people`
+- `test_pasted_pictures_are_listed_only_to_the_one_who_sent_them`
+- `test_the_rule_itself`
 
 ### backend/tests/test_parallel_slots.py
 
@@ -10034,6 +10110,7 @@
 - `test_strata_rejects_unknown_family_and_port`
 - `test_strata_update_refuses_to_stop_active_model`
 - `test_strata_uninstall_only_managed_cli_and_engine`
+- `test_update_failure_names_the_engine_that_failed` — 目的: Strata の更新が一部だけ通らなかった時に、本当に失敗した所を見せる。
 
 ### backend/tests/test_strata_provenance.py
 
@@ -10376,10 +10453,16 @@
 
 ### backend/tests/test_totp.py
 
-目的: 目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。 対象: feature:auth-access, file:backend/app/auth
+目的: 目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。6 桁の番号は、受ける口がどこでも 1 回だけ通り、 起動し直した後も 2 度目は通らない。時計の前後 1 つ分のずれ・時計が戻った機械・登録し直した鍵では、今までどおり通る。 覚えのファイルが壊れていても書けなくても、正しい番号の人を締め出さない。 対象: feature:auth-access, file:backend/app/auth, file:backend/app/auth/totp.py 根拠: 2027-01-02 の守りの見直し（番号は 1 回限り。RFC 6238 の 5.2）
 
 - `test_totp_full_lifecycle`
 - `test_totp_secret_is_encrypted`
+- `test_a_code_works_only_once_even_after_a_restart` — 1 度通った番号は、起動し直しても、別の口でも通らない。次の番号は通る。断る文は「もう使った」と分かる。
+- `test_clock_drift_is_still_allowed` — 前後 1 つ分のずれは通り、2 つ分は通らない（前と同じ幅）。
+- `test_nobody_is_locked_out_by_a_wrong_clock_or_a_new_secret` — 機械の時計が先の時刻から戻っても、二要素を登録し直しても、正しい番号は通る。
+- `test_the_same_code_at_the_same_moment_opens_one_session` — 同時に来ても、通るのは 1 つ。
+- `test_a_broken_memory_is_written_again` — 覚えのファイルの形が壊れていても、正しい番号は通り、正しい形で書き直される。2 度目は断る。ほかの人の覚えは残す。
+- `test_nobody_is_locked_out_when_the_memory_cannot_be_written` — 書けない所では、警告を残して通す。起動し直すまでは、同じ番号の 2 度目も、前の番号も断る。
 
 ### backend/tests/test_totp_policy.py
 
@@ -10916,6 +10999,7 @@
 - `test_work_that_talks_to_the_outside_is_not_done_twice` — 目的: 外へ通信する仕事（network が none でない）が動き出した後で機械が止まったら、自動ではやり直さず、理由を返して人に任せること。
 - `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
 - `test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do` — 目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こしてよいかは wake.judge に聞き、だめなら起こさず、理由を返すこと。
+- `test_work_taken_just_before_the_machine_was_rested_goes_on_after_waking_it` — 目的: この AONEXIS が自動で休ませた機械が、仕事を受けたまま眠ったら、つなぎ直しの上限（3 分）まで待たずに起こし、同じ仕事の続きを待つ（2 度は動かさない）。
 - `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
 - `test_protected_work_never_goes_out_for_parts` — 目的: 守る資料の仕事では、この機械で動かす分も部品の配布元へ通信しないこと。支度を前に作ってある機械があれば、そこで動くこと。
 - `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
@@ -11164,7 +11248,7 @@
 
 ### frontend/e2e/access-management.spec.ts
 
-目的: 目的: 設定の「ユーザーとロール」で、カスタム役割の作成と利用者の管理が画面から行え、モバイルでもデスクトップで も崩れない。 評価: 役割を作り、利用者を作成・更新して一覧に反映される。横にはみ出さない（モバイル・デスクトップ幅）。 対象: feature:auth-access, file:frontend/e2e/access-management.spec.ts
+目的: 目的: 設定の「ユーザーとロール」で、カスタム役割の作成と利用者の管理が画面から行え、モバイルでもデスクトップで も崩れない。端末の権限が管理者と同じ力であることが、選ぶ所の言葉で分かる。 評価: 役割を作り、利用者を作成・更新して一覧に反映される。横にはみ出さない（モバイル・デスクトップ幅）。 対象: feature:auth-access, file:frontend/e2e/access-management.spec.ts
 
 - creates a custom role and manages a user at mobile and desktop widths
 
@@ -11180,7 +11264,7 @@
 目的: 目的: ほかの機械で動いている（借りている）Add-on の画面が、手元のログインだけで、手元の枠の中にそのまま出ること。 出せない間（寝ている・許可が無い・版が違う・管理者でない）は、理由と次の一手が 1 枚で出て、開いただけでは機械を起こさず、つながったらひとりでに画面へ替わること。 画面の中から選ぶファイルは、手元の物（選ぶと相手へ渡す）と相手の物（機械の名前つき）のどちらも選べ、仕事とプロジェクトは動かしている機械の物を見ること。 ゲーム中は「つながりません」ではなくそう出し、不通の間に断りの答えへ替わった枠は、戻ったときに読み直すこと。届いた知らせは、開き直しても 1 回だけ出すこと。 貸す側で増えた権限は、手元の管理者が設定で承認するまで渡らないこと。 評価: API と枠の中身を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 390px で横にはみ出さない。 CONTROL_DECK_E2E_REAL_SCREEN（lend-test/screen.py hold が書く控え）があれば、本物の 2 台（手元と貸す側）と見本の Add-on で、同じ操作を差し替え無しで確かめる。 対象: route:/x/:addonId/:viewId, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/features/addons/EmbeddedAddonView.tsx, file:frontend/src/pages/AddonHost.tsx, file:frontend/src/api/addonBorrow.ts, file:frontend/src/api/machine.ts 根拠: 2027-01-01 利用者「推論 PC で実行するアドオンは、推論 PC にログイン操作をさせることなくシームレスに操作できるようにして」。約束は docs/one-desk.md「借りた Add-on の画面」 */
 
 - つながっていれば、手元の枠に画面が出て、手元と相手のファイルを選べる
-- 寝ている機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる
+- 応答の無い機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる
 - 出せない理由（許可が無い・版が違う・管理者でない）を、それぞれの文で出す
 - ゲーム中はそう出し、戻ったら断りのままの枠を読み直す。届いた知らせは、開き直しても 1 回だけ
 - 貸す側で増えた権限は、手元で承認するまで使えず、設定の承認で渡る
@@ -11927,10 +12011,10 @@
 
 ### frontend/e2e/home-board.spec.ts
 
-目的: 目的: ホームの盤（docs/design-home-three-machines.md）が、機械と作業の枝分かれを 1 画面で見せ、決まりを守ること。 - 忙しい（3 台・4 つに枝分かれ・質問待ち 1 件）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ × 1440×900・390×844・320×568 × 暗い・明るい: 横のはみ出し 0・PC はスクロールなし・機械と行と見出しが出る・押す所は 44px（スマホ）。 - エキスパートの切: 細かい計器（GPU とモデル・システム・動いているもの・次の一手）は出ない。入: 出る。機械を押すと、その場で開く。 - 要対応が 2 件以上なら、見出しのボタンで一覧が開く。1 件なら、ボタンがその行き先へ。 - machines・work の区画が無い本体（古い版）でも、この機械 1 台の盤で崩れない。 - 動き: 進行中は光と脈が動き、控えめ・画面が隠れた時は止まる。静かな時は動く物が無い。 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。 写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
+目的: 目的: ホームの盤（docs/design-home-three-machines.md）が、機械と作業の枝分かれを 1 画面で見せ、決まりを守ること。 - 忙しい（3 台・4 つに枝分かれ・質問待ち 1 件）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ × 1440×900・390×844・320×568 × 暗い・明るい: 横のはみ出し 0・PC はスクロールなし・機械と行と見出しが出る・押す所は 44px（スマホ）。 - エキスパートの切: 細かい計器（GPU とモデル・システム・動いているもの・次の一手）は出ない。入: 出る。機械を押すと、その場で開く。 - 要対応が 2 件以上なら、見出しのボタンで一覧が開く。1 件なら、ボタンがその行き先へ。 - machines・work の区画が無い本体（古い版）でも、この機械 1 台の盤で崩れない。 - スマホ（幅 639px まで）は 1 画面の形（Dense.tsx。枝の絵は無く、行は入るだけ出して残りは「ほか n」、機械はシートで開く）。細かい確認は home-dense-mobile.spec.ts。 - 動き: 進行中は光と脈が動き、控えめ・画面が隠れた時は止まる。静かな時は動く物が無い。 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。 写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
 
 - 盤: ${state} ${w}x${h} ${scheme}
-- 盤: 機械を押すとその場で開き、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる
+- 盤: 機械を押すと開き（スマホはシート）、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる
 - 盤: エキスパートでは細かい計器が下に出る（1440 と 390・横のはみ出し 0）
 - 盤: 要対応が 2 件以上なら見出しから一覧が開き、1 件ならボタンがその行き先へ
 - 盤: machines・work の区画が無い本体でも、この機械 1 台の盤になる（仕事は jobs から）・落ちたアプリは帯に出る
@@ -11955,6 +12039,18 @@
 - 静かな形: 1024 幅で 4 台でも名前と値が重ならない。1 台だけの時は役を言わない。線は流さない
 - 盤: 「ほか n」は失敗を隠さない。隠れる時は「ほか n（失敗 m）」
 - 盤: 新しい値が 45 秒届かなければ「新しい様子を読めていません」（返らない応答・オフラインでも）。1 台だけの時の線も流さない
+
+### frontend/e2e/home-dense-mobile.spec.ts
+
+目的: 目的: スマホのホーム（幅 639px まで。features/home/board/Dense.tsx）が、スクロールせずに必要な物を全部見せること。 2027-01-02 利用者「モバイルのホーム画面は高集積化しても良いので、必要な情報はスクロールせずに見れるようにしてみて」。 評価: - ふだん・忙しい（作業 12 件・3 台・長い名前）・静か（推論 PC は休み）・異常あり × iPhone の Safari 相当（390×664・375×640・430×740）と ホーム画面に足した形（393×852・上 59px と下 34px の safe-area）× 明るい・暗い: スクロールの要る高さ 0・横のはみ出し 0。 待っている事・機械 3 台・作業・始める入口・常駐とニュースの全部が、見えている範囲に入る。 - 読める: 文字は 11px から・押す所は高さ 44px から・数字が途中で切れない・作業の名前と右の様子が重ならない。 - あふれた作業は捨てず「ほか n」に畳む（出ている行 + n = 全部）。押すと全部出て、もう一度で畳む。質問待ちと失敗は先に残す。 - 静かな時に空の枠を並べない（作業の欄を出さず、機械を横長に・余りはニュースの見出し）。寝ている機械はその場で起こせる。 - 機械を押すとシートで詳しい値（温度・メモリ・モデル・早見表への入口）。 - 320×568 では、横にはみ出さず、何も捨てない（少しのスクロールはよい）。PC（1440）と タブレット（768）の形は変えない。 - 動きを控える設定では、繰り返しの動きが無い（ニュースの流れる 1 行は、止めて省略表示）。 対象: frontend/src/features/home/board/Dense.tsx・dense.css、NewHome.tsx の切り替え、model.ts の pickRows。 根拠: docs/design-home-three-machines.md「3. 置き方」、AGENTS.md「UI ルール」。要約は作り物（support/home-dense-mock.ts。名前は全部が架空）。 写真: frontend/.shots-dir に置き場を書くと、390×664 の 4 つ（after-<様子>.png と暗い色の -dark）を 3 倍の画素で撮る（コミットしない）。
+
+- 1 画面: ${state} ${size.w}x${size.h}${size.pwa ?
+- 1 画面: 「ほか n」を押すと全部の作業が出て、もう一度で畳む。一覧で見る は要対応の一覧を開く
+- 1 画面: 機械を押すとシートで詳しい値が開く（温度・メモリ・モデル・早見表）。寝ている機械は起こせる
+- 1 画面: 320×568 でも横にはみ出さず、何も捨てない（4 つの様子）
+- 1 画面: 機械が 4 台・5 台でも板を 2 列に折り返して崩れない（名前・様子・値 1 本。細かい値はシート）
+- 1 画面: PC（1440）とタブレット（768）の形は変えない・エキスパートでは細かい計器が下に続く
+- 1 画面: 動きを控える設定では繰り返しの動きが無く、流れる 1 行は止めて省略表示。動かす設定でも 1 画面のまま
 
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
@@ -12559,6 +12655,14 @@
 - OpenCode のページ: 作る場所に相手を選ぶと、相手に作り、そのまま相手の会話が開く
 - 使える機械が手元だけのときは、作る場所も AI の選択も出ない
 
+### frontend/e2e/one-desk-shell.spec.ts
+
+目的: 目的: ほかの機械に許す物のうち、端末だけを別に選べる。前から許してある機械は、人が選ぶまで前のまま使え、続けるか外すかを 1 回で選べる。 端末を許されていない側の画面は、聞く前に理由を出し、押しても動かないボタンを出さない。 評価: 許しの口と 2 台を模擬し、送った中身・出る文・頼みが出ないことを見る。幅 320・390・1280・1440 の写真を残し、横にはみ出さない。 対象: file:frontend/src/features/settings/AddonLendingSettings.tsx, file:frontend/src/pages/Terminal.tsx, file:frontend/src/features/workflows/RunCommandSheet.tsx, file:frontend/src/features/commander/FarConsoles.tsx 根拠: 2027-01-02 の改修の段 S1。利用者は司令塔の画面から推論 PC の端末を毎日使っているので、更新だけで使えなくならないこと。約束は docs/one-desk.md。 */
+
+- 前からの許し（${width}px）: 続けるか外すかを選べ、外す前に何が止まるかを言う
+- つなぐ（${width}px）: 端末は切で見せ、切だと何が出来ないかを言う
+- 端末を許されていない機械（${width}px）: 端末・実行・コンソールは、聞く前に理由を出す
+
 ### frontend/e2e/one-desk.spec.ts
 
 目的: 目的: ほかの機械（相手）のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使える。 別の機械へ切り替えた直後の削除・保存・送信は、必ずその機械へ行き、もう一方には 1 つも届かない。 評価: 2 台とも同じ道・同じ名前の中身で模擬し（support/desk.ts）、変える頼みがどちらへ届いたかを全部数える。混ざれば落ちる。 対象: file:frontend/src/api/machine.ts, file:frontend/src/features/machines/machines.ts, file:frontend/src/pages/Files.tsx, file:frontend/src/pages/ProjectLab.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/pages/Terminal.tsx 根拠: 2026-12-28 利用者「推論 PC で開発し、1 台のように見えるように」。約束は docs/one-desk.md。 */
@@ -12655,6 +12759,19 @@
 
 - persistent login survives restored browser context (${width}px)
 - signing in returns to the screen that was asked for
+
+### frontend/e2e/placement-prefs.spec.ts
+
+目的: 目的: 「何台あっても 1 台として使う」の段 2 の画面。設定 ›「まかせ方」で、ふだん決める設定が 2 つ（休んでいる機械・家の外の AI）だけになり、 まだ選んでいない人には休んでいる機械の決め方を 1 回だけ聞き、断られた選択は前のままで訳と直す所が出ること。前に決めた指定は 「自分で決めた物」に並んで 1 押しでおまかせに戻せ、前からある細かい面（早見表・仕事の配り方・別の機械）は「くわしく」から前と同じ URL で開けること。 機械の様子は、どの画面でも 1 つの言葉の表（休んでいます／応答がありません／届きません／起こしています）で言い、「寝ています」「眠っている」が残らないこと。 「聞いてから」の断り（needs_ask）を受けた頼みは、その場の 1 つの部品で答えられ、答えた後に同じ頼みが送り直されること。 評価: API（/placement/prefs・/placement/pins・/placement/asks・/placement・/inference-nodes）を作り物の記録に差し替えて実画面で見る。 PC の 1440px とスマートフォンの 390px で横にはみ出さず、押す所は 44px 以上。明るい・暗い見た目の写真を一時の置き場に残す。 対象: route:/settings/prefs, file:frontend/src/features/placement/PrefsSettings.tsx, file:frontend/src/features/placement/Pins.tsx, file:frontend/src/features/placement/AskDock.tsx, file:frontend/src/features/placement/asks.ts, file:frontend/src/features/machines/MachineParts.tsx, file:frontend/src/features/machines/mood.ts, file:frontend/src/features/settings/registry.ts, file:frontend/src/api/client.ts 根拠: 2027-01-02 利用者「設定を最低限にして、複数の PC を 1 台のように意識せず使えるリッチな UI/UX。モバイルと PC それぞれに最適化」。設計は docs/design-one-computer.md の 3 節・8 節・9 の段 2 */
+
+- まかせ方: 決めるのは 2 つ。初めは休んでいる機械を 1 回聞き、断りは前のままで訳が出る（${width}px）
+- くわしく: 前の細かい面は消さずに移り、前の URL でそのまま開く（${width}px）
+- まかせ方: 家の外の AI の鍵が無ければ、その行を出さない。管理の権限が無い人には、見えるだけ
+- 様子の言葉は 1 つの表から: 休ませた記録がある時だけ「休んでいます」。寝ています・眠っている が残らない
+- 聞く形: needs_ask を受けた頼みは、その場の 1 つの部品で答え、同じ頼みを送り直す（${width}px）
+- 聞く形: 失敗の文だけが返る頼み（コマンド・チーム・Add-on・流れの途中）の問いは、一覧から同じ部品に出る
+- 聞く形: 自分では答えられない問い（管理者だけが答えられる物）は、だれに頼むかを 1 文で出し、進めていないと伝える
+- 聞く形: スマホの 1 画面のホームでも、問いは下の端に収まり、はみ出さない（${width}×${height}）
 
 ### frontend/e2e/positioned-figure.spec.ts
 
@@ -12812,7 +12929,7 @@
 - 早見表の確かめる ${s.w} ${s.theme}: 困りごとのある行だけを上に詰めて、開いて出す
 - 早見表 機械が 1 台だけ ${s.w} ${s.theme}: 場所の札も盤も出さない
 - 早見表の行を開いて、変える面へ ${s.w} ${s.theme}
-- 早見表の置き場: AI の使い方の最初の面・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す
+- 早見表の置き場: まかせ方のくわしく・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す
 - 早見表 本物の応答 ${s.w} ${s.theme}: 使い捨ての AONEXIS の今の設定で、表が出て崩れない
 - 早見表 1440 でメニューをたたむと「細かい値」の列が出る・下へ送っても表の見出しは上に残る
 - 早見表: 切の行は札だけ・盤の番号は出す分だけで 1 から・つながらない機械は塗らない
@@ -12980,7 +13097,7 @@
 
 目的: Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。 目的: - 左の一覧が 11 カテゴリで並び、AI の使い方（早見表／入り切り／チャットと記憶／調査／資料／開発／AI チーム）と AI を動かす場所（この機械／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。 - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。 - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 1280px・390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を 整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
 
-- Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）
+- Settings: 12 のカテゴリと面で並び、面には案内でなく部品がある（1280px）
 - Settings: 前の URL が全部、正しい面に着く
 - Settings: 目録の全項目が、実在する面と枠を指す
 - Settings: 検索に出る項目の権限は、組み替えの前から緩めていない
@@ -13203,6 +13320,8 @@
 目的: 目的: - 携帯幅で、左から右へのフリックでメニューが開き、右から左で閉じる。設定 → 操作性で切ると働かない。 縦のスクロール・横にスクロールできる所（設定のカテゴリの並び）で始めた指では開かない。 - 題名を押すと本文の先頭へ戻る。 - ホームのグラフ: 受け取りが途切れたら（画面を閉じていた間）、サーバーの履歴を読み直して埋める。 v0.98 の後: 真ん中からゆっくり引いても指に付いて開く。左右の端の指は iPhone の「戻る」「進む」にさせない。 根拠: 2026-11-20 利用者「左から右へフリックでメニューを出し、右から左で閉じたい。オンオフは設定で」 v0.98 の後「Claude は真ん中から右へ引いても出る。いまは左端からだと戻る、右端からだと進むになる」 「ブラウザを閉じてまた開くと、閉じていた間のグラフが更新されない」。
 
 - flick opens and closes the menu, and can be turned off
+- the menu follows the finger and settles without a jump
+- the menu keeps following when the touched element disappears
 - tapping the title scrolls back to the top
 - home graph reloads server history after the stream was interrupted
 
@@ -13363,8 +13482,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 902・試験 8841・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 411）
-- 対象が消えた試験（統廃合の候補）: 472 件
+- 試験ファイル 910・試験 8920・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 486 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13456,6 +13575,8 @@
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/board/cli_events.py。根拠: 2026-12-28 の評価。回が 0 へ戻り、前と同じ uid を送り箱が捨てていた（書いたと返すのに、出来事が無い）。`（ファイルが無い）
   - `backend/tests/test_board_cli_events.py`: `file:backend/app/terminals/manager.py。根拠: 2026-12-28 の評価。`（ファイルが無い）
   - `backend/tests/test_board_delivery.py`: `file:backend/app/board/outbox.py。根拠: 2026-12-28 の評価（t1 が待ち・m1 が死んだ手紙になった）。`（ファイルが無い）
+  - `backend/tests/test_body_limit.py`: `api:POST /workflows`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_body_limit.py`: `api:POST /hooks/{token}, config:security.max_body_mb`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_box_limits.py`: `file:backend/app/maintenance/sandbox.py file:backend/app/integrations/opencode/provider.py file:backend/app/commander/lean_check.py`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: OpenCode・担い手の箱に上限が無く、1 つの試験の暴走で機械ごと止まりえた（2026-12-28 の調べ）。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.work_gb・over_limit_note。根拠: 配る仕事の 4 GB を開発の箱へそのまま使うと、大きいビルドが理由も分からずに止まる。`（ファイルが無い）
@@ -13522,12 +13643,17 @@
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_link_back.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_link_join.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_link_join.py`: `file:backend/app/models_mgmt/node_ops.py（_still_up・power）`（ファイルが無い）
+  - `backend/tests/test_link_join.py`: `file:backend/app/models_mgmt/nodes.py（parse_status）。根拠: 2027-01-02 の通しの試し。`（ファイルが無い）
   - `backend/tests/test_link_offer.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_link_offer.py`: `file:backend/app/power/lent.py（run・stayed）`（ファイルが無い）
+  - `backend/tests/test_link_offer.py`: `file:backend/app/models_mgmt/node_status.py（taken）`（ファイルが無い）
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llama_runtime.py`: `POST・PUT /models/llama/instances の RuntimeError。`（ファイルが無い）
   - `backend/tests/test_llama_runtime.py`: `llama.start_instance の起動直後の見張り。`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_log_keys.py`: `api:POST /hooks/{token}`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `mac_tool の podman run。根拠: Python は代理の環境変数が 1 つも無いと OS の設定を読みに行く。箱の中でその返事が来ず、試験 1 組が止まり続けた（2027-01-02）。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
@@ -13778,6 +13904,7 @@
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
   - `backend/tests/test_strata_mac.py`: `models_mgmt/strata_catalog.needs_update・strata_live。根拠: 上流 0.2.45〜0.2.48 のリリースノート（2027-01-01）。`（ファイルが無い）
+  - `backend/tests/test_strata_optional.py`: `app/models_mgmt/strata.py の _update_failure`（ファイルが無い）
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
   - `backend/tests/test_team_bundle.py`: `team_bundle.snapshot（index の写しの更新時刻）。根拠: 2027-01-02 test_work_run の「2 回目は差分だけを送る」が、1 度だけ「何も送らない」で落ちた。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `chat_persist._team_draft_turn・team_machines.overview。根拠: 調整役の追加の依頼（2026-12-28）。`（ファイルが無い）
@@ -13804,6 +13931,8 @@
   - `backend/tests/test_work_run.py`: `file:backend/app/work/remote.py（Borrowed.run・stop）。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `file:backend/app/work/run.py（_again）。根拠: 設計 4.2「外へ通信する設定の仕事は、同じ事が 2 度起きうるので、やり直さず人に聞く」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `file:backend/app/addons/remote.py（Link.patiently・_resting）`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `file:backend/app/models_mgmt/node_ops.py（rests_by_us）`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_here・UNABLE。根拠: 約束の「守る資料が入ったプロジェクトは…部品の配布元へも通信しない」。`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
@@ -13818,12 +13947,16 @@
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/home-dense-mobile.spec.ts`: `frontend/src/features/home/board/Dense.tsx・dense.css`（ファイルが無い）
+  - `frontend/e2e/home-dense-mobile.spec.ts`: `NewHome.tsx の切り替え`（ファイルが無い）
+  - `frontend/e2e/home-dense-mobile.spec.ts`: `model.ts の pickRows。`（ファイルが無い）
   - `frontend/e2e/lux-desktop.spec.ts`: `feature:home`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/one-desk-make.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/one-desk-make.spec.ts`: `route:/opencode-v2`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/placement-prefs.spec.ts`: `route:/settings/prefs`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ai-map.spec.ts`: `file:frontend/src/features/settings/SettingsOverview.tsx 撮影は test-results/ai-map/*.png。`（ファイルが無い）
   - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
@@ -13843,13 +13976,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 39 |
+| `addons` | 39 | 42 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 8 | 68 |
-| `auth-access` | 15 | 81 |
+| `assistant` | 8 | 69 |
+| `auth-access` | 15 | 84 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
@@ -13864,22 +13997,22 @@
 | `memory` | 0 | 2 |
 | `models` | 25 | 163 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 58 |
-| `one-desk` | 8 | 0 |
-| `opencode` | 5 | 40 |
+| `nexarch` | 8 | 60 |
+| `one-desk` | 10 | 0 |
+| `opencode` | 5 | 41 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
-| `project-lab` | 7 | 28 |
+| `project-lab` | 7 | 29 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 136 |
-| `settings` | 2 | 28 |
-| `shell` | 5 | 2 |
+| `self-update` | 7 | 137 |
+| `settings` | 2 | 29 |
+| `shell` | 5 | 3 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `standby` | 7 | 5 |
 | `system` | 6 | 15 |
-| `terminal` | 11 | 10 |
+| `terminal` | 12 | 11 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 97 |
 

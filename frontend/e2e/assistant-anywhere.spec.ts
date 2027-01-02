@@ -71,7 +71,7 @@ for (const width of [320, 390, 1280]) {
         now: { machines: ["local"], why: "この機械で動いています" }, choices: [{ machine: "local", ok: true, reason: "" }] };
       const puts: Record<string, unknown>[] = [];
       await page.route("**/api/v1/placement", (r) => r.fulfill({ json: { machines, kinds: [kind] } }));
-      await page.route("**/api/v1/placement/*", (r) => { kind.setting = r.request().postDataJSON(); puts.push(kind.setting); return r.fulfill({ json: { machines, kinds: [kind] } }); });
+      await page.route("**/api/v1/placement/*", (r) => { if (r.request().method() !== "PUT") return r.fallback(); kind.setting = r.request().postDataJSON(); puts.push(kind.setting); return r.fulfill({ json: { machines, kinds: [kind] } }); });
       await page.route("**/api/v1/models/usage-placement**", (r) => r.fulfill({ json: { usages: [], nodes: [], ledger: [], conditions: [], lasts: ["auto", "local", "wait", "refuse"] } }));
       await page.goto("/settings/placement");
       const llm = page.locator('[data-placement-kind="llm"]');
