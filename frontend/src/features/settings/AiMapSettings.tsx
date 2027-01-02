@@ -45,12 +45,20 @@ const isOff = (r: AiMapRow) => r.enabled === false;
 const flat = (rows: AiMapRow[]): AiMapRow[] => rows.flatMap((r) => (r.rows ? [r, ...flat(r.rows)] : [r]));
 
 /** その行の、場所ごとの役。 */
-function cellsOf(r: AiMapRow): Map<string, CellKind> {
+/** 盤と一覧に出す次の候補。いま動く所と同じ場所・同じ場所の 2 つ目は出さず、出す分だけで 1 から振る（本当の順は開いた行で）。 */
+function nextOf(r: AiMapRow): { f: AiMapRow["fallback"][number]; n: number }[] {
+  const seen = new Set<string>(r.now?.place && !isOff(r) ? [r.now.place] : []);
+  const out: { f: AiMapRow["fallback"][number]; n: number }[] = [];
+  for (const f of r.fallback) { if (f.place && !seen.has(f.place)) { seen.add(f.place); out.push({ f, n: out.length + 1 }); } }
+  return out;
+}
+type Down = (place: string) => boolean;
+function cellsOf(r: AiMapRow, down: Down): Map<string, CellKind> {
   const out = new Map<string, CellKind>();
-  r.fallback.forEach((f, i) => { if (f.place) out.set(f.place, i + 1); });
+  nextOf(r).forEach(({ f, n }) => out.set(f.place, n));
   // 指定した所と違う所で動く時・困りごとがある時だけ、指定を破線で出す（頼むまで決まらないだけの行には出さない）
   if (r.chosen?.place && r.chosen.place !== r.now?.place && (r.now?.place || r.warn || isOff(r))) out.set(r.chosen.place, "held");
-  if (r.now?.place && !isOff(r)) out.set(r.now.place, r.warn && !r.now.model ? "held" : "now");      // 困りごとで動かせない所は、塗らない
+  if (r.now?.place && !isOff(r)) out.set(r.now.place, (r.warn && !r.now.model) || down(r.now.place) ? "held" : "now");      // 困りごとで動かせない所・つながらない機械は、塗らない
   return out;
 }
 
@@ -93,6 +101,7 @@ function AiMap({ data }: { data: AiMapView }) {
   const labels = useMemo(() => new Map(all.map((r) => [r.id, r.label])), [all]);
   const sel = byId.has(params.get("place") ?? "") ? params.get("place")! : null;
   const check = params.get("view") === "check";
+  const down: Down = (id) => { const p = byId.get(id); return p?.type === "machine" && p.state !== "ready"; };
   const board = places.length > 1;      // 場所が 1 つだけなら、札も盤も出さない
   const set = (next: { place?: string | null; view?: "check" | null }) => setParams((prev) => {
     const p = new URLSearchParams(prev);
@@ -107,22 +116,24 @@ function AiMap({ data }: { data: AiMapView }) {
     if (isParent(r)) return r.rows!.some(shown) || (check && !!r.warn);
     if (hiddenByExpert(r)) return false;
     if (check) return !!r.warn;
-    if (sel) return cellsOf(r).has(sel);
+    if (sel) return cellsOf(r, down).has(sel);
     return true;
   };
   const leaves = all.filter((r) => !isParent(r));
   const warns = all.filter((r) => r.warn);
   const hidden = leaves.filter(hiddenByExpert);
-  const countOf = (id: string) => leaves.filter((r) => !hiddenByExpert(r) && cellsOf(r).has(id)).length;
+  const countOf = (id: string) => leaves.filter((r) => !hiddenByExpert(r) && cellsOf(r, down).has(id)).length;
   const toggle = (id: string) => setOpen((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next; });
 
-  const hit = sel ? leaves.filter((r) => !hiddenByExpert(r) && cellsOf(r).has(sel)) : [];
-  const kindCount = (test: (k: CellKind) => boolean) => hit.filter((r) => test(cellsOf(r).get(sel!)!)).length;
-  const solo = (r: AiMapRow) => { const c = cellsOf(r); return !!sel && c.size === 1 && c.has(sel); };
+  const hit = sel ? leaves.filter((r) => !hiddenByExpert(r) && cellsOf(r, down).has(sel)) : [];
+  const kindCount = (test: (k: CellKind) => boolean) => hit.filter((r) => test(cellsOf(r, down).get(sel!)!)).length;
+  const solo = (r: AiMapRow) => { const c = cellsOf(r, down); return !!sel && c.size === 1 && c.has(sel); };
   const parts: [string, number][] = sel ? ([["いま", kindCount((k) => k === "now")], ["指定", kindCount((k) => k === "held")], ["控え", kindCount((k) => typeof k === "number")], ["ここだけ", hit.filter(solo).length]] as [string, number][]).filter(([, n]) => n > 0) : [];
 
   const renderRow = (r: AiMapRow, child: boolean): ReactNode => {
-    const cells = cellsOf(r);
+    const cells = cellsOf(r, down);
+    const next = nextOf(r);
+    const away = !!r.now?.place && down(r.now.place);      // いまの行き先の機械につながらない
     const parent = isParent(r);
     const off = isOff(r);
     const dead = !off && !!r.warn && !r.now?.model;      // 困りごとがあって、動くモデルが無い
@@ -144,25 +155,25 @@ function AiMap({ data }: { data: AiMapView }) {
           <span className="am-mode">{mode}</span>
           <div className="am-now">
             {summary ? <span className="am-md" data-quiet>{mode}</span>
-              : off ? <span className="am-md" data-quiet>切</span>
+              : off ? (r.now?.model || r.now?.place ? <span className="am-md" data-quiet data-if>入れると {r.now.model ? short(r.now.model) : nowPlace?.name}{r.now.model && nowPlace ? `（${nowPlace.name}）` : ""}</span> : null)
               : dead ? <><span className="am-md" data-bad>動かせない</span><span className="am-pl"><span className="am-why" data-bad>{r.warn?.text ?? r.now?.reason ?? ""}</span></span></>
               : open_ ? <><span className="am-md" data-quiet={r.now?.model ? undefined : ""}>{r.now?.model ? short(r.now.model) : "頼むと決まる"}</span>{r.now?.reason && <span className="am-pl"><span className="am-why" data-note>{r.now.reason}</span></span>}</>
               : <>
                 <span className="am-md">{r.now!.model ? short(r.now!.model) : nowPlace?.name ?? ""}</span>
-                <span className="am-pl"><Glyph place={nowPlace} kind="now" />{r.now!.model && <span className="am-pn">{nowPlace?.name}</span>}
-                  {r.warn ? <span className="am-why" data-bad>{r.warn.text}</span> : !r.now!.model && r.now!.reason ? <span className="am-why" data-note>{r.now!.reason}</span> : moved && <span className="am-why">指定は{byId.get(r.chosen!.place!)?.name}</span>}</span>
+                <span className="am-pl"><Glyph place={nowPlace} kind={away ? "held" : "now"} />{r.now!.model && <span className="am-pn">{nowPlace?.name}</span>}
+                  {away ? <span className="am-why" data-note data-away>{r.now!.reason || STATE[nowPlace!.state]}</span> : r.warn ? <span className="am-why" data-bad>{r.warn.text}</span> : !r.now!.model && r.now!.reason ? <span className="am-why" data-note>{r.now!.reason}</span> : moved && <span className="am-why">指定は{byId.get(r.chosen!.place!)?.name}</span>}</span>
               </>}
           </div>
           <div className="am-next">
             {!off && !summary && <>
               {moved && <Glyph place={byId.get(r.chosen!.place!)} kind="held" />}
-              {r.fallback.map((f, i) => (f.place === r.now?.place ? null : <Glyph key={i} place={byId.get(f.place)} kind={i + 1} usable={f.usable !== false} />))}
+              {next.map(({ f, n }) => <Glyph key={n} place={byId.get(f.place)} kind={n} usable={f.usable !== false} />)}
             </>}
           </div>
           {board && <div className="am-mx" aria-hidden>
             {!summary && places.map((p) => {
               const k = cells.get(p.id);
-              const fb = typeof k === "number" ? r.fallback[k - 1] : undefined;
+              const fb = typeof k === "number" ? next[k - 1]?.f : undefined;
               return <span key={p.id} className="am-cell">{k !== undefined && <Glyph place={p} kind={k} usable={fb?.usable !== false} />}</span>;
             })}
             {!summary && idx.length > 1 && <span className="am-wire" style={{ "--a": Math.min(...idx), "--b": Math.max(...idx) } as CSSProperties} />}
@@ -257,7 +268,8 @@ function Panel({ row: r, byId }: { row: AiMapRow; byId: Map<string, PlaceLook> }
     hops.push({ k: "指定", kind: "held", place: p, model: r.chosen.model, note: off || !p || p.state === "ready" ? "" : STATE[p.state] + (p.state === "asleep" && p.can_wake ? "・起こせる" : ""), usable: true });
   }
   const dead = !!r.warn && !r.now?.model;      // 動かせない所は「いま」と言わない
-  if (r.now && (r.now.place || r.now.model || r.now.reason) && !off) hops.push({ k: dead ? "指定" : "いま", kind: dead ? "held" : "now", place: r.now.place ? byId.get(r.now.place) : undefined, model: r.now.model, note: r.now.reason, usable: true });
+  const away = !!r.now?.place && byId.get(r.now.place)?.type === "machine" && byId.get(r.now.place)?.state !== "ready";
+  if (r.now && (r.now.place || r.now.model || r.now.reason) && !off) hops.push({ k: dead || away ? "指定" : "いま", kind: dead || away ? "held" : "now", place: r.now.place ? byId.get(r.now.place) : undefined, model: r.now.model, note: r.now.reason || (away ? STATE[byId.get(r.now.place!)!.state] : ""), usable: true });
   r.fallback.forEach((f, i) => { if (f.place !== r.now?.place || (f.model ?? null) !== (r.now?.model ?? null)) hops.push({ k: `次 ${i + 1}`, kind: i + 1, place: byId.get(f.place), model: f.model, note: f.usable === false ? "いまは使えない" : f.usable === null ? "まだ確かめていない" : "", usable: f.usable !== false }); });
   const facts = [...r.details.map((d) => [d.label, d.value]), ...(r.now && !off && r.outside !== "never" ? [["外", OUTSIDE[r.outside] + (r.limit ? `・${limitText(r.limit)}` : "")]] : [])];
   return (

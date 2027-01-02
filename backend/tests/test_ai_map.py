@@ -341,3 +341,19 @@ def test_edit_targets_exist_in_the_settings_registry(world):
             name, value = re.fullmatch(r"(?:\[([\w-]+)=')?#?([\w:-]+)(?:'\])?", to["anchor"]).groups()
             made = {"data-usage-row": value in usage_placement.USAGE_IDS, "data-testid": value.removeprefix("ai-usage-") in usage_placement.USAGE_IDS and "`ai-usage-${u.id}`" in screens}
             assert f'"{value}"' in screens or made.get(name), to["anchor"]
+
+
+def test_rerank_on_a_machine_that_cannot_be_reached_says_what_happens_instead(world, monkeypatch):
+    """並べ替えを持つ機械が使えない間は、行き先はそのまま、理由に「検索の順のまま出します」（控えは無い。困りごとには数えない）。使えるようになれば理由は消える。"""
+    from app.models_mgmt import llama
+    from app.workflows import cpu_reranker
+
+    world.nodes_[0]["infer_models"] = {"rr": {"role": "reranker"}}
+    monkeypatch.setattr(cpu_reranker, "choose", lambda fast: "gpu")
+    monkeypatch.setattr(llama, "find_role_instance", lambda role: None)
+    monkeypatch.setattr(nodes, "is_hand", lambda node: True)
+    row = _rows()["rerank:chat"]
+    assert (row["now"]["place"], row["now"]["model"], row["warn"]) == ("infer", "rr", None)
+    assert row["now"]["reason"] == "推論機が使えない間は、検索の順のまま出します"
+    world.up("infer")
+    assert _rows()["rerank:chat"]["now"] == {"model": "rr", "place": "infer", "reason": ""}

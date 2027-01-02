@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7899 テスト（目的の未記入 7 ファイル）
-- E2E: 272 spec、815 テスト
+- backend: 625 ファイル、7900 テスト（目的の未記入 7 ファイル）
+- E2E: 272 spec、816 テスト
 
 ## backend（backend/tests）
 
@@ -646,6 +646,7 @@
 - `test_opencode_is_looked_up_once_per_table_and_never_kept` — OpenCode が入っているかは確かめるたびにプロセスが起きるので、1 回の表で 1 度だけ聞く。次の表では聞き直す（入れた・外した直後に古い様子を出さない）。
 - `test_no_secrets_and_only_admins` — 鍵・MAC・宛先・アカウントのフォルダの名前を返さない。アカウントは付けた呼び名、無ければ番号。設定の権限が無い人には返さない。
 - `test_edit_targets_exist_in_the_settings_registry` — 「変える」で開く面と名前が、設定の目次（registry.ts）にあり、送り先の枠が画面のどこかにある。
+- `test_rerank_on_a_machine_that_cannot_be_reached_says_what_happens_instead` — 並べ替えを持つ機械が使えない間は、行き先はそのまま、理由に「検索の順のまま出します」（控えは無い。困りごとには数えない）。使えるようになれば理由は消える。
 
 ### backend/tests/test_alerts.py
 
@@ -12665,6 +12666,7 @@
 - 早見表の置き場: AI の使い方の最初の面・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す
 - 早見表 本物の応答 ${s.w} ${s.theme}: 使い捨ての AONEXIS の今の設定で、表が出て崩れない
 - 早見表 1440 でメニューをたたむと「細かい値」の列が出る・下へ送っても表の見出しは上に残る
+- 早見表: 切の行は札だけ・盤の番号は出す分だけで 1 から・つながらない機械は塗らない
 
 ### frontend/e2e/settings-ai-tasks.spec.ts
 
@@ -13211,7 +13213,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 897・試験 8714・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 897・試験 8716・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 466 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

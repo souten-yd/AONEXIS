@@ -566,9 +566,14 @@ def _search(look: _Look) -> list[dict[str, Any]]:
         found = nodes.first_serving_role(role, hand_only=True)
         return (look.name(found[0]) or found[0], look.place_of(found[1])) if found else None
 
-    def found(role: str, said: str) -> tuple[dict[str, Any], dict[str, str] | None]:
+    def found(role: str, said: str, without: str = "") -> tuple[dict[str, Any], dict[str, str] | None]:
         mine = llama.find_role_instance(role)
         there = (look.name(mine["alias"]) or str(mine["alias"]), LOCAL_ID) if mine else serving(role)
+        away = look.machines.get(there[1]) if there else None
+        if away and away["state"] != "ready":
+            # その機械へ頼んで、つながらなければ控えは無い（rag._rerank_remote は None を返し、呼んだ側は検索の順のまま続ける）。
+            # 寝ている・ゲーム中は普段のことなので、困りごとには数えず、理由だけ書く
+            return {"model": there[0], "place": there[1], "reason": f"{away['name']}が使えない間は、{without}" if without else f"{away['name']}が使えません"}, None
         return ({"model": there[0], "place": there[1], "reason": ""}, None) if there else ({"model": None, "place": LOCAL_ID, "reason": said}, {"kind": "no_model", "text": said})
 
     to = edit("models")
@@ -579,7 +584,7 @@ def _search(look: _Look) -> list[dict[str, Any]]:
         model = cpu_reranker.choose(fast)
         now, warn = {"model": None, "place": LOCAL_ID, "reason": "並べ替えをしません"}, None
         if model == "gpu":
-            now, warn = found("reranker", "並べ替えのモデルがありません（検索の順のまま出します）")
+            now, warn = found("reranker", "並べ替えのモデルがありません（検索の順のまま出します）", "検索の順のまま出します")
         elif model != "none":
             now = {"model": str(cpu_reranker.MODELS[model].get("name") or model), "place": LOCAL_ID, "reason": ""}
         own = picked[key] != AUTO

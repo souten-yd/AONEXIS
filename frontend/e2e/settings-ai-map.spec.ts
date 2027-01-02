@@ -69,6 +69,9 @@ const MAP = {
       row("t_cli", "Claude Code（チームの担い手）", { now: now(null, "claude", "モデルは、始めるときに選びます"), outside: "always", edit: TEAM }),
     ] },
     { id: "research", label: "調査と資料", rows: [
+      row("sort_pc", "並べ替え（控え）", { mode: "auto", now: now("ruri-reranker-gpu", "pc", "推論 PC が使えない間は、検索の順のまま出します"), edit: HERE }),
+      row("gist", "一言要約", { enabled: false, chosen: m("vendor/long-model-name:free", "openrouter"), now: now("vendor/long-model-name:free", "openrouter"), outside: "always", edit: NEWS }),
+      row("hard", "難所", { chosen: m("GLM", "openrouter"), now: now("GLM", "openrouter"), fallback: [fb("HY4 Flash", "openrouter"), fb("Claude Sonnet 5.6", "claude"), fb(G, "local")], outside: "always", edit: TEAM }),
       row("deep", "Deep Research", { enabled: true, mode: "auto", now: now(G, "local"), fallback: [fb(G, "pc", false), fb("DeepSeek V4", "openrouter")], details: d("考える", "高", "文脈", "64K"), outside: "allowed", limit: "1 回 $2", edit: RES }),
       row("web", "Web の読み取り", { mode: "inherit", inherit_from: "deep", now: now(G, "local"), edit: RES }),
       row("ocr", "資料の読み取り（文字）", { chosen: m("PaddleOCR-VL", "local"), now: now("PaddleOCR-VL", "local"), edit: LIB }),
@@ -227,7 +230,7 @@ for (const s of [{ w: 1440, h: 900, theme: "light" }, { w: 390, h: 844, theme: "
     await expect(chip).toHaveAttribute("aria-pressed", "true");
     const bar = page.getByTestId("ai-map-filter");
     await expect(bar).toContainText("推論 PC に頼る作業");
-    await expect(bar.locator("li[data-k='ここだけ']")).toContainText("1");
+    await expect(bar.locator("li[data-k='ここだけ']")).toContainText("2");
     await expect(page.getByTestId("ai-map-row-video").locator(".am-solo")).toHaveText("ここだけ");
     await expect(page.getByTestId("ai-map-row-chat")).toHaveCount(1);
     await expect(page.getByTestId("ai-map-row-asr")).toHaveCount(0);
@@ -396,4 +399,31 @@ test("早見表 1440 でメニューをたたむと「細かい値」の列が�
   const top = await head.evaluate((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + 8, r.top + r.height / 2)?.closest(".am-head") === e; });
   expect(top).toBe(true);
   await shot(page, "folded-1440-dark-scrolled");
+});
+
+test("早見表: 切の行は札だけ・盤の番号は出す分だけで 1 から・つながらない機械は塗らない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await openMap(page, { w: 1440, h: 900, theme: "dark", expert: true });
+  // 切: 札は作業名の横に 1 つだけ。いま使う物の欄は「入れると …」
+  const gist = page.getByTestId("ai-map-row-gist");
+  await expect(gist.locator(".am-offtag")).toHaveText("切");
+  await expect(gist.locator(".am-now")).toHaveText("入れると long-model-name:free（OpenRouter）");
+  await expect(gist.locator(".am-mx .am-g[data-k='now']")).toHaveCount(0);
+  // 番号: いま動く所と同じ場所の候補は盤に出さず、残りを 1 から。開いた行は本当の順で全部
+  const hard = page.getByTestId("ai-map-row-hard");
+  await expect(hard.locator(".am-mx .am-g:not([data-k='now'])")).toHaveText(["2", "1"]);      // 列の順（Mac mini・Claude）
+  await hard.locator(".am-task").click();
+  const hops = page.getByTestId("ai-map-panel-hard").locator(".am-hops li");
+  await expect(hops.filter({ hasText: "次 1" })).toContainText("HY4 Flash");
+  await expect(hops.filter({ hasText: "次 3" })).toContainText(G);
+  // つながらない機械を指す行き先: 塗らずに破線と理由。開いた行でも「いま」と言わない
+  const rr = page.getByTestId("ai-map-row-sort_pc");
+  await expect(rr.locator(".am-mx .am-g[data-k='now']")).toHaveCount(0);
+  await expect(rr.locator(".am-mx .am-g[data-k='held']")).toHaveCount(1);
+  await expect(rr.locator(".am-now .am-g[data-k='held']")).toHaveCount(1);
+  await expect(rr.locator(".am-now")).toContainText("検索の順のまま出します");
+  await rr.locator(".am-task").click();
+  await expect(page.getByTestId("ai-map-panel-sort_pc").locator(".am-hops li").filter({ hasText: "いま" })).toHaveCount(0);
+  await shot(page, "off-next-away-1440-dark");
 });
