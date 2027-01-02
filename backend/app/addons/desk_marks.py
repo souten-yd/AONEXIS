@@ -4,9 +4,13 @@ AI の道具（agent_mcp.py）は、許した管理者の権限で動く。だ�
 - 会話の AI は、OpenCode のサーバーとその鍵を、持ち主の会話と分ける（chat_server.ensure）。鍵にも借り手を書くので、作り直しても落ちない。
 - 持ち主の返事の途中で借り手が触ったときは、いま動いているサーバーに印が移る。作業場はサーバーも鍵も 1 つなので、作業場に印が付く。
 - 道具を使うたびに、いまの許しで決める（limited）。許しを外すと、動いている会話にもすぐ効き、許し直すと戻る。居なくなった借り手の印は、許しの無い物として残る。
+- 控えが壊れて読めないときは、だれが触ったか分からないので、どの会話・作業場にも「分からない」の印（UNKNOWN）が付いていることにする。
+- 会話を消しても、会話の印は消さない。その会話から始めたチームが動いていると、印が無くなったとたんに制限が外れるため（1 件 60 バイトほど）。
 """
 from __future__ import annotations
 
+import json
+import logging
 import threading
 from collections.abc import Iterable
 from typing import Any
@@ -18,6 +22,8 @@ from app.security import keystore
 TALK, BOX, SERVER = "talk:", "box:", "server:"           # 印を付ける物: 会話の id・作業場の名前・会話のサーバーの番号
 _TALKS, _BOXES = "chat/conversations/{conv_id}/", "opencode/workspaces/{name}/"
 _LOCK = threading.Lock()
+UNKNOWN = "?"            # 控えが壊れて、だれが触ったか分からない。触れる機械の全部に端末を許しているときだけ、制限しない
+logger = logging.getLogger(__name__)
 
 
 def _path():
@@ -26,7 +32,17 @@ def _path():
 
 def _load() -> dict[str, Any]:
     """{"by": {物: [借り手の id]}, "ran": {会話のサーバーの番号: {"talks": [会話], "box": 作業場}}}"""
-    return {"by": {}, "ran": {}, **keystore.read_json(_path())}
+    empty: dict[str, Any] = {"by": {}, "ran": {}}
+    try:
+        kept = json.loads(_path().read_text(encoding="utf-8"))
+        if isinstance(kept, dict) and all(isinstance(kept.get(key, {}), dict) for key in empty):
+            return {**empty, **kept}
+    except FileNotFoundError:
+        return empty
+    except (OSError, ValueError):
+        pass
+    logger.error("借り手の印の控え（%s）が読めません。端末を許していない機械があるあいだ、AI の強い道具を止めます", _path().name)
+    return {**empty, "lost": True}           # 次に書くときも残す（書き直しただけで、制限が外れないように）
 
 
 def _add(kept: dict[str, Any], what: str, ids: Iterable[str]) -> bool:
@@ -55,13 +71,18 @@ def note(borrower: str, method: str, shape: str, values: dict[str, str]) -> None
 
 def who(what: str) -> list[str]:
     """これに触った借り手。"""
-    return _load()["by"].get(what, [])
+    kept = _load()
+    return [*kept["by"].get(what, []), *([UNKNOWN] if kept.get("lost") else [])]
 
 
 def limited(borrowers: Iterable[str]) -> bool:
     """この中に、いま端末を許していない借り手が居るか。"""
     ids = set(borrowers)
-    return bool(ids) and not ids <= {row["id"] for row in lending._borrowers() if row["state"] == "approved" and row["shell"]}  # noqa: SLF001
+    if not ids:
+        return False
+    known = [row for row in lending._borrowers() if row["state"] == "approved"]  # noqa: SLF001
+    free = {row["id"] for row in known if row["shell"]}
+    return not ids <= (free | {UNKNOWN} if free and len(free) == len(known) else free)
 
 
 def copy(conversation: str, to: str) -> None:

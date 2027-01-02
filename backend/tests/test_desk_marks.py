@@ -263,3 +263,32 @@ def test_marks_of_a_removed_workspace_do_not_reach_the_next_one(desk):
     assert desk_marks.who(desk_marks.BOX + BOX) == [desk.two.id]
     desk_marks.ended(desk_marks.BOX + BOX)
     assert desk_marks.who(desk_marks.BOX + BOX) == []
+
+
+@pytest.mark.parametrize("broken", ['{"by": {"talk:', "[]", '{"by": []}'])
+def test_a_broken_store_restricts_instead_of_opening(desk, broken):
+    """印の控えが壊れたら、だれが触ったか分からない。新しく出す鍵も、端末を許していない機械がある間は制限する（書き直しても解けない）。"""
+    path = desk_marks._path()
+    desk.two.allow(desk=True, shell=False)
+    assert desk.touch(f"chat/conversations/{desk.talk}/send").status_code == 200
+    kept = path.read_text()
+    try:
+        path.write_text(broken)
+        job = "chat-" + uuid.uuid4().hex[:12]
+        lent = desk_marks.who(desk_marks.TALK + desk.talk)
+        assert lent == [desk_marks.UNKNOWN] and strong(desk, job, lent=lent) == set() == strong(desk, job)
+        desk_marks.started(job.removeprefix("chat-"), desk.talk)
+        assert strong(desk, job) == set(), "書き直しただけで解けた"
+        desk.two.allow(desk=True, shell=True)
+        assert set(agent_mcp.NEXARCH_TOOLS) <= strong(desk, job), "触れる機械の全部に端末を許しているなら、減らす理由が無い"
+        path.unlink()
+        assert desk_marks.who(desk_marks.TALK + desk.talk) == [], "まだ 1 度も触られていない（控えが無い）"
+    finally:
+        path.write_text(kept)
+
+
+def test_deleting_the_conversation_does_not_free_a_team_started_from_it(desk, admin_client):
+    desk.two.allow(desk=True, shell=False)
+    desk.touch(f"chat/conversations/{desk.talk}/send")
+    assert desk.two.http.delete(f"/api/v1/chat/conversations/{desk.talk}").status_code == 204
+    assert desk_marks.limited(desk_marks.who(desk_marks.TALK + desk.talk))

@@ -67,7 +67,8 @@ def test_systemd_units_and_shell_rc_are_write_only_denied(home):
 
 
 @pytest.mark.parametrize("relative", [".tmux.conf", ".config/tmux/tmux.conf", ".tmux/plugins/x/x.tmux", ".zlogin", ".zlogout", ".config/zsh/a.zsh", ".oh-my-zsh/custom/a.zsh",
-                                      ".bash_aliases", ".inputrc", ".cargo/env", ".nvm/nvm.sh", "bin/ls", ".config/opencode/plugins/a.js"])
+                                      ".bash_aliases", ".inputrc", ".cargo/env", ".nvm/nvm.sh", "bin/ls", ".config/opencode/plugins/a.js",
+                                      ".opencode/plugins/a.js", ".vimrc", ".config/nvim/init.lua", ".zsh/a.zsh", "go/bin/x", ".bun/bin/x", ".volta/bin/node"])
 def test_what_the_next_terminal_reads_cannot_be_written(home, relative):
     """次に端末か CLI を開いたときに動く物。画面（Files）だけを許した相手が、ここを通って端末と同じ事をできない。"""
     target = home / relative

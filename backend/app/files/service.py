@@ -26,7 +26,7 @@ class FileAccessError(PermissionError):
 
 # 読むのも書くのも拒否（秘密・認証情報・署名鍵）。ホームからの相対。2026-11-29 安全の監査 3
 _SECRET_RELATIVE = (
-    ".ssh", ".gnupg", ".pki", ".mozilla", ".keys", ".claude", ".claude.json", ".codex",
+    ".ssh", ".gnupg", ".pki", ".mozilla", ".keys", ".claude", ".claude.json", ".codex", ".gemini",
     ".aws", ".kube", ".docker", ".azure", ".npmrc", ".netrc", ".pypirc", ".git-credentials", ".bash_history",
     ".cargo/credentials", ".cargo/credentials.toml", ".local/share/keyrings", ".local/share/opencode/auth.json",
     ".local/share/opencode/mcp-auth.json", ".opencode/auth.json",
@@ -42,7 +42,8 @@ _WRITE_ONLY_RELATIVE = (
     ".config/git", ".gitconfig", ".local/bin", ".local/share/applications", ".local/share/systemd",
     # 次に端末か CLI を開いたときに読まれる物: tmux・シェルの残りの設定・その設定がよく読み込む物・PATH に入る場所・OpenCode の設定とプラグイン
     ".tmux.conf", ".tmux", ".config/tmux", ".zlogin", ".zlogout", ".config/zsh", ".oh-my-zsh", ".bash_aliases", ".inputrc",
-    ".cargo/env", ".cargo/bin", ".nvm", "bin", ".config/opencode",
+    ".cargo/env", ".cargo/bin", ".nvm", "bin", ".config/opencode", ".opencode", ".zsh", ".p10k.zsh", ".fzf.zsh", ".fzf.bash",
+    ".vimrc", ".vim", ".config/nvim", ".config/mise", "go/bin", ".bun/bin", ".deno/bin", ".volta", ".npm-global",
 )
 # data ディレクトリの鍵・秘密の保存庫
 _DATA_SECRET_NAMES = (

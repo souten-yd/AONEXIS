@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 631 ファイル、8014 テスト（目的の未記入 7 ファイル）
+- backend: 631 ファイル、8016 テスト（目的の未記入 7 ファイル）
 - E2E: 274 spec、843 テスト
 
 ## backend（backend/tests）
@@ -2753,6 +2753,8 @@
 - `test_the_key_written_for_the_server_names_the_borrower`
 - `test_a_lent_conversation_cannot_ask_for_a_team`
 - `test_marks_of_a_removed_workspace_do_not_reach_the_next_one`
+- `test_a_broken_store_restricts_instead_of_opening` — 印の控えが壊れたら、だれが触ったか分からない。新しく出す鍵も、端末を許していない機械がある間は制限する（書き直しても解けない）。
+- `test_deleting_the_conversation_does_not_free_a_team_started_from_it`
 
 ### backend/tests/test_desk_shell.py
 
@@ -13394,7 +13396,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 905・試験 8857・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 410）
+- 試験ファイル 905・試験 8859・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 481 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
