@@ -3,8 +3,9 @@
 - 正しい様子を持つのは、いつも実行している機械。ここは写しと、見た時刻だけを持つ。読めたら丸ごと置き換える。
 - 読むのは、健康確認（30 秒ごと）で応答した機械だけと、眠らせる直前の 1 回。休んでいる機械には何も送らない（起こさない）。ホームは、覚えた物を見るだけ。
 - 入れるのは、種類・プログラムとフォルダーの名前・様子・時刻・枝。画面の文字・打ったコマンド・会話の文は、相手が渡さないし、知らない欄は捨てる。
-- 書くのは中身が変わった時だけで、1 分に 1 回まで（見た時刻だけなら書かない）。休んだのを見た時は、時刻と一緒に 1 回書く。
-- 相手が休んでいる間に消えた行は「終わった」として 1 日残す。起きている間に消えた行は、ただ消す。許可か登録が無くなったら、控えも捨てる。
+- 書くのは中身が変わった時で、1 分に 1 回まで。変わらなければ、見た時刻のためだけに 10 分に 1 回。休んだのを見た時は、すぐ 1 回書く。
+- 相手が休んでいる間に消えた行は「終わった」として 1 日残す。起きている間に消えた行は、ただ消す（相手が全部を返していない時も）。
+- 許可か登録が無くなったら、控えも捨てる。端末の許可だけが無くなったら、端末の行だけを捨てる。1 週間休んだままの機械の様子も捨てる。
 """
 from __future__ import annotations
 
@@ -29,6 +30,8 @@ logger = logging.getLogger("control_deck.desk")
 ASK_S = 4.0                             # 1 台を待つ長さ。過ぎたら、次の回に読む
 FRESH_S = 180.0                         # 最後に読んでからこの間は「いまの様子」。過ぎたら、いつの様子かを添える
 WRITE_S = 60.0                          # 続けて変わっても、書くのはこの間に 1 回
+SEEN_S = 600.0                          # 中身が同じでも、見た時刻を残すために書く間
+KEEP_S = 7 * 86400.0                    # 休んだままの機械の様子を残す長さ
 LATER_S = 600.0                         # 許していない機械・この口の無い版の機械に、次に頼むまで
 ROWS_MAX, GONE_MAX, GONE_S = 30, 6, 24 * 3600
 REBOOT_S = 300.0                        # 起動の時刻がこれより違えば、再起動した（時刻合わせのずれは数えない）
@@ -54,7 +57,8 @@ def _name(value: Any, limit: int) -> str:
 
 
 def _time(value: Any) -> int | None:
-    return None if value is None else int(float(value))          # 数でない・無限大なら ValueError か OverflowError
+    """相手の時刻。「いま」より先にはしない（時計のずれた機械の行が、いちばん新しい所に居続けないように）。"""
+    return None if value is None else min(int(float(value)), int(time.time()))          # 数でない・無限大なら ValueError か OverflowError
 
 
 def _place(machine: str, ident: str, ref: str) -> str:
@@ -64,6 +68,8 @@ def _place(machine: str, ident: str, ref: str) -> str:
         return f"/terminal{on}&session={ref}"
     if kind == "project" and (run := _RUN.fullmatch(ref)):
         return f"/project-lab{on}&project={quote(run[1], safe='')}&run={run[2]}"
+    if kind == "project" and not ref:                             # 名前を渡せないプロジェクト
+        return f"/project-lab{on}"
     if kind == "job" and re.fullmatch(r"[A-Za-z0-9-]{8,64}", ref):
         return f"/assistant{on}&conversation={ref}"
     if kind == "job" and not ref:
@@ -73,12 +79,14 @@ def _place(machine: str, ident: str, ref: str) -> str:
 
 def _row(raw: Any) -> dict[str, Any] | None:
     """知っている形の行だけを、知っている欄だけで。違えば None。"""
+    from app.home.work import WORDS
+
     try:
         ident, ref, branch = raw["id"], raw["ref"], raw.get("branch")
         if not _ID.fullmatch(ident) or raw["kind"] not in KINDS or raw["status"] not in STATUS:
             return None
         _place("x", ident, ref)
-        return {"id": ident, "kind": raw["kind"], "title": _name(raw["title"], 120), "status": raw["status"], "ref": ref, "limited": raw.get("limited") is True,
+        return {"id": ident, "kind": raw["kind"], "title": _name(raw["title"], 120) or WORDS[raw["kind"]], "status": raw["status"], "ref": ref, "limited": raw.get("limited") is True,
                 "started_at": _time(raw.get("started_at")), "finished_at": _time(raw.get("finished_at")),
                 "branch": {"repo": _name(branch.get("repo") or "", 80), "name": _name(branch["name"], 80)} if isinstance(branch, dict) else None}
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
@@ -101,17 +109,19 @@ def _load() -> dict[str, dict[str, Any]]:
                                  "away": bool(one["away"]), "created_at": one["created_at"]} for name, one in raw.items()}
         except FileNotFoundError:
             _kept = {}
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
             logger.warning("ほかの機械の作業の控えを読めません。次に読めた時に作り直します", exc_info=True)
             _kept = {}
     return _kept
 
 
 def _save(*, now: bool = False) -> None:
-    """変わっていれば書く。now でなければ、前に書いてから WRITE_S たつまで待つ。"""
+    """変わっていれば書く。now でなければ、前に書いてから WRITE_S たつまで待つ。変わっていなくても、起きている機械の行があれば SEEN_S ごとに書く。"""
     global _dirty, _wrote
     with _lock:
-        if not _dirty or not now and time.monotonic() - _wrote < WRITE_S:
+        waited = time.monotonic() - _wrote
+        seen = waited >= SEEN_S and any(one["rows"] and not one["away"] for one in _load().values())
+        if not seen and not _dirty or not now and waited < WRITE_S:
             return
         write_json(data_dir() / "desk-seen.json", _load())
         _dirty, _wrote = False, time.monotonic()
@@ -139,18 +149,31 @@ def _lasting(gone: list[dict[str, Any]], now: float) -> list[dict[str, Any]]:
     return [row for row in gone if since(row["finished_at"], now) < GONE_S][:GONE_MAX]
 
 
+def _bare(entry: dict[str, Any]) -> dict[str, Any]:
+    """端末の行を除いた控え（端末の許可が無い機械）。"""
+    return {**entry, **{name: [row for row in entry[name] if not row["id"].startswith("terminal:")] for name in ("rows", "gone")}}
+
+
+def _shell(node: dict[str, Any]) -> bool:
+    return (remote.permission(node).get("allows") or {}).get("shell") is not False
+
+
 def _learn(node: dict[str, Any], answer: dict[str, Any]) -> None:
     now, before = time.time(), _entry(node["id"])
-    rows, boot = _rows(answer.get("rows")), int(answer.get("boot") or 0)
+    rows, boot, here = _rows(answer.get("rows")), int(answer.get("boot") or 0), set()
+    shell = answer.get("terminals") is not False and _shell(node)
+    if before is not None and not shell:
+        before = _bare(before)
     gone: list[dict[str, Any]] = []
     if before is not None:
         gone = before["gone"]
-        if before["away"] or since(before["seen_at"], now) > FRESH_S:          # 見ていない間があった
-            here, reboot = {row["id"] for row in rows}, bool(boot and before["boot"]) and abs(boot - before["boot"]) > REBOOT_S
+        here = {row["id"] for row in rows}
+        if answer.get("cut") is not True and (before["away"] or since(before["seen_at"], now) > FRESH_S):          # 見ていない間があった（全部を返していないなら、無い行が終わったとは言えない）
+            reboot = bool(boot and before["boot"]) and abs(boot - before["boot"]) > REBOOT_S
             gone = [{**row, "status": "done", "finished_at": int(now), "reboot": reboot} for row in before["rows"] if row["status"] in LIVE and row["id"] not in here] + gone
         if abs(boot - before["boot"]) <= REBOOT_S:
             boot = before["boot"]                                               # 時刻合わせのずれでは書き直さない
-    _put(node["id"], {"rows": rows, "gone": _lasting(gone, now), "boot": boot, "seen_at": int(now), "away": False, "created_at": node.get("created_at")})
+    _put(node["id"], {"rows": rows, "gone": _lasting([row for row in gone if row["id"] not in here], now), "boot": boot, "seen_at": int(now), "away": False, "created_at": node.get("created_at")})
 
 
 def _permitted(node: dict[str, Any]) -> bool:
@@ -170,7 +193,7 @@ async def _read(node: dict[str, Any]) -> None:
     except remote.RemoteError as exc:
         if exc.code in REFUSED:
             await asyncio.to_thread(_put, machine, None)
-        if exc.code in REFUSED or exc.status == 404:
+        if exc.code in REFUSED or exc.code == "lend_unsupported":          # この口の無い版（404 を addons/remote が直した物）
             _skip[machine] = time.monotonic() + LATER_S
         logger.debug("作業の一覧を読めません（%s）: %s", machine, exc.code)
     except Exception:  # noqa: BLE001 - 一覧を読めないだけで、健康確認と眠りを止めない
@@ -190,7 +213,13 @@ def _sort_out() -> list[dict[str, Any]]:
     for machine, entry in kept.items():
         if machine not in found or entry["created_at"] != found[machine].get("created_at"):
             _put(machine, None)
-        elif not entry["away"] and nodes.state(machine).healthy is False and not _up(machine):
+            continue
+        if entry["away"] and KEEP_S <= since(entry["seen_at"], time.time()) < math.inf:          # inf は、時計が戻っただけかもしれない
+            _put(machine, None)
+            continue
+        if not _shell(found[machine]):
+            _put(machine, entry := _bare(entry))
+        if not entry["away"] and nodes.state(machine).healthy is False and not _up(machine):
             _put(machine, {**entry, "away": True})
             _save(now=True)
     return [node for machine, node in found.items() if _up(machine)]

@@ -529,13 +529,14 @@ def _sayable(*names: str) -> bool:
 
 def brief(user_id: int, *, admin: bool, terminals: bool, shown: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
     """この機械の作業の、名前と様子だけ。会話の題・Job の題・進みの文・聞かれている事は渡さない。terminals は、端末の行も返すか（相手に shell の許可がある時だけ）。shown は、見せてよい仕事か。
-    チームとワークフローは、守る資料を扱うことがあるので渡さない。"""
+    cut は、動いている行を全部は返せなかった時（無い行が終わったとは限らない）。チームとワークフローは、守る資料を扱うことがあるので渡さない。"""
     look, out = _Look(user_id, admin), []
 
     def add(row: dict[str, Any], title: str, ref: str = "", plain: str = "") -> None:
         branch = row["branch"] and {"repo": str(row["branch"].get("repo") or ""), "name": str(row["branch"]["name"])}
         if not _sayable(title, *(branch or {}).values()):
             title, branch = plain or WORDS[row["kind"]], None
+            ref = "" if row["id"].startswith("project:") else ref                 # プロジェクトは、開く所にも名前が入る
         out.append({**{name: row[name] for name in ("id", "kind", "status", "started_at", "finished_at")}, "title": title, "ref": ref, "branch": branch, "limited": False})
 
     for job in _shown_jobs(look):
@@ -555,4 +556,5 @@ def brief(user_id: int, *, admin: bool, terminals: bool, shown: Callable[[dict[s
         out[-1]["limited"] = row["progress"] is not None
     live = sorted((row for row in out if row["status"] not in OVER), key=_order)
     over = sorted((row for row in out if row["status"] in OVER), key=lambda row: -(row["finished_at"] or 0))
-    return {"boot": int(psutil.boot_time()), "rows": [*live[:ITEMS_MAX - RECENT_MAX], *over[:RECENT_MAX]]}
+    most = ITEMS_MAX - RECENT_MAX
+    return {"boot": int(psutil.boot_time()), "rows": [*live[:most], *over[:RECENT_MAX]], "cut": len(live) > most, "terminals": terminals}

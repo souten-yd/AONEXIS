@@ -287,7 +287,7 @@ test("スマホの 1 画面: 行を n 本に絞る時、質問待ち → 失敗 
   assert.equal(Object.keys(b.tracks).length, 7, "元の盤は変えない");
 });
 
-test("返事待ちの CLI: 行は残すが、質問・進行中・動いている機械に数えない。多い時は終わった物の次に隠す", async () => {
+test("入力待ちの CLI: 行は残すが、質問・進行中・動いている機械に数えない。多い時は終わった物の次に隠す", async () => {
   const { busyMachines, capBoard, pickRows, runningMachines, trackMeta } = await import("./model.ts");
   const idle = work("cli", "pc", NOW - 3600, [], null, { kind: "code", status: "idle" });
   const b = buildBoard(three, [idle], {}, NOW);
@@ -300,6 +300,14 @@ test("返事待ちの CLI: 行は残すが、質問・進行中・動いてい�
   const many = buildBoard([machine("pc")], [idle, work("ask", "pc", 1, [], null, { status: "waiting" }), work("run", "pc", 2), work("q", "pc", 3, [], null, { status: "queued" }), work("old", "pc", 4, [], 50)], {}, NOW);
   assert.deepEqual(pickRows(many, 3).ids, ["ask", "run", "q"]);
   assert.deepEqual(Object.keys(capBoard(many, 4).board.tracks).sort(), ["ask", "q", "run"]);
+});
+
+test("動いていた行は、多い時も入力待ちの CLI や順番待ちより後に隠す（見出しが「動いている作業が残っています」と言うのに、その行が見えないのを防ぐ）", async () => {
+  const { capBoard, pickRows } = await import("./model.ts");
+  const rows = [work("was", "pc", 1, [], null, { kind: "terminal", seen_at: NOW - 600 }), ...["a", "b", "c"].map((id, i) => work(id, "pc", 10 + i, [], null, { kind: "code", status: "idle", seen_at: NOW - 600 })), work("q", "pc", 20, [], null, { status: "queued" })];
+  const b = buildBoard([machine("pc", { state: "unreachable", rest: "silent" })], rows, {}, NOW);
+  assert.deepEqual(pickRows(b, 1).ids, ["was"]);
+  assert.deepEqual(Object.keys(capBoard(b, 2).board.tracks), ["was"]);
 });
 
 test("休んでいる機械の行: 最後に見た様子と時刻で残る。進行中・質問・順番待ちに数えず、様子の言葉は表のまま", async () => {

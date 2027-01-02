@@ -153,34 +153,41 @@ def mark_background(request: Request | None, usage: str = "") -> bool:
     """この依頼が、人の待っていない背景の仕事か（X-LLM-Priority: background か、背景の用途）と、予約の中の OpenCode の物かを覚える。背景の仕事は、眠っている機械を起こさない。"""
     from app.models_mgmt import gateway
 
-    quiet = usage in BACKGROUND_USAGES or (request is not None and gateway._is_background(request))  # noqa: SLF001
+    booked = _booking(request)
+    quiet = usage in BACKGROUND_USAGES or (request is not None and gateway._is_background(request)) or booked is False  # noqa: SLF001
     _background.set(quiet)
-    _booked.set(_is_booked(request))
+    _booked.set(booked is True)
     return quiet
 
 
 BOOKED_HEADER = "X-Control-Deck-Booked"          # 内部の依頼の見出し: 予約の中で始めた OpenCode の物（署名つき）
 
 
-def booked_header() -> dict[str, str]:
-    """予約の中で始める OpenCode が、AI への頼みに付ける見出し。人が待っている所で始める物なら空。予約は「起こさない」でも止まらないので、署名して、外の呼び手が名乗れないようにする。
-    鍵は Add-on の鍵と同じ（data に残る）なので、本体を起動し直した後も、動き続けている OpenCode の印は生きる。"""
+def booked_header(run: str) -> dict[str, str]:
+    """予約の中で始める OpenCode が、AI への頼みに付ける見出し（run は実行の id）。人が待っている所で始める物なら空。予約は「起こさない」でも止まらないので、署名して、外の呼び手が名乗れないようにする。
+    鍵は Add-on の鍵と同じ（data に残る）なので、本体を起動し直した後も、動き続けている OpenCode の印は期限まで生きる。"""
     from app.addons import tokens
 
-    return {BOOKED_HEADER: tokens.issue("control-deck", subject="opencode", kind="booked", unattended=True)} if _background.get() else {}
+    if not _background.get():
+        return {}
+    return {BOOKED_HEADER: tokens.issue("control-deck", subject=run, kind="booked", unattended=True, ttl_seconds=tokens.BOOKED_TOKEN_TTL_SECONDS)}
 
 
-def _is_booked(request: Request | None) -> bool:
+def _booking(request: Request | None) -> bool | None:
+    """予約の印の付いた依頼か。無い（か、この機械が出した印ではない）なら None。期限を過ぎていれば False で、人の待っていない仕事として扱う（何も起こさない）。"""
     mark = str((getattr(request, "headers", None) or {}).get(BOOKED_HEADER) or "")
     if not mark:
-        return False
+        return None
     from app.addons import tokens
 
     try:
-        tokens.verify(mark, addon_id="control-deck", kind="booked", allow_expired=True)          # 長い仕事の途中で、人の頼みに変わらないように
+        claims = tokens.verify(mark, addon_id="control-deck", kind="booked", max_ttl_seconds=tokens.BOOKED_TOKEN_TTL_SECONDS, allow_expired=True)
     except tokens.AddonTokenError:
-        return False
-    return True
+        return None
+    if claims["exp"] > time.time():
+        return True
+    logger.info("予約の印の期限が過ぎているので、機械を起こしません run=%s", claims.get("sub"))
+    return False
 
 
 class MachineDown(HTTPException):

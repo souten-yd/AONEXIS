@@ -6,7 +6,7 @@ import { createContext, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MOOD, moodOf } from "../machines/mood";
 import { useRests } from "../machines/machines";
-import { fetchTeamMachines, TEAM_MACHINES_KEY, type Team, type TeamMachines } from "../../api/commander";
+import { fetchTeamMachines, TEAM_MACHINES_KEY, type RemoteTeam, type Team, type TeamMachines } from "../../api/commander";
 
 export function useTeamMachines(enabled = true): TeamMachines | undefined {
   // 許可を待つ間だけ短い間で読み直す（許可されると、入口がひとりでに出る）。ほかの画面から戻ったときは、古ければ読み直す
@@ -65,12 +65,19 @@ export function MachineSelect({ all, value, onChange, closed = false, label = "�
   );
 }
 
+/** 止めると決めたが、まだ止まっていない間の 1 行。 */
+const stoppingLine = (r: RemoteTeam) => (r.step === "running" || r.lost ? `${r.name} が次に起きた時に止めます` : `${r.name}: 止めています`);
+
+/** 「止める」の代わりに「再開」を出すか（止めると決めて、相手が起きるのを待っている）。 */
+export const waitsToStop = (team: Team) => Boolean(team.remote?.stopping && team.remote.step === "running");
+
 const mb = (bytes: number) => Math.max(1, Math.round(bytes / 1_000_000));
 
 /** 動かしている機械と、いまの段（短い 1 行）。この機械のチームなら空。 */
 export function remoteLine(team: Team, now = Date.now() / 1000): string {
   const r = team.remote;
   if (!r) return "";
+  if (r.stopping) return stoppingLine(r);
   if (r.lost) {
     const minutes = Math.floor((now - r.seen) / 60);
     return `${r.name} とつながりません${r.seen ? `（最後に見たのは ${minutes < 1 ? "1 分以内" : minutes < 120 ? `${minutes} 分前` : `${Math.floor(minutes / 60)} 時間前`}）` : ""}`;
@@ -87,8 +94,9 @@ export function RemoteNote({ team, className = "" }: { team: Team; className?: s
   const done = (team.leader_run?.status ?? team.room?.leader_status) !== "running" && r.step === "running" && !r.lost;
   return (
     <div data-team-remote={r.machine} className={`min-w-0 break-words text-xs text-zinc-600 dark:text-zinc-300 ${className}`}>
-      <p className={r.lost ? "font-semibold text-amber-800 dark:text-amber-300" : ""}>{done ? `${r.name} で動かしました` : remoteLine(team)}</p>
-      {r.lost && <p className="mt-0.5">チームは相手の側で続いています。つながると、続きを自動で受け取ります。（{r.lost}）</p>}
+      <p className={r.lost || r.stopping ? "font-semibold text-amber-800 dark:text-amber-300" : ""}>{done ? `${r.name} で動かしました` : remoteLine(team)}</p>
+      {r.stopping && <p data-team-remote-stopping className="mt-0.5">止めるためだけには起こしません。{waitsToStop(team) && "続けるなら「再開」を押してください。"}</p>}
+      {r.lost && !r.stopping && <p className="mt-0.5">チームは相手の側で続いています。つながると、続きを自動で受け取ります。（{r.lost}）</p>}
       {r.problem && <p data-team-remote-problem className="mt-0.5 font-semibold text-amber-800 dark:text-amber-300">{r.problem}</p>}
       {r.uncommitted && <p className="mt-0.5">コミットしていない変更も、いっしょに渡しました。</p>}
       {r.left_out.length > 0 && <p className="mt-0.5">渡していない物: {r.left_out.slice(0, 5).join("・")}{r.left_out.length > 5 ? ` ほか ${r.left_out.length - 5} 件` : ""}</p>}

@@ -57,6 +57,7 @@ PHASES = {"waiting_resource": "GPU の順番を待っています", "starting": 
           "postprocess": "仕上げています", "validate": "確かめています", "package": "まとめています"}
 _CONTENT_TYPE = re.compile(r"[A-Za-z0-9.+-]{1,64}/[A-Za-z0-9.+-]{1,64}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_START = uuid.uuid4().hex[:8]    # この起動の印。通し番号は起動ごとに 1 へ戻るので、続きから動いた Job の頼みが、前の起動の頼みと同じ印にならないように
 _serial = itertools.count(1)
 _background: set[asyncio.Task] = set()
 _resuming: set[str] = set()
@@ -91,8 +92,8 @@ class _Watch:
         return self.job is not None and self._writes
 
     def key(self) -> str:
-        """同じ頼みを 2 度始めないための印（借りる側の Job と通し番号）。"""
-        return f"{self.job_id or uuid.uuid4().hex}:{next(_serial)}"
+        """同じ頼みを 2 度始めないための印（借りる側の Job・この起動・通し番号）。"""
+        return f"{self.job_id or uuid.uuid4().hex}:{_START}:{next(_serial)}"
 
     def say(self, status: str, completed: int | None = None, total: int | None = None) -> None:
         self._shown = (status, completed, total)

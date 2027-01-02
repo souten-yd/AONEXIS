@@ -9,7 +9,7 @@
 2. 上限で停止: 上限の文言が画面の下の方にある（Claude「You've hit your 5-hour limit · resets …」、
    Codex「You've hit your usage limit … Try again at …」、OpenRouter・Zen の 429 など）。
 3. エラー: 画面の一番下の数行に API のエラーの文言がある。
-4. 作業中: 中断の案内（「esc to interrupt」・「esc interrupt」）が出ている。
+4. 作業中: 中断の案内（「esc to interrupt」・「esc interrupt」）か、経過時間の付いた作業中の行が出ている。
 5. 入力待ち: それ以外（CLI は動いていて、入力を待っている）。
 
 根拠: 2026-11-27 に実機の画面で確かめた（Claude Code 2.1.332 の作業中、Codex 0.172.0・
@@ -49,9 +49,10 @@ class Rules:
 
 
 # 「esc to i…」: 幅が狭いと Claude の案内が途中で切れる（2026-11-27 実機）。
-# Claude の作業中の行「· Drizzling… (2m 39s · …」（記号＋動詞…＋経過時間）も作業中の印にする。
-_COMMON_WORKING = (r"esc to interrupt|esc interrupt|esc to i…|esc to i\.\.\."
-                   r"|^\s*[·✻✽✶✳✢*•]\s+\S+…\s*\(\d+(?:m \d+)?s\b")
+_COMMON_WORKING = r"esc to interrupt|esc interrupt|esc to i…|esc to i\.\.\."
+# Claude の作業中の行「· Drizzling… (2m 39s · …」「✻ Fixing the tests… (1h 2m 39s · …」（記号＋動詞…＋経過時間）も作業中の印にする。
+_TIMED = r"\([^()]*?\b\d+[hms]\b"
+_SPINNER = re.compile(rf"^\s*[·✻✽✶✳✢*•]\s+\S.*…\s*{_TIMED}|^\s*[•◦]\s+Working\s*{_TIMED}")
 _COMMON_LIMIT = (r"hit your (?:\d+-hour |weekly |usage |session )?limit|usage limit (?:reached|exceeded)"
                  r"|rate limit(?:ed| exceeded)|Try again at |quota exceeded|insufficient (?:credits|quota)"
                  # Claude「resets 10:20pm (Asia/Tokyo)」「resets Nov 30, 12am」
@@ -75,6 +76,41 @@ RULES: dict[str, Rules] = {
     )
     for cli in ("claude", "codex", "opencode", "gemini")
 }
+
+
+# ---- 「入力を待っている」と言い切れる形（asking。機械を眠らせてよいかを決める。docs/design-remote-dev.md 3）
+# 入力欄（Claude は罫線の下）か、選ぶ窓。ここに無い CLI は、言い切れない
+_INPUT = {"claude": re.compile(r"^\s*[╭─━]{3,}.*\n\s*[│┃]?\s*[❯>](?:\s|$)|^\s*[│┃]?\s*❯\s*\d+\.\s", re.MULTILINE),
+          "codex": re.compile(r"^\s*›(?:\s|$)", re.MULTILINE),
+          "opencode": re.compile(r"Ask anything|ctrl\+p commands|Allow once", re.IGNORECASE)}
+INPUT_WINDOW = 14                         # 入力欄を探す範囲（下から）。上の方の「❯ …」は、前に送った言葉
+BUSY_WINDOW = 60
+# 作業中かもしれない行: 時間の付いた記号の行と、記号＋動詞…だけの行（始めたばかりは時間が出ない）。会話と道具の段落の頭（● •）と箇条書きは、すぐ上の段落の時だけ疑う
+_MAYBE_BUSY = re.compile(rf"^\s*[^\w\s●⏺•*❯›>※⎿└├│┃-]\s+\S.*{_TIMED}|^\s*[·✻✽✶✳✢◦]\s+\S.*…\s*$|{_COMMON_WORKING}", re.IGNORECASE)
+_BEHIND = re.compile(r"\b\d+ (?:(?:background|local|bash) )*(?:shells?|bashes|monitors?|tasks?|agents?|terminals?)\b", re.IGNORECASE)      # 入力欄の下の「1 shell, 1 monitor」
+_BEHIND_CODEX = re.compile(r"background terminals? running", re.IGNORECASE)
+_BUSY_HEAD = re.compile(rf"[•*]\s+\S.*{_TIMED}|.*still running", re.IGNORECASE)
+_KNOWN_HEAD = re.compile(r"[●⏺❯›>•※■⚠✔✗?]\s|[·✻✽✶✳✢*]\s+(?:\S+ for \d|Conversation compacted)")     # 会話の段落の頭と、終わった後の「✻ Worked for 2m」
+
+
+def _head(lines: list[str]) -> str:
+    """入力欄のすぐ上の段落の、頭の行（字下げの無い行）。作業中の行は、いつもここに出る。下のやる事・助言は字下げされている。"""
+    rule = re.compile(r"^[╭╰─━]")
+    ends = [at for at, line in enumerate(lines) if at >= len(lines) - INPUT_WINDOW and re.match(r"\s*[│┃]?\s*[❯›>](?:\s|$)", line)]
+    above = lines[:ends[-1]] if ends else lines
+    return next((line for line in reversed(above) if not line[0].isspace() and not rule.match(line)), "")
+
+
+def asking(cli: str, text: str) -> bool:
+    """画面が「入力を待っている」と言い切れるか。入力欄が見えない・作業中かもしれない・裏の仕事がある・知らない形の時は False。
+    表示用の classify は、分からない時に「入力待ち」へ倒す。眠らせてよいかは反対へ倒すので、ここを使う。"""
+    lines = _lines(text)
+    tail = "\n".join(lines[-INPUT_WINDOW:])
+    found = list(_INPUT[cli].finditer(tail)) if cli in _INPUT else []
+    if not found or any(_MAYBE_BUSY.search(line) for line in lines[-BUSY_WINDOW:]) or _BEHIND_CODEX.search(tail) or _BEHIND.search(tail[found[-1].end():]):
+        return False
+    head = _head(lines)
+    return not _BUSY_HEAD.match(head) and (not re.match(r"[^\w\s]\s", head) or bool(_KNOWN_HEAD.match(head)))
 
 
 def _lines(text: str) -> list[str]:
@@ -113,7 +149,7 @@ def classify(cli: str, text: str, *, alive: bool = True, program: str = "") -> d
     if rules is None:
         return {"state": WAITING, "last_line": line, "detail": ""}
     lines = _lines(text)
-    working = any(rules.working.search(item) for item in lines[-8:])
+    working = any(rules.working.search(item) for item in lines[-8:]) or bool(_SPINNER.match(_head(lines)))
     limit = limit_text(cli, text)
     # 作業中の表示が出ていれば、履歴に残った上限の文言より作業中を優先する（再開した後）。
     if limit and not working:

@@ -1031,7 +1031,7 @@ ROUTES: tuple[Route, ...] = (
           "この機械の会話で作った依頼書を、ほかの機械（登録したノード）の Nexarch に任せる: 作業場所の今の姿の束と添えた資料を送り、様子・質問・変更の束・成果物を受け取る（約束は docs/remote-teams.md）",
           ("approval", "audit", "local_only", "confidential", "ssrf_guard", "no_secrets", "path_check"),
           _o("commander/remote_teams.py", "commander/team_machines.py", "commander/team_bundle.py", "commander/team_attachments.py", "commander/team_copy.py", "commander/router.py",
-             "addons/remote.py", "addons/remote_run.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "nexarch",
+             "addons/remote.py", "addons/remote_run.py", "addons/stops.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "nexarch",
           "送り先は、利用者が登録し、相手がチームを任せる許可（teams）をした手元の機械（nodes.is_hand）だけ。宛先は {ノードの base_url}/lend/… で、通信は addon-borrow と同じ Link。押すまで何も送らない。"
           "鍵・設定・秘密の置き場と守る資料があれば、名前を出して始めない（team_attachments と同じ判定）。守る会話のチームは local_only で頼む。利用者のブランチ・index・作業中のファイル・stash は変えない。"
           "受け取る束は信じない: 大きさの上限・verify・fsck・決まった 1 つの ref（nexarch/<チーム>）だけ・.git という名前・外を指すリンク・submodule は断る・フックと持ち込まれた設定は使わない。元のブランチへの取り込みは、この機械の team_git.land"),

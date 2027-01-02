@@ -18,8 +18,11 @@ import gzip
 import hashlib
 import json
 import logging
+import os
 import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -942,6 +945,15 @@ def test_lost_reply_does_not_start_twice(world):
     assert len(world.lender.runs) == 2
 
 
+def test_the_key_of_a_request_is_not_used_again_after_a_restart():
+    """目的: 本体を起動し直して続きから動いた Job が、前の起動と同じ印で頼まない（相手は同じ印なら前の答えを返すので、別の頼みが前の物に化ける）。
+    評価: 同じ Job の印を、別のプロセス 2 つと、1 つのプロセスの中で 2 回作り、全部違う。対象: remote_run._Watch.key。根拠: 2027-01-03 の点検（通し番号が起動ごとに 1 へ戻っていた）。"""
+    code = "from app.addons import remote_run as r; w = r._Watch('job:j1'); print(w.key(), w.key())"
+    made = [subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1], env={**os.environ, "CONTROL_DECK_ISOLATED": "1"}, capture_output=True, text=True, timeout=60).stdout.split() for _ in range(2)]
+    keys = [key for one in made for key in one]
+    assert len(set(keys)) == 4 and all(key.startswith("j1:") and len(key) <= 120 for key in keys)
+
+
 @pytest.mark.parametrize("lost_reply", [False, True])
 def test_cancel_reaches_the_lender(world, monkeypatch, lost_reply):
     """目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
@@ -1043,7 +1055,7 @@ def test_a_cancel_waits_for_a_sleeping_lender_without_waking_it(world, monkeypat
 def test_a_run_the_lender_never_got_is_not_started_by_the_cancel(world, monkeypatch):
     """目的: 届く前にやめた仕事を、取り消しのために始めてしまわない。遅れて届くことがあるので、間を空けてもう 1 回だけ聞き、それで終わりにする。
     評価: 相手の知らない印の取り消しを伝え、相手の仕事の数と聞いた数を見る。2 つ目の印は、1 回目の後に遅れて届いた形にする。対象: stops._deliver・_tell。"""
-    from app.addons import stops
+    from app.addons import remote, stops
     from app.models_mgmt import nodes
 
     world.borrow()
@@ -1053,7 +1065,7 @@ def test_a_run_the_lender_never_got_is_not_started_by_the_cancel(world, monkeypa
     world.call(nodes.probe, node)
     assert len(world.lender.calls("POST", "/runs")) == 2                       # すぐには聞き直さない
     world.lender.runs["late"] = {"key": "job:2", "body": {}, "contents": {}, "steps": [], "view": {"run_id": "late", "state": "running", "revision": 1}}
-    monkeypatch.setattr(stops, "AGAIN_S", 0.0)
+    remote.update(lambda raw: [row.update(next_at=0) for row in raw["stops"]])
     world.call(nodes.probe, node)
     _settled(world, lambda: not _stops())
     assert list(world.lender.runs) == ["late"] and world.lender.runs["late"]["view"]["state"] == "canceled"
@@ -1067,15 +1079,260 @@ def test_undelivered_cancels_are_bounded_and_die_with_the_machine(world, monkeyp
 
     world.borrow()
     node = nodes.get("pc")
-    stops._keep(node, stops.WORK, [(f"k{n}", "") for n in range(stops.LIMIT + 5)])  # noqa: SLF001
+    stops._keep([stops._row(node, stops.WORK, f"k{n}", "") for n in range(stops.LIMIT + 5)])  # noqa: SLF001
     assert len(_stops()) == stops.LIMIT and _stops()[-1]["key"] == f"k{stops.LIMIT + 4}"
     assert stops._rows({**node, "created_at": "別の登録"}) == []  # noqa: SLF001
     remote.update(lambda raw: [row.update(at=time.time() - stops.KEEP_S - 1) for row in raw["stops"]])
     assert stops._rows(node) == []  # noqa: SLF001
-    stops._keep(node, stops.RUN, [("one", "r9")])  # noqa: SLF001
+    stops._keep([stops._row(node, stops.RUN, "one", "r9")])  # noqa: SLF001
     assert [row["key"] for row in _stops()] == ["one"]
     remote.purge("pc")
     assert _stops() == []
+
+
+def _started(world, key: str = "job:1") -> dict:
+    """相手で動いている仕事を 1 つ作る。"""
+    return world.lender.runs.setdefault("r1", {"key": key, "body": {}, "contents": {}, "steps": [], "view": {"run_id": "r1", "state": "running", "revision": 1}})["view"]
+
+
+@pytest.mark.parametrize("answer", [
+    (500, {"detail": "壊れています"}), (404, {"detail": "Not Found"}), (429, {"detail": {"code": "too_many_runs", "message": "多すぎます"}}), (413, {}), (408, {}),
+    (507, {"detail": {"code": "lender_disk_full", "message": "一杯です"}}), (401, {"detail": "鍵が違います"}), (503, {"detail": {"code": "gateway_key_refused", "message": "鍵が未発行です"}}),
+])
+def test_a_failure_nobody_knows_does_not_throw_the_cancel_away(world, monkeypatch, answer):
+    """目的: 「もう無い」と分かる断りのほかは、知らない失敗でも取り消しの控えを捨てない。相手が直れば止める。断り続ける相手へは、だんだん間を空ける。
+    評価: 取り消しの口が失敗を返す間は控えが残り、すぐの健康確認では聞き直さず、間を過ぎて直った後の 1 回で相手の仕事が止まる。対象: stops.GONE・_deliver。根拠: 2027-01-03 の別のチームの点検。"""
+    from app.addons import remote, stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    node, view, route = nodes.get("pc"), _started(world), world.lender._route  # noqa: SLF001
+    monkeypatch.setattr(remote, "RECONNECT_S", 0.1)
+    world.lender._route = lambda method, path, *rest: answer if path.endswith("/cancel") else route(method, path, *rest)
+    world.call(stops.stop, node, stops.RUN, [("job:1", "r1")])
+    assert len(_stops()) == 1 and view["state"] == "running"
+    tried = len(world.lender.calls("POST", "/runs/r1/cancel"))
+    world.lender._route = route
+    world.call(nodes.probe, node)
+    if "next_at" in _stops()[0]:                       # 届いて、断られた
+        world.call(asyncio.sleep, 0.2)
+        assert len(world.lender.calls("POST", "/runs/r1/cancel")) == tried
+        remote.update(lambda raw: raw["stops"][0].update(next_at=0))
+        world.call(nodes.probe, node)
+    _settled(world, lambda: not _stops())
+    assert view["state"] == "canceled"
+
+
+def test_the_wait_between_refusals_grows_but_stays_within_an_hour(world):
+    """目的: 断り続ける相手へ、30 秒ごとに 30 日も聞き続けない。評価: 断りを重ね、次に聞くまでの長さを見る。対象: stops._later。"""
+    from app.addons import stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    stops._keep([stops._row(nodes.get("pc"), stops.RUN, "job:1", "r1")])  # noqa: SLF001
+    gaps = []
+    for _ in range(12):
+        stops._later("run:job:1")  # noqa: SLF001
+        gaps.append(_stops()[0]["next_at"] - time.time())
+    assert gaps[0] < 16 and gaps[1] > 25 and [round(gap) for gap in gaps] == sorted(round(gap) for gap in gaps) and 3500 < gaps[-1] <= 3600
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_full_disk_does_not_keep_the_cancel_from_a_lender_that_is_up(world, monkeypatch, known):
+    """目的: 控えを書けない時も、起きている相手へは、その場で直接伝える。呼んだ側へは投げない。評価: 記録の書き込みを失敗させて取り消す。対象: stops.stop。根拠: 2027-01-03 の点検（控えを足した版で、伝わらなくなっていた）。"""
+    from app.addons import remote, stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    view = _started(world)
+
+    def full(_change):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(remote, "update", full)
+    world.call(stops.stop, nodes.get("pc"), stops.RUN, [("job:1", "r1" if known else "")])
+    assert view["state"] == "canceled" and _stops() == []
+
+
+@pytest.mark.parametrize("broken", [None, [1, None, "x", []], "文字", {"a": 1}, [{"id": "run:k"}], [{"at": "きのう"}], [{"run": 5}], [{"key": None}], [{"what": "知らない種類"}], [{"next_at": "あす"}]])
+def test_a_broken_note_does_not_stop_the_health_check(world, broken):
+    """目的: 控えの形が壊れていても、その機械の健康確認を落とさず、次の取り消しも伝えられる。壊れていない行は生かす。
+    評価: 壊した控えと正しい 1 行を置き、健康確認の答えと、正しい行が伝わる事を見る。対象: stops._all・came。根拠: 2027-01-03 の点検（健康確認が毎回落ちた）。"""
+    from app.addons import remote, stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    node, view = nodes.get("pc"), _started(world)
+    good = stops._row(node, stops.RUN, "job:1", "r1")  # noqa: SLF001
+    rows = [{**good, "id": f"run:bad{n}", **one} if isinstance(one, dict) and len(one) == 1 and "id" not in one else one for n, one in enumerate(broken)] if isinstance(broken, list) else broken
+    remote.update(lambda raw: raw.update(stops=[*rows, good] if isinstance(rows, list) else rows))
+    assert world.call(nodes.probe, node)["ok"] is True
+    if not isinstance(rows, list):
+        world.call(stops.stop, node, stops.RUN, [("job:1", "r1")])
+    _settled(world, lambda: view["state"] == "canceled" and not stops._rows(node))  # noqa: SLF001
+
+
+def test_the_health_check_survives_a_failure_in_the_cancels(world, monkeypatch):
+    """目的: 取り消しの後始末が落ちても、健康確認は続ける。評価: 控えを読む所で投げる。対象: nodes.probe・stops.came。"""
+    from app.addons import stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    monkeypatch.setattr(stops, "_rows", lambda _node: 1 / 0)
+    assert world.call(nodes.probe, nodes.get("pc"))["ok"] is True
+
+
+@pytest.mark.parametrize("code", ["lender_busy", "lender_address", "lender_certificate", "lender_key"])
+def test_a_lender_that_is_busy_or_unreadable_for_now_keeps_the_cancel(world, monkeypatch, code):
+    """目的: 使用中・住所や証明書や鍵の食い違いは、後で直る。取り消しを捨てない。使用中（ゲーム中など）だけは間を延ばさず、次の健康確認で伝える。
+    評価: 1 度断らせ、控えが残る事と、次に聞くまでの間の有無を見て、直った後に伝わる事を見る。対象: stops._deliver。根拠: 2027-01-03 の点検（ここを壊しても試験が落ちなかった）。"""
+    from app.addons import remote, stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    node, view, tell = nodes.get("pc"), _started(world), stops._tell  # noqa: SLF001
+
+    async def refuse(*_):
+        raise remote.RemoteError(code, "いまは受けられません", 409)
+
+    monkeypatch.setattr(stops, "_tell", refuse)
+    world.call(stops.stop, node, stops.RUN, [("job:1", "r1")])
+    [row] = _stops()
+    assert ("next_at" in row) == (code != "lender_busy") and view["state"] == "running"
+    monkeypatch.setattr(stops, "_tell", tell)
+    remote.update(lambda raw: raw["stops"][0].update(next_at=0))
+    world.call(nodes.probe, node)
+    _settled(world, lambda: not _stops())
+    assert view["state"] == "canceled"
+
+
+def test_starting_again_stops_the_cancel_that_is_on_its_way(world, monkeypatch):
+    """目的: 同じ印の物をもう一度始める時、いま伝えている最中の取り消しも止める。ほかの印の取り消しは、そのまま伝える。
+    評価: 1 件目を伝えている途中で forget を呼び、1 件目は届かず、2 件目は届く事を見る。対象: stops.forget・_deliver。根拠: 2027-01-03 の点検（試験が無かった）。"""
+    from app.addons import stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    node, began, told = nodes.get("pc"), [], []
+
+    async def tell(_node, row):
+        began.append(row["key"])
+        await asyncio.sleep(0.5 if row["key"] == "one" else 0)
+        told.append(row["key"])
+
+    async def scenario():
+        telling = asyncio.create_task(stops.stop(node, stops.COPY, [("one", ""), ("two", "")]))
+        while not began:
+            await asyncio.sleep(0.01)
+        assert await stops.forget(node, stops.COPY, "one") is True
+        await telling
+
+    monkeypatch.setattr(stops, "_tell", tell)
+    world.client.portal.call(scenario)
+    assert began == ["one", "two"] and told == ["two"] and _stops() == [] and world.call(stops.forget, node, stops.COPY, "one") is False
+
+
+def test_cancels_waiting_in_line_do_not_each_wait_for_a_lost_lender(world, monkeypatch):
+    """目的: 届かないと分かった機械へ、順番を待っていた取り消しが 1 つずつ待ち直さない（10 件なら 10 倍かかる）。控えは全部残り、次に相手が答えた時に伝わる。
+    評価: 届かない相手へ 3 件を同時に伝え、試した数を見る。その後の健康確認で 3 件とも伝わる。対象: stops._Line.lost。根拠: 2027-01-03 の点検（試験が無かった）。"""
+    from app.addons import remote, stops
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    node, tried, lost = nodes.get("pc"), [], [True]
+
+    async def tell(_node, row):
+        tried.append(row["key"])
+        await asyncio.sleep(0.05)
+        if lost:
+            raise remote.RemoteError("lender_lost", "通信が切れたまま戻りません")
+
+    async def scenario():
+        await asyncio.gather(*[stops.stop(node, stops.COPY, [(name, "")]) for name in ("a", "b", "c")])
+
+    monkeypatch.setattr(stops, "_tell", tell)
+    world.client.portal.call(scenario)
+    assert len(tried) == 1 and len(_stops()) == 3
+    lost.clear()
+    world.call(nodes.probe, node)
+    _settled(world, lambda: not _stops())
+    assert sorted(tried[1:]) == ["a", "b", "c"]
+
+
+WRITER = """
+import sys
+from pathlib import Path
+from app.addons import remote, stops
+remote.data_dir = lambda: Path(sys.argv[-1])
+node = {"id": "pc", "created_at": 1}
+print("ready", flush=True)
+sys.stdin.readline()
+for n in range(40):
+    stops._keep([stops._row(node, stops.WORK, f"{sys.argv[1]}:{n}", "")])
+    remote.update(lambda raw: raw.setdefault("machines", {}).update({f"{sys.argv[1]}:{n}": {"state": "approved"}}))
+"""
+
+
+def _process(tmp_path, code: str, *args: str) -> subprocess.Popen:
+    """同じ置き場を使う、本体とは別のプロセス（./deck.sh work run と同じ立場）。"""
+    found = subprocess.Popen([sys.executable, "-c", code, *args, str(tmp_path / "shared")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                             cwd=Path(__file__).parents[1], env={**os.environ, "CONTROL_DECK_ISOLATED": "1"})
+    assert found.stdout.readline().strip() == "ready"
+    return found
+
+
+def test_two_processes_writing_at_once_lose_nothing(tmp_path):
+    """目的: 本体と、コマンドを配る別のプロセスが同時に書いても、取り消しの控えも許可の記録も消えない。錠のファイルは 0600。評価: 2 つのプロセスで 40 件ずつ交互に書き、全部残る。
+    対象: remote.update・jsonfile.locked。根拠: 2027-01-03 の点検（120 件中 66 件しか残らなかった）。"""
+    (tmp_path / "shared").mkdir()
+    both = [_process(tmp_path, WRITER, name) for name in ("a", "b")]
+    for one in both:
+        one.stdin.write("go\n")
+        one.stdin.flush()
+    assert [one.wait(60) for one in both] == [0, 0]
+    raw = json.loads((tmp_path / "shared" / "addon-borrow.json").read_text())
+    assert len(raw["stops"]) == 80 and len(raw["machines"]) == 80
+    assert (tmp_path / "shared" / "addon-borrow.json.lock").stat().st_mode & 0o777 == 0o600
+
+
+HOLDER = """
+import sys
+from pathlib import Path
+from app import jsonfile
+from app.addons import remote
+remote.data_dir = lambda: Path(sys.argv[-1])
+with jsonfile.locked(remote._path()):
+    print("ready", flush=True)
+    sys.stdin.readline()
+"""
+
+
+def test_a_process_stuck_with_the_lock_does_not_stop_the_screen_or_the_health_check(world, monkeypatch, tmp_path):
+    """目的: 錠を持ったまま固まったプロセスがいても、画面の読み込みと健康確認は待たず、書く側も上限だけ待って先へ進む。落ちたプロセスの錠は残らない。
+    評価: 別のプロセスに錠を持たせ、画面の口・健康確認・書き込みの時間を見る。そのプロセスを止めると、すぐ書ける。対象: jsonfile.locked・stops.came。"""
+    from app import jsonfile
+    from app.addons import remote
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    (tmp_path / "shared").mkdir()
+    monkeypatch.setattr(remote, "data_dir", lambda: tmp_path / "shared")
+    (tmp_path / "shared" / "addon-borrow.json").write_bytes((tmp_path / "data" / "addon-borrow.json").read_bytes())
+    holder = _process(tmp_path, HOLDER)
+    try:
+        def seconds(work) -> float:
+            began = time.monotonic()
+            work()
+            return time.monotonic() - began
+
+        assert seconds(lambda: world.client.get("/api/v1/addon-borrow/machines/pc").raise_for_status()) < 1
+        assert seconds(lambda: world.call(nodes.probe, nodes.get("pc"))) < 1
+        assert jsonfile.LOCK_WAIT_S <= seconds(lambda: remote.update(lambda raw: raw.update(mark=1))) < jsonfile.LOCK_WAIT_S + 1
+        assert remote.load()["mark"] == 1 and "pc" in remote.load()["machines"]
+    finally:
+        holder.kill()
+        holder.wait(10)
+    assert seconds(lambda: remote.update(lambda raw: raw.update(mark=2))) < 0.5
 
 
 # ---- 資料を渡す ----

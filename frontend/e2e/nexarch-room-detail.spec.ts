@@ -29,6 +29,36 @@ const tabButton = (page: Page, name: string | RegExp) => page.getByRole("group",
 const setting = (page: Page, id: string) => page.locator(`[data-setting="${id}"]`);
 const confirmDialog = (page: Page, text: string) => page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: text });
 
+// 目的: 休んでいる機械のチームを止めた後、Nexarch の画面でも「起きたら止める」と分かり、「再開」で取りやめられること。
+// 評価: 止める → 確かめる → 返事の文が出て、帯が待ちに変わり、「止める」が「再開」になる。横にはみ出さない。
+// 対象: file:frontend/src/features/commander/LeaderTimeline.tsx, file:frontend/src/features/commander/TeamMachine.tsx, api:POST /api/v1/commander/teams/{team_id}/leader/stop。根拠: docs/remote-teams.md の 7。
+test("休んでいる機械のチームを止める（詳細・320px）", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await page.setViewportSize({ width: 320, height: 900 });
+  await establishSession(page, context);
+  const world = makeWorld();
+  const team = world.full.find((row) => row.id === IDS.csv)!;
+  const remote = { machine: "pc", name: "推論 PC", step: "running", uncommitted: false, left_out: [], problem: "", seen: Date.now() / 1000 - 300, closed: false, lost: "応答がありません" };
+  Object.assign(team, { machine: "pc", remote });
+  await mockRoom(page, world);
+  await page.route(/\/leader\/stop$/, (route) => {
+    team.remote = { ...remote, stopping: true };
+    return route.fulfill({ json: { stopped: false, note: "推論 PC は休んでいるか、つながりません。起こさずに、次に起きた時に止めます" } });
+  });
+  await page.goto(`/commander?view=team&team=${IDS.csv}`);
+  const detail = page.locator("[data-team-detail]");
+  await detail.locator("[data-team-stop]").click();
+  await confirmDialog(page, "止めますか").getByRole("button", { name: "止める", exact: true }).click();
+  await expect(page.getByText("起こさずに、次に起きた時に止めます")).toBeVisible();
+  await expect(detail.locator("[data-team-leader-run]")).toContainText("相手の機械が起きたら止めます");
+  await expect(detail.locator("[data-team-remote]")).toContainText("推論 PC が次に起きた時に止めます");
+  await expect(detail.locator("[data-team-stop]")).toHaveCount(0);
+  await noOverflow(page);
+  await page.screenshot({ path: "test-results/nexarch-remote-stopping-320.png" });
+  await detail.locator("[data-team-resume]").first().click();
+  await expect.poll(() => world.calls).toContain(`POST teams/${IDS.csv}/leader/resume`);
+});
+
 for (const [label, width, height] of [["320", 320, 900], ["390", 390, 900], ["1280", 1280, 1000]] as const) {
   test(`詳細のタブ ${label}px: 進み具合・やり取り・成果を分け、要対応は常に上。止める・取り込むは確かめる`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");

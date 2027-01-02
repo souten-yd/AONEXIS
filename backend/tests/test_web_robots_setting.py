@@ -352,8 +352,8 @@ ESCAPES = {
 @asynccontextmanager
 async def _one_chrome(monkeypatch):
     """中にいる間の browser.session を、1 つの本物の Chrome の使い回しにする（起こすのと閉じるのに、機械によっては 1 回 15 秒ほどかかる）。
-    1 回ごとに、空のページへ戻して、止めた記録を捨てる。関所・中継・読み方は、製品の物のまま。"""
-    async with browser.session(policy=egress.DEFAULT_POLICY, timeout_s=browser.SESSION_TIMEOUT_S) as chrome:
+    1 回ごとに、空のページへ戻して、止めた記録を捨てる。関所・中継・読み方は、製品の物のまま。時間切れも、製品と同じ長さを 1 回ごとに掛ける（全部の回の合計に掛けると、遅い機械で落ちる）。"""
+    async with browser.session(policy=egress.DEFAULT_POLICY, timeout_s=browser.SESSION_TIMEOUT_S * 10) as chrome:
         @asynccontextmanager
         async def again(**_opts):
             for left in range(20, -1, -1):        # 止められた移動の、失敗の面がまだ開いている途中だと割り込まれるので、落ち着くまで
@@ -366,7 +366,8 @@ async def _one_chrome(monkeypatch):
                     await asyncio.sleep(0.2)
             chrome.refusal, chrome.refused_frames = "", 0
             chrome.proxy.events.clear()
-            yield chrome
+            async with asyncio.timeout(browser.SESSION_TIMEOUT_S):
+                yield chrome
 
         with monkeypatch.context() as patched:
             patched.setattr(browser, "session", again)

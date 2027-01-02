@@ -308,6 +308,33 @@ def test_a_waiting_message_keeps_its_own_request_not_to_wake(admin_client, monke
     assert seen == [("ふつう", False, False), ("起こさずに", True, True), ("またふつう", False, False)]
 
 
+@pytest.mark.parametrize(("stored", "pressed"), [(True, False), (False, True), (True, True)])
+def test_sending_now_follows_the_press(admin_client, monkeypatch, stored, pressed):
+    """目的: 止まっていた発言を人が「今すぐ送る」で送る時は、入れた時ではなく、押した時の頼み方で動く（中断した回の「再開」と同じ扱い）。
+    評価: 「起こさずに」で入れた・ふつうに入れた発言を、逆の頼み方で押して送り、始まった回と Job の印を見る。対象: chat_queue.dispatch_queue_now。根拠: 2027-01-03 の点検。"""
+    from app.database import SessionLocal
+    from app.models import ChatMessage, Conversation, User
+
+    seen, cid = [], f"n{time.time_ns()}"
+    _chat_turn(monkeypatch, seen)
+    with SessionLocal() as db:
+        db.add(Conversation(id=cid, owner_user_id=db.query(User).filter(User.username == "admin").one().id, title="t"))
+        db.flush()
+        db.add(ChatMessage(id=f"m{cid}", conversation_id=cid, role="assistant", content="", status="stopped", meta_json="{}"))
+        db.commit()
+
+    def post(path, quiet, body):
+        answer = admin_client.post(f"/api/v1/chat/conversations/{cid}/queue{path}", json=body, headers={**CSRF_HEADERS, **({prefs.NO_WAKE_HEADER: "no"} if quiet else {})})
+        assert answer.status_code in (200, 201), answer.text
+
+    post("", stored, {"content": "待っていた発言", "model": "test", "base_url": "http://127.0.0.1:9/v1", "hold": True})
+    post("/dispatch", pressed, {})
+    until = time.time() + 20
+    while not seen and time.time() < until:
+        time.sleep(0.02)
+    assert seen == [("待っていた発言", pressed, pressed)]
+
+
 def test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake(admin_client, monkeypatch, tmp_path):
     """目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
     評価: 送る時に書かれる記録を見て、中断した形から再開し、始まった回の印を見る。対象: chat_resume.save_record・_handle・resume_turn。"""
@@ -767,7 +794,7 @@ def test_a_booked_opencode_never_rouses_a_gaming_machine_behind_the_scenes(mac, 
 
 def test_the_booked_mark_cannot_be_made_up_and_never_sticks_to_a_shared_server(mac, peers, admin_client, monkeypatch, want):  # noqa: F811
     """目的: 予約の印は「起こさない」でも止まらないので、外の呼び手が書いた物は受けない。会話のサーバーは人の頼みと使い回すので、印を付けない。起動し直しても印は生きる。箱の中継は印を通す。
-    評価: 作り物・別の用途の鍵の印で頼む。会話の設定を予約の中で作る。対象: node_router.booked_header・_is_booked。"""
+    評価: 作り物・別の用途の鍵の印で頼む。会話の設定を予約の中で作る。対象: node_router.booked_header・_booking。"""
     from app.addons import agent_mcp
     from app.maintenance import sandbox_gateway
 
@@ -784,6 +811,44 @@ def test_the_booked_mark_cannot_be_made_up_and_never_sticks_to_a_shared_server(m
     monkeypatch.setattr(node_router, "_TURN_KEY", b"another start")
     _send(admin_client, real)
     assert len(woke) == 1
+
+
+@pytest.mark.parametrize(("days", "woken"), [(0, 1), (2.9, 1), (3.1, 0), (400, 0)])
+def test_the_booked_mark_lasts_for_days_and_then_wakes_nothing(mac, peers, admin_client, monkeypatch, want, days, woken):  # noqa: F811
+    """目的: 予約の印は、何日も動く予約の途中では切れない。期限を過ぎた印は、人の頼みにも予約にも戻さず、人の待っていない仕事として、何も起こさず、聞きもしない。どの実行の物かが印で分かる。
+    評価: 印を作った時刻をずらし、本物のゲートウェイへ頼んで、起こした数と問いを見る（人の頼みなら起こすか聞く設定で）。対象: node_router.booked_header・mark_background。根拠: 2027-01-03 の点検。"""
+    from app.addons import tokens
+
+    _asleep_pc(peers, games=False)
+    want(wake="auto")
+    woke, clock = _waker(monkeypatch, None), time.time
+    with monkeypatch.context() as patch:
+        patch.setattr(tokens.time, "time", lambda: clock() - days * 86400)
+        headers = _opencode(True)
+    mark = next(value for key, value in headers.items() if key.lower() == node_router.BOOKED_HEADER.lower())
+    claims = tokens.verify(mark, addon_id="control-deck", kind="booked", max_ttl_seconds=tokens.BOOKED_TOKEN_TTL_SECONDS, allow_expired=True)
+    assert claims["sub"] == "wf-booked" and claims["exp"] - claims["iat"] == tokens.BOOKED_TOKEN_TTL_SECONDS
+    _send(admin_client, headers)
+    assert (len(woke), len(_questions())) == (woken, 0)
+
+
+def test_whether_a_machine_may_be_woken_depends_on_who_asked(mac, peers, want):  # noqa: F811
+    """目的: 行き先の見込みと一覧も、だれの頼みかで答えを変える。人なら、訳のあるゲームをする機械と推論の機械を起こせる。予約なら、ゲームをする機械は起こさない。「起こさない」では、予約だけが推論の機械を起こせる。
+    評価: 受けている依頼の印だけを変えて、同じ機械について聞く。対象: node_router.may_wake。根拠: 2027-01-03 の点検（人と予約を取り違えても、試験が落ちなかった）。"""
+    _asleep_pc(peers)
+
+    def ask(booked, games, setting):
+        nodes.remember("pc", "games", games)
+        want(wake=setting)
+        token = node_router._booked.set(booked)  # noqa: SLF001
+        try:
+            return node_router.may_wake(nodes.get("pc"), "pc-main", need=wake.CHOSEN)
+        finally:
+            token.var.reset(token)
+
+    assert [ask(booked, True, "auto") for booked in (False, True)] == [True, False]
+    assert [ask(booked, False, "auto") for booked in (False, True)] == [True, True]
+    assert [ask(booked, False, "never") for booked in (False, True)] == [False, True]
 
 
 def test_a_booking_wakes_a_machine_nobody_has_looked_at_yet(mac, peers, monkeypatch, want):  # noqa: F811

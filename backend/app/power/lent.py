@@ -78,8 +78,13 @@ def run(session: Session, action: str, ask: str = "") -> None:
     全部の理由を見るには時間がかかるので、止める直前に、よく来る物だけをもう一度見る。その後に届いた仕事は受けたまま眠る（司令塔が起こす。addons/remote.Link）。"""
     global _stayed
     from app.models_mgmt import node_status
+    from app.terminals import activity
 
     time.sleep(1)
+    try:
+        activity.look(again=True)        # 受けた時の答えを使い回さない
+    except Exception:  # noqa: BLE001 - 読めない事は、下の in_use が理由にする
+        logger.warning("端末の様子を確かめ直せません", exc_info=True)
     if reasons := node_status.in_use() or node_status.taken() or _lost(action):
         _stayed = ask
         _audit("power.lend", borrower=session.id, result="canceled", name=session.name, power=action)

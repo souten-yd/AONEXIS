@@ -1283,7 +1283,10 @@ async def probe(node: dict) -> dict:
     if m_status == 200 or parsed.get("busy"):
         from app.addons import stops
 
-        stops.came(node)               # 眠っている間に伝えられなかった取り消しを、裏で伝える
+        try:
+            stops.came(node)           # 眠っている間に伝えられなかった取り消しを、裏で伝える
+        except Exception:  # noqa: BLE001 - 取り消しの後始末の失敗で、健康確認を落とさない
+            logger.exception("伝えていない取り消しを見られません node=%s", node["id"])
     if parsed.get("busy"):
         st.answered_at, st.game, st.busy_since = time.time(), parsed.get("game"), parsed.get("busy_since") or 0.0
         report_busy(node, parsed.get("reason") or "busy")

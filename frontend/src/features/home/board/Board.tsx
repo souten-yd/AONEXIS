@@ -109,13 +109,13 @@ export function MachineDetail({ m, standby, now, full }: { m: HomeMachine; stand
 }
 
 /** 様子の短い言葉 */
-const WAS: Record<string, string> = { running: "進行中", waiting: "質問待ち", queued: "順番待ち", idle: "返事待ち", done: "完了", failed: "失敗", gone: "終わった" };
+const WAS: Record<string, string> = { running: "進行中", waiting: "質問待ち", queued: "順番待ち", idle: "入力待ち", done: "完了", failed: "失敗", gone: "終わった" };
 export function Right({ t }: { t: Track }) {
   if (t.status === "waiting") return <span className="hb-chip">質問</span>;
   if (t.status === "done") return <span className="hb-pg ok"><HomeIcon name="check" />{t.part ? "合流" : "完了"}</span>;
   if (t.status === "failed") return <span className="hb-pg bad">失敗</span>;
   if (t.status === "queued") return <span className="hb-pg q">待機</span>;
-  if (t.status === "idle") return <span className="hb-pg q">返事待ち</span>;
+  if (t.status === "idle") return <span className="hb-pg q">入力待ち</span>;
   if (t.status === "gone") return <span className="hb-pg q">終わった</span>;
   if (t.status === "seen") return <span className="hb-pg q">{t.was === "running" ? "動いていた" : WAS[t.was]}</span>;
   const p = t.progress;

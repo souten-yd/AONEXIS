@@ -72,7 +72,7 @@ def test_every_place_under_data_has_a_rule():
     ("control-deck.db", "db"), ("control-deck.db-wal", "db"), ("knowledge/general.sqlite3", "db"), ("knowledge/graphs/a.sqlite3", "db"), ("rag/chat-1.db", "db"),
     ("knowledge/blobs/ab/" + "a" * 64, "files"), ("chat-uploads/x/資料.pdf", "files"), ("@projects/試し/main.py", "files"), ("news/settings.json", "files"),
     ("secret.key", "key"), ("knowledge-storage.json", "aside"),
-    ("addon-token.key", "own"), ("secret-previous.key", "own"), ("nodes.json", "own"), ("llm-gateway.json", "own"), ("feature-data/media-forge/state.db", "own"), ("addon-lending/borrowers.json", "own"),
+    ("addon-token.key", "own"), ("secret-previous.key", "own"), ("nodes.json", "own"), ("llm-gateway.json", "own"), ("feature-data/media-forge/state.db", "own"), ("addon-lending/borrowers.json", "own"), ("addon-borrow.json", "own"), ("addon-borrow.json.lock", "own"),
     ("ai-commander/teams.json", "own"), ("ai-commander/settings.json", "files"), ("integrations/opencode/settings.json", "own"), ("integrations/opencode/reports/a.md", "files"),
     ("board/cli-events.json", "own"), ("board/settings.json", "files"), ("known-hosts.json", "own"), ("standby/permits.json", "own"), ("models/a.gguf", "own"), ("project-lab/live/a", "own"),
 ])

@@ -1,6 +1,6 @@
 // 目的: ほかの機械で開いた CLI・端末の行が、その機械が休んでもホームに残り、「いま」の様子と間違えないこと。
-//   - 休ませた推論 PC の行は「休んでいます・38 分前の様子」。進行中・質問・返事待ちの数にも、見出しにも数えない。押すと、その機械の端末を開く。
-//   - 開いたままの CLI（この機械）は「返事待ち」。「質問」とは言わない。
+//   - 休ませた推論 PC の行は「休んでいます・38 分前の様子」。進行中・質問・入力待ちの数にも、見出しにも数えない。押すと、その機械の端末を開く。
+//   - 開いたままの CLI（この機械）は「入力待ち」。「質問」とは言わない。
 //   - 動いている途中で応答が無くなった機械の行は「止まったかもしれません」と言い、見出しで知らせる。見ていない間に終わった行は、完了とも失敗とも言わない。
 //   - 320・390（スマホ）と 1440（PC）× 明るい・暗い: 横にはみ出さない。スマホの行は、ほかの行と同じく高さ 44px から。
 // 対象: frontend/src/features/home/board/（model.ts・Board.tsx・Dense.tsx・Graph.tsx）。
@@ -27,13 +27,13 @@ for (const state of ["rest", "lost"] as const) for (const [w, h] of [[1440, 900]
     if (w < 640) {
       const more = page.getByTestId("home-more");
       if (await more.count()) await more.click();           // 入りきらない行は「ほか n」に畳まれている
-      await expect(page.getByTestId("home-work-counts")).toContainText("返事待ち 1");
+      await expect(page.getByTestId("home-work-counts")).toContainText("入力待ち 1");
       await expect(page.getByTestId("home-work-counts")).not.toContainText("質問");
       for (const box of await page.getByTestId("home-track").evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(43.5);
     }
     const row = (text: string) => page.getByTestId("home-track").filter({ hasText: text });
     await expect(page.getByTestId("home-track")).toHaveCount(5);
-    await expect(row("claude（notes）")).toContainText("返事待ち");
+    await expect(row("claude（notes）")).toContainText("入力待ち");
     await expect(row("codex（")).toContainText(state === "rest" ? "休んでいます・38 分前の様子" : "応答がありません・38 分前の様子");
     if (state === "lost") await expect(row("make（app）")).toContainText("止まったかもしれません・38 分前");
     else expect(await row("claude（app）").evaluate((el) => (el.closest("a") ?? el.querySelector("a"))!.getAttribute("href"))).toBe("/terminal?on=pc&session=bbbbbbbb");
@@ -45,3 +45,22 @@ for (const state of ["rest", "lost"] as const) for (const [w, h] of [[1440, 900]
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/far-${state}-${w}-${scheme}.png`, fullPage: w < 1024 });
   });
 }
+
+// 電源の確認: 入力を待っているだけの端末を「いま止めると困る物」と言わず、閉じる物として別に知らせる（2027-01-03 の点検）。
+test("電源の確認: 開いたままの端末は「閉じる物」", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await presetNewHome(page, { theme: "light", motion: "calm" });
+  await mockNewHome(page, { attention: [], appsOk: true, board: "rest" });
+  await page.route("**/api/v1/system/power/safety", (route) => route.fulfill({ json: {
+    running_apps: 0, running_workflows: 0, connected_terminals: 0, connected_remote_desktops: 0, totp_required: false, totp_enabled: false, immediate: true,
+    reasons: ["端末で動いている作業 1 件"], left_open: ["入力待ちで開いたままの端末 2 件"] } }));
+  await page.goto("/");
+  await expect(page.getByTestId("home-board")).toBeVisible();
+  await page.getByRole("button", { name: "アカウントと操作" }).first().click();
+  await page.getByText("Shut Down PC").click();
+  await expect(page.getByTestId("power-in-use")).toHaveText("いま止めると困る物: 端末で動いている作業 1 件");
+  await expect(page.getByTestId("power-left-open")).toHaveText("シャットダウンすると閉じる物: 入力待ちで開いたままの端末 2 件");
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/power-1440.png` });
+});

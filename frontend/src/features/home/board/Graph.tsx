@@ -32,7 +32,7 @@ function useGeo(host: RefObject<HTMLElement | null>, key: string): Geo | null {
   return geo;
 }
 
-/** 進んでいない行（順番待ち・返事待ち・最後に見た様子）。線は破線、先は輪 */
+/** 進んでいない行（順番待ち・入力待ち・最後に見た様子）。線は破線、先は輪 */
 const STILL = new Set<string>(["queued", "idle", "seen"]);
 const lineKind = (t: Track) => (t.status === "done" || t.status === "gone" || t.status === "failed" ? "hb-g-done" : STILL.has(t.status) ? "hb-g-queued" : "");
 const spineKind = (state: string, used: boolean, worry = true) => (state === "unreachable" && worry ? "cut" : state === "unreachable" ? "off" : state === "asleep" || state === "off" ? "off" : used ? "on" : "");

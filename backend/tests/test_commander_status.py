@@ -8,6 +8,8 @@
 """
 from __future__ import annotations
 
+import pytest
+
 from app.commander import consoles, status
 
 # 実機の Claude Code の作業中の画面（2026-11-27、縮めた）
@@ -173,3 +175,52 @@ def test_narrow_screen_with_queued_message_is_still_working():
     assert judged["last_line"].startswith("· Drizzling… (2m 39s")
     spinner_only = "· Thinking… (12s · ↓ 3k tokens)\n❯ \n"
     assert status.classify("claude", spinner_only, program="claude")["state"] == status.WORKING
+
+
+RULE = "─" * 40
+REST = f"{RULE}\n❯ \n{RULE}\n  ⏵⏵ auto mode on · ? for shortcuts\n"          # 中断の案内が無い下端
+TODO = "".join(f"  {'⎿  ' if at == 0 else '   '}◻ やる事 {at}\n" for at in range(12))
+
+
+@pytest.mark.parametrize("line", [
+    "✻ Drizzling… (59m 39s · ↓ 1.5k tokens)", "✻ Drizzling… (1h 2m 39s · ↓ 1.5k tokens)", "✻ Drizzling… (2h · thinking)",
+    "✻ Fixing the tests… (2m 39s · ↓ 1.5k tokens)", "✽ 試験を直しています… (8s)", "✢ Fixing the tests… (thinking · 1h 3s)"])
+@pytest.mark.parametrize("below", ["", TODO])
+def test_working_line_in_every_length_and_shape(line, below):
+    """作業中の行は、1 時間を超えても、語が複数でも、下にやる事が並んでいても、作業中と判定する。
+
+    根拠: 2027-01-03 の点検。時間の h・複数の語・下の 8 行より上の行を読めず「入力待ち」になり、眠らせてよい側に倒れた。
+    """
+    text = f"● 直します。\n\n{line}\n{below}{REST}"
+    assert status.classify("claude", text)["state"] == status.WORKING and not status.asking("claude", text)
+
+
+def test_old_working_line_above_the_answer_does_not_hide_a_limit():
+    """上に残った作業中の行は、その後に答えが続いていれば見ない（上限の表示を隠すと、自動再開が止まる）。"""
+    text = f"✻ Fixing the tests… (2m 39s)\n\n● 続きを書きます。\n  ⎿  You've hit your 5-hour limit · resets 10:20pm (Asia/Tokyo)\n\n{REST}"
+    assert status.classify("claude", text)["state"] == status.LIMITED
+    later = text.replace(REST, "") + f"✻ Fixing the tests… (3s)\n{TODO}{REST}"
+    assert status.classify("claude", later)["state"] == status.WORKING
+
+
+@pytest.mark.parametrize("cli,text", [
+    ("claude", CLAUDE_WAITING), ("claude", f"● 終わりました。\n\n✻ Worked for 1h 2m 39s\n\n{REST}"), ("claude", f"● 終わりました。\n  5 tasks (3 done, 2 open)\n{TODO}{REST}"),
+    ("claude", f"{RULE}\n  Bash command\n  Do you want to proceed?\n  ❯ 1. Yes\n    2. No\n\n  Esc to cancel\n"), ("claude", f"● 直しました。\n{RULE}\n❯ 次は\n  これも\n{RULE}\n  ? for shortcuts\n"),
+    ("claude", f"● Bash(timeout 30s make)\n  ⎿  Done\n\n● 直しました。\n- 待ち (5m)\n\n✻ Conversation compacted (ctrl+o for history)\n\n{REST}"),
+    ("claude", "╭──────────╮\n│ >        │\n╰──────────╯\n  ? for shortcuts\n"),
+    ("codex", CODEX_WAITING), ("codex", "• 直しました。\n\n─ Worked for 1h 02m ────\n\n› Ask Codex to do anything\n\n  ? for shortcuts\n"), ("codex", "  Would you like to run it?\n› 1. Yes, proceed (y)\n  2. No (esc)\n"),
+    ("opencode", OPENCODE_WAITING)])
+def test_asking_when_the_input_is_open(cli, text):
+    """入力欄か、選ぶ窓が下に出ていて、作業中の印が無ければ「入力を待っている」と言える。"""
+    assert status.classify(cli, text)["state"] == status.WAITING and status.asking(cli, text)
+
+
+@pytest.mark.parametrize("cli,text", [
+    ("claude", CLAUDE_WORKING), ("claude", CLAUDE_WORKING_NARROW_QUEUED), ("claude", ""), ("claude", "● 直しました。\n"), ("claude", "❯ 直して\n● 直しました。\n  Showing detailed transcript\n"),
+    ("claude", f"● 見ます。\n\n◐ Compiling the plan\n  ⎿  まだ途中\n{REST}"), ("claude", f"● 見ます。\n\n✻ Thinking…\n{REST}"), ("claude", REST.replace("auto mode on", "auto mode on · 1 shell, 1 monitor")),
+    ("claude", f"✻ Worked for 3m 2s · 1 shell still running\n\n{REST}"), ("claude", REST.replace("auto mode on", "2 background tasks")), ("codex", CODEX_WORKING), ("codex", "• Waiting for background terminal (1h 02m 03s)\n› Ask Codex to do anything\n  ? for shortcuts\n"),
+    ("codex", "• 始めました。\n  1 background terminal running · /ps to view\n› Ask Codex to do anything\n"), ("codex", "› 直して\n" + "  途中\n" * 20), ("opencode", "  ⬝⬝■■ esc interrupt      ctrl+p commands\n"), ("opencode", "途中\n"),
+    ("gemini", "> Type your message\n"), ("other", "> \n")])
+def test_not_asking_when_unsure(cli, text):
+    """作業中・裏の仕事がある・入力欄が見えない・知らない形の行が入力欄の上にある時は、「入力を待っている」と言わない。"""
+    assert not status.asking(cli, text)

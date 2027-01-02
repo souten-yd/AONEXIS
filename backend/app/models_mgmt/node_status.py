@@ -132,12 +132,12 @@ def slots_section(items: list[dict]) -> dict:
 
 def in_use() -> list[str]:
     """この機械を止めると困る理由（空なら眠らせても電源を切ってもよい）。司令塔が止める前に読む（node_ops.idle_tick）。
-    更新の再起動を待つ理由（auto_update.busy_reasons: 推論・Job・Add-on の GPU）に、電源を切ると消える物を足す: 端末の作業・Project Lab の実行・SSH・画面の前の人。
+    更新の再起動を待つ理由（auto_update.busy_reasons: 推論・Job・Add-on の GPU。開いているだけの OpenCode は、眠っても残るので除く）に、電源を切ると消える物を足す: 端末の作業・Project Lab の実行・SSH・画面の前の人。
     頼まれて働く Add-on は数えない。ほかの Add-on は常駐して働く物とみなし、有効な間は止めない（_resident_addons）。確かめられない物も理由にする。
     ほかの機械へ渡るので、種類と件数だけにする（会話の書き出し・文書名・打ったコマンドは入れない）。止める Add-on を選べるよう、Add-on の名前だけは入れる。"""
     from app.maintenance.auto_update import busy_reasons
 
-    reasons = busy_reasons(titles=False)
+    reasons = busy_reasons(titles=False, sessions=False)
     for check in (_self_update, _terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop,
                   _outside_clis, lambda: _outside_work(ours=bool(reasons)), _sleep_blockers, _soon):
         try:
@@ -159,7 +159,7 @@ def taken() -> list[str]:
     """止める直前に見る、すぐ調べられる理由だけ（推論・Job・ほかの機械から任された仕事）。"""
     from app.maintenance.auto_update import busy_reasons
 
-    return busy_reasons(titles=False) + lent_out()
+    return busy_reasons(titles=False, sessions=False) + lent_out()
 
 
 def lent_out() -> list[str]:
@@ -198,7 +198,7 @@ def left_open() -> list[str]:
         logger.warning("開いたままの端末を確かめられません", exc_info=True)
         return ["開いたままの端末を確かめられない"]
     count = list(seen.terminals.values()).count(activity.WAITING) + seen.outside[activity.WAITING]
-    return [f"返事待ちで開いたままの端末 {count} 件"] if count else []
+    return [f"入力待ちで開いたままの端末 {count} 件"] if count else []
 
 
 def _project_runs() -> list[str]:
