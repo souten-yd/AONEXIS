@@ -66,7 +66,7 @@ def fake(monkeypatch):
         "runtimes": {"endpoints": [], "failed": []}, "apps": {"total": 0, "running": 0, "failed": 0, "items": []},
         "attention": [], "jobs": {"items": [], "running": 0}, "cloud": {"running": []},
         "cloud_balance": None, "news": {"digests": {}, "items": []}, "addons": {"revision": 1, "items": []},
-        "host": {"boot_time": 1},
+        "host": {"boot_time": 1}, "machines": {"items": [], "standby": None}, "work": {"items": [], "running": 0, "waiting": 0},
     }
     patched = {}
     for name in values:

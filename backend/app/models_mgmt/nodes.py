@@ -679,7 +679,8 @@ def auth_headers(node: dict) -> dict[str, str]:
 
 class State:
     __slots__ = ("stat", "fetch", "healthy", "fails", "cooldown_until", "busy", "busy_reason", "inflight", "last_checked",
-                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used")
+                 "last_error", "slots_auto", "slots_busy_remote", "gpu", "vram", "info", "model_info", "chosen", "loaded", "switching", "switch_cost_ms", "ca_verified", "last_used",
+                 "in_use", "answered_at", "stood", "turned_at")
 
     def __init__(self) -> None:
         self.stat = Stat()
@@ -704,6 +705,16 @@ class State:
         self.switch_cost_ms = 0.0               # 切り替えの費用の見積り（ms。遅延に足して比べる）
         self.ca_verified = False                # ピン留めなしの https で、CA の検証つきの接続が成功した（健康確認）
         self.last_used = 0.0                    # 最後に要求を振った時刻（monotonic。使われていないときの自動の眠りの起点。node_ops.idle_tick）
+        self.in_use: list[str] = []             # 相手の AONEXIS が言った「いま使われている理由」（/node の in_use。ホームに出す）
+        self.answered_at = 0.0                  # 最後に答えた時刻（last_checked は、答えが無かった確認でも進む）
+        self.stood = ""                         # いまの様子（答える・答えない・使えない理由）。turned_at が変わり目を知るのに使う
+        self.turned_at = 0.0                    # その様子になった時刻（0 = この AONEXIS が始まる前からなので、分からない）
+
+    def turn(self) -> None:
+        """様子が変わったら、その時刻を覚える（ホームの「いつから」）。busy・healthy を変えた所で呼ぶ。"""
+        now = self.busy_reason or "busy" if self.busy else "down" if self.healthy is False else "up"
+        if now != self.stood:
+            self.stood, self.turned_at = now, time.time() if self.stood else 0.0
 
 
 _states: dict[str, State] = {}
@@ -748,6 +759,7 @@ def report_failure(node: dict, error: str = "") -> None:
         st.cooldown_until = time.monotonic() + COOLDOWN_SECONDS
         if st.fails >= _fail_threshold(node):
             st.healthy = False
+            st.turn()
     logger.warning("推論ノード %s の失敗を記録しました（%d 回目）: %s", node["id"], st.fails, error[:120])
 
 
@@ -763,6 +775,7 @@ def report_busy(node: dict, reason: str = "gaming") -> None:
     st = state(node["id"])
     with _lock:
         st.busy, st.busy_reason = True, str(reason or "busy")[:40]
+        st.turn()
     logger.warning("推論ノード %s は busy（%s）なので外しました", node["id"], st.busy_reason)
 
 
@@ -771,6 +784,7 @@ def report_success(node: dict, ms: float, status: int = 200) -> None:
     with _lock:
         st.stat.observe(ms, status, count_slow=False)
         st.fails, st.healthy, st.cooldown_until = 0, True, 0.0
+        st.turn()
 
 
 def _merge_v1_context(model_info: list | None, v1_data: list) -> list | None:
@@ -836,6 +850,8 @@ def parse_status(body: Any) -> dict:
     for key in ("gpu", "vram", "models", "slots"):
         if key in body:
             out[key] = body[key]
+    if isinstance(body.get("in_use"), list):
+        out["in_use"] = [str(one)[:200] for one in body["in_use"][:20]]
     if "fetch" in body:
         f = body["fetch"]
         out["fetch"] = ({k: f.get(k) for k in ("queued", "running", "state", "target", "bytes_done", "bytes_total", "speed_bps", "eta_s", "paused_reason", "message")}
@@ -1115,6 +1131,7 @@ async def probe(node: dict) -> dict:
 
         await node_ops.after_probe(node, parsed)       # 代理の出来事（ゲーム・配信・異常・戻し）を拾い、板と通知へ。失敗しても健康確認は続ける
     if parsed.get("busy"):
+        st.answered_at = time.time()
         report_busy(node, parsed.get("reason") or "busy")
         result.update(busy=True, reason=st.busy_reason)
         return result
@@ -1141,6 +1158,8 @@ async def probe(node: dict) -> dict:
             st.model_info = _merge_v1_context(parsed["models"] if isinstance(parsed.get("models"), list) else None, m_body["data"])
             st.loaded = parsed.get("loaded")
             st.fetch = parsed.get("fetch")
+            st.in_use, st.answered_at = parsed.get("in_use") or [], time.time()
+            st.turn()
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
         infer = await _probe_infer(node, base, headers)

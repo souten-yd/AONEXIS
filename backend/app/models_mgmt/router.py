@@ -259,6 +259,14 @@ def get_ai_tasks(user: User = Depends(require_permission("workflows.run"))):
     return llm_tasks.view()
 
 
+@router.get("/ai-map")
+def get_ai_map(user: User = Depends(require_permission("settings.manage"))):
+    """AI の早見表（models_mgmt/ai_map.py）。作業ごとの、いま使うモデルと場所・次の候補・変える所。今ある設定を読むだけで、起動も通信もしない。"""
+    from app.models_mgmt import ai_map
+
+    return ai_map.collect()
+
+
 @router.put("/ai-tasks")
 def put_ai_tasks(body: AiTasksBody, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
     """AI を使う作業の入切を変える（渡した項目だけ）。"""

@@ -68,6 +68,9 @@ SECTIONS: dict[str, Section] = {s.name: s for s in (
     Section("news", None, 60, 60, per_user=True),
     Section("addons", None, 300, 300, revision=lambda: _addon_revision(), max_age=300),
     Section("host", "system.view", 0, 0),
+    Section("machines", "system.view", 10, 5),
+    Section("work", "workflows.run", 10, 5, per_user=True),
+    Section("machine_uses", "system.view", 20, 20, expose=False),          # この機械の使用中の理由（OS にも聞くので、長めに使い回す）
     Section("cloud_balance", "settings.manage", _BALANCE_TTL, _BALANCE_TTL, expose=False),
 )}
 
@@ -197,6 +200,10 @@ def _is_busy(name: str, value: Any) -> bool:
         return int(value.get("running") or 0) > 0
     if name == "cloud":
         return bool(value.get("running"))
+    if name == "machines":
+        return any(item["state"] in ("working", "waking") for item in value.get("items", []))
+    if name == "work":
+        return bool(value.get("running") or value.get("waiting"))
     return False
 
 
@@ -379,9 +386,29 @@ async def _host(user: User | None) -> dict:
     return {"boot_time": int(psutil.boot_time()), "server_mode": bool(server_mode.read_state().get("enabled"))}
 
 
+async def _machine_uses(user: User | None) -> list[str]:
+    from app.models_mgmt import node_status
+
+    return await asyncio.to_thread(node_status.in_use)
+
+
+async def _machines(user: User | None) -> dict:
+    from app.home import machines
+
+    uses = await _get("machine_uses", None)
+    return await asyncio.to_thread(machines.collect, uses)
+
+
+async def _work(user: User | None) -> dict:
+    from app.home import work
+
+    return await asyncio.to_thread(work.collect, user.id, admin="settings.manage" in user_permissions(user))
+
+
 _COMPUTE: dict[str, Callable[[User | None], Awaitable[Any]]] = {
     "runtimes": _runtimes, "apps": _apps, "attention": _attention, "jobs": _jobs, "cloud": _cloud,
     "cloud_balance": _cloud_balance, "news": _news, "addons": _addons, "host": _host,
+    "machines": _machines, "work": _work, "machine_uses": _machine_uses,
 }
 
 # 要対応の行ごとの権限（元の権限のとおり。`home_notice._collect` の印と同じ）。ここに無い種類は管理者だけに出す。

@@ -41,11 +41,12 @@ machines: {
     role: "command" | "standby" | "gaming" | "node";     // 司令塔・控え・ゲーム・ふつう
     kind: "mac" | "linux";
     state: "ready" | "working" | "gaming" | "asleep" | "waking" | "unreachable" | "off";
+    since: number | null;          // いまの様子になった時刻（秒）。働いている・空いている機械は、起きた時刻。見ていなければ null（手元はいつも null）
     reason: string;                // 利用者の言葉で 1 文（無ければ空）
     can_wake: boolean;             // 起こせる設定がある
     gpu: { name: string | null; busy: number | null; vram_used_mb: number | null; vram_total_mb: number | null; temp: number | null } | null;
     cpu: number | null; memory: { used_mb: number; total_mb: number } | null;
-    models: { id: string; kind: string; runtime: string | null }[];       // 載っている物だけ
+    models: { id: string; kind: string; runtime: string | null; tps: number | null }[];       // 載っている物だけ。tps は直前の 1 件の速さ（手元のモデルだけ）
     slots: { total: number; busy: number };
     uses: string[];                // いま使っている仕事の名前（その機械の in_use）
     game: string | null;
@@ -62,9 +63,13 @@ work: {
     model: string | null; started_at: number | null; finished_at: number | null;
     progress: { done: number | null; total: number | null; text: string } | null;
     branch: { repo: string; name: string; base: string | null; changes: number | null } | null;
+    ask: string | null;            // 人を待っている中身の短い文（質問・許可）。待っていなければ null
     to: string;                    // 押すと開く画面
-    parts: { id: string; title: string; status: 同上; machine: string; model: string | null; branch: 同上; progress: 同上 }[];   // 分かれた仕事
-  }[];                             // 動いている物 → 待っている物 → 直前に終わった物（最大 3 件・30 分以内）
+    via: string | null;            // モデルが機械の外（OpenRouter・契約の CLI など）で動くとき、その名前
+    parts: { id: string; title: string; status: 同上; machine: string; model: string | null; via: string | null; started_at: number | null; finished_at: number | null;
+             branch: 同上; progress: 同上; ask: string | null; to: string }[];   // 分かれた仕事（最大 24 件）
+    parts_total: number;
+  }[];                             // 動いている物 → 待っている物 → 終わった物（動いている物があれば 3 件・30 分以内、無ければ 6 件・24 時間以内）
   running: number; waiting: number;
 }
 ```

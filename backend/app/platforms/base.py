@@ -103,6 +103,10 @@ class HostPlatform:
     unified_memory = False           # GPU が RAM を分け合って使うか
     search_without_searxng = False   # SearXNG を導入していないとき、検索の語を DuckDuckGo へ送ってよいか
 
+    def product_name(self) -> str:
+        """この機械の製品名（利用者が名前を付けていないときに見せる）。分からない OS では空。"""
+        return ""
+
     def gpu_memory_limit(self) -> int | None:
         """GPU が使える量（バイト）を OS から決められるとき、その値。GPU ごとに調べる OS では None。"""
         return None

@@ -354,6 +354,18 @@ class MacPlatform(HostPlatform):
         relief(None, 0)          # 全ての zone から、返せるだけ返す
         return True
 
+    @functools.cached_property
+    def _product(self) -> str:
+        code, out = _run("/usr/sbin/ioreg", "-r", "-d", "1", "-a", "-p", "IODeviceTree", "-n", "product")
+        try:
+            name = next(iter(plistlib.loads(out.encode())))["product-name"] if code == 0 else b""
+        except (plistlib.InvalidFileException, ValueError, StopIteration, KeyError, TypeError):
+            return ""
+        return (name.decode("utf-8", "replace") if isinstance(name, bytes) else str(name)).strip("\0 ").partition(" (")[0][:60]
+
+    def product_name(self) -> str:
+        return self._product             # 変わらないので、1 度だけ読む（「Mac mini (M6)」の括弧は落とす）
+
     def gpu(self) -> dict[str, Any] | None:
         """Apple シリコンの GPU。メモリは CPU と共用なので、使用量は GPU が使っている分、総量は RAM の総量。"""
         import psutil
