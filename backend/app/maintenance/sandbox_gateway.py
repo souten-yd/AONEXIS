@@ -40,8 +40,9 @@ logger = logging.getLogger("control_deck.sandbox_gateway")
 API = "/api/v1/llm/v1"
 MAX_BODY_BYTES = 32 * 1024 * 1024
 MAX_CONCURRENT = 4
-# 最後の 1 つは、OpenCode の子エージェントの依頼の印（usage_placement.PARENT_SESSION_HEADER）。用途は x-llm-usage でも名乗れるので、通しても箱にできる事は増えない
-FORWARD_REQUEST_HEADERS = {"content-type", "accept", "accept-encoding", "x-control-deck-confidential", "x-llm-usage", "x-opencode-parent-session-id"}
+# x-opencode-parent-session-id は、OpenCode の子エージェントの依頼の印（usage_placement.PARENT_SESSION_HEADER）。用途は x-llm-usage でも名乗れるので、通しても箱にできる事は増えない
+# x-control-deck-booked は、予約の中で始めた印（node_router.booked_header）。署名はゲートウェイが確かめる
+FORWARD_REQUEST_HEADERS = {"content-type", "accept", "accept-encoding", "x-control-deck-confidential", "x-llm-usage", "x-opencode-parent-session-id", "x-control-deck-booked"}
 _DROP_RESPONSE_HEADERS = {
     "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
     "transfer-encoding", "upgrade", "set-cookie",

@@ -144,17 +144,43 @@ def _record(**fields: Any) -> None:
 
 
 _background: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_background", default=False)
+_booked: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_booked", default=False)          # いま受けている依頼は、予約の中の OpenCode の物
 _unmet: contextvars.ContextVar[tuple[dict, wake.Answer] | None] = contextvars.ContextVar("node_router_unmet", default=None)      # 起こせば使えたのに、起こさなかった (機械, 起こしてよいかの答え)
 BACKGROUND_USAGES = frozenset({"noesis", "news"})       # 人が待っていない仕事の用途（自動の更新・索引・ニュース）
 
 
 def mark_background(request: Request | None, usage: str = "") -> bool:
-    """この依頼が、人の待っていない背景の仕事かを覚える（X-LLM-Priority: background か、背景の用途）。背景の仕事は、眠っている機械を起こさない。"""
+    """この依頼が、人の待っていない背景の仕事か（X-LLM-Priority: background か、背景の用途）と、予約の中の OpenCode の物かを覚える。背景の仕事は、眠っている機械を起こさない。"""
     from app.models_mgmt import gateway
 
     quiet = usage in BACKGROUND_USAGES or (request is not None and gateway._is_background(request))  # noqa: SLF001
     _background.set(quiet)
+    _booked.set(_is_booked(request))
     return quiet
+
+
+BOOKED_HEADER = "X-Control-Deck-Booked"          # 内部の依頼の見出し: 予約の中で始めた OpenCode の物（署名つき）
+
+
+def booked_header() -> dict[str, str]:
+    """予約の中で始める OpenCode が、AI への頼みに付ける見出し。人が待っている所で始める物なら空。予約は「起こさない」でも止まらないので、署名して、外の呼び手が名乗れないようにする。
+    鍵は Add-on の鍵と同じ（data に残る）なので、本体を起動し直した後も、動き続けている OpenCode の印は生きる。"""
+    from app.addons import tokens
+
+    return {BOOKED_HEADER: tokens.issue("control-deck", subject="opencode", kind="booked", unattended=True)} if _background.get() else {}
+
+
+def _is_booked(request: Request | None) -> bool:
+    mark = str((getattr(request, "headers", None) or {}).get(BOOKED_HEADER) or "")
+    if not mark:
+        return False
+    from app.addons import tokens
+
+    try:
+        tokens.verify(mark, addon_id="control-deck", kind="booked", allow_expired=True)          # 長い仕事の途中で、人の頼みに変わらないように
+    except tokens.AddonTokenError:
+        return False
+    return True
 
 
 class MachineDown(HTTPException):
@@ -185,7 +211,9 @@ def asker(usage: str) -> tuple[str, str]:
     kind, _, addon = usage.partition(":")
     if _background.get() or usage in BACKGROUND_USAGES:
         return wake.BACKGROUND, ""
-    return (wake.ADDON, addon or kind) if kind == "addon" else (wake.PERSON, "")
+    if kind == "addon":
+        return wake.ADDON, addon or kind
+    return wake.BOOKED if _booked.get() else wake.PERSON, ""
 
 
 def work_for() -> str:
@@ -194,8 +222,8 @@ def work_for() -> str:
 
 
 def may_wake(node: dict, model: str = "", need: str = "") -> bool:
-    """人が頼めば、起こして使う機械か（行き先の見込み・待ちの行・一覧のため。見るだけ）。"""
-    return nodes.is_wakeable(node) and wake.ask(node, wake.PERSON, wake.LLM, model=model, need=need).ok
+    """人（予約の中の OpenCode の依頼なら、予約）が頼めば、起こして使う機械か（行き先の見込み・待ちの行・一覧のため。見るだけ）。"""
+    return nodes.is_wakeable(node) and wake.ask(node, wake.BOOKED if _booked.get() else wake.PERSON, wake.LLM, model=model, need=need).ok
 
 
 def _note_ask(node: dict, answer: wake.Answer) -> asks.Ask | None:
@@ -519,7 +547,7 @@ async def wake_asleep(model: str, asleep: list[dict], usage: str, *, confidentia
             break
         answer = await asyncio.to_thread(wake.ask, node, who, wake.LLM, by=by, model=model, need=need)
         if not answer.ok:
-            if (held is None or answer.ask and not held[1].ask) and (answer.ask or answer.code in ("limit", "missed", "skip") and who == wake.PERSON) and _useful(node, confidential):
+            if (held is None or answer.ask and not held[1].ask) and (answer.ask or answer.code in ("limit", "missed", "skip") and who != wake.ADDON) and _useful(node, confidential):
                 _unmet.set((node, answer))
                 if answer.code == "ask":            # 手元で続けられるときも、聞いておく（起きれば、次の依頼から使う）
                     _note_ask(node, answer)

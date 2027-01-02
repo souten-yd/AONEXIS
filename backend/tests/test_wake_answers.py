@@ -704,6 +704,88 @@ def test_a_key_made_in_a_booked_run_keeps_that_nobody_waits(monkeypatch):
     assert seen(worker) == PERSON
 
 
+def _opencode(booked, **more):
+    """OpenCode に渡す設定のうち、AI への頼みに付ける見出し。本物の作り方で作り、読んだら捨てる。"""
+    from app.integrations.opencode import provider
+
+    token = node_router._background.set(booked)  # noqa: SLF001
+    try:
+        config = provider._runtime_config("wf-booked", gateway.base_url(), "pc-main", **more)  # noqa: SLF001
+    finally:
+        token.var.reset(token)
+    try:
+        text = next(path for path in config.rglob("opencode*.json")).read_text()
+    finally:
+        provider._discard_runtime_config("v2", config)  # noqa: SLF001
+
+    def find(value):
+        if isinstance(value, dict):
+            if gateway.CLIENT_HEADER in value:
+                return value
+            value = list(value.values())
+        return next((found for one in value if (found := find(one))), None) if isinstance(value, list) else None
+
+    return {key: str(value) for key, value in find(json.loads(text)).items()}
+
+
+@pytest.mark.parametrize(("booked", "setting", "games", "power", "woken", "asked"), [
+    (True, "auto", True, OFF, 0, 0), (True, "ask", True, OFF, 0, 0),                # 予約は、訳があってもゲームをする機械を起こさない。見ている人がいないので、聞きもしない
+    (True, "auto", False, OFF, 1, 0), (True, "ask", False, OFF, 1, 0), (True, "never", False, KEPT, 1, 0),      # 推論の機械は起こす（予約のコマンドと同じ）
+    (False, "auto", True, OFF, 1, 0), (False, "ask", True, OFF, 0, 1), (False, "never", False, OFF, 0, 0),       # 人が頼んだ OpenCode は今のまま
+    (True, None, False, AUTO_WAKE, 1, 0), (True, None, False, OFF, 0, 0),           # 設定を選ぶ前は、前の版のとおり
+])
+def test_opencode_in_a_booked_run_is_a_booking(mac, peers, admin_client, monkeypatch, want, booked, setting, games, power, woken, asked):  # noqa: F811
+    """目的: 予約のワークフローの中の OpenCode が送る AI の頼みも「予約」と数え、ゲームをする機械を起こさない。人が画面から頼んだ OpenCode は、人の頼みのまま。
+    評価: 予約の中と外で作った OpenCode の設定の見出しで、本物のゲートウェイへ頼み、起こした数と問いを見る。
+    対象: provider._runtime_config・node_router.mark_background・asker。根拠: 2027-01-02 の v0.492 の点検（文書の「予約では起こさない」と食い違っていた）。"""
+    _asleep_pc(peers, games=games, power=power)
+    if setting:
+        want(wake=setting)
+    woke = _waker(monkeypatch, None)
+    _send(admin_client, _opencode(booked))
+    assert (len(woke), len(_questions())) == (woken, asked)
+
+
+def test_a_booked_opencode_never_rouses_a_gaming_machine_behind_the_scenes(mac, peers, monkeypatch, want):  # noqa: F811
+    """目的: この機械で足りない重い仕事が裏で起こす機械も、予約の中の OpenCode ならゲームをする機械を選ばない（人の頼みなら、要る訳があれば選ぶ）。対象: auto_spread._asleep。"""
+    from app.models_mgmt import auto_spread
+
+    _asleep_pc(peers, games=True)
+    want(wake="auto")
+    monkeypatch.setattr(auto_spread, "_need", lambda _payload: "収まるモデルが、ほかにありません")
+    found = {}
+    for booked in (False, True):
+        headers = {key: value for key, value in _opencode(booked).items()}
+        token = node_router._booked.set(False)  # noqa: SLF001
+        try:
+            node_router.mark_background(types.SimpleNamespace(headers=headers), "opencode")
+            found[booked] = auto_spread._asleep({"model": "auto", "messages": []}, "opencode")  # noqa: SLF001
+        finally:
+            token.var.reset(token)
+    assert found[False][0]["id"] == "pc" and found[False][1].ok and found[True] is None
+
+
+def test_the_booked_mark_cannot_be_made_up_and_never_sticks_to_a_shared_server(mac, peers, admin_client, monkeypatch, want):  # noqa: F811
+    """目的: 予約の印は「起こさない」でも止まらないので、外の呼び手が書いた物は受けない。会話のサーバーは人の頼みと使い回すので、印を付けない。起動し直しても印は生きる。箱の中継は印を通す。
+    評価: 作り物・別の用途の鍵の印で頼む。会話の設定を予約の中で作る。対象: node_router.booked_header・_is_booked。"""
+    from app.addons import agent_mcp
+    from app.maintenance import sandbox_gateway
+
+    _asleep_pc(peers, games=False)
+    want(wake="never")
+    woke = _waker(monkeypatch, None)
+    real = _opencode(True)
+    name = next(key for key in real if key.lower() == node_router.BOOKED_HEADER.lower())
+    assert name.lower() in sandbox_gateway.FORWARD_REQUEST_HEADERS
+    for fake in ("1", "yes", real[name][:-4] + "AAAA", agent_mcp.issue_opencode_token(1, "job1")):
+        _send(admin_client, {**real, name: fake})
+    assert woke == []
+    assert name not in _opencode(True, chat_server=True) and name not in _opencode(False)
+    monkeypatch.setattr(node_router, "_TURN_KEY", b"another start")
+    _send(admin_client, real)
+    assert len(woke) == 1
+
+
 def test_a_booking_wakes_a_machine_nobody_has_looked_at_yet(mac, peers, monkeypatch, want):  # noqa: F811
     """目的: 予約と控えの写しは、ゲームをする機械かをまだ確かめていない機械でも止まらない（利用者が決めた仕事。前の版のとおり）。"""
     _asleep_pc(peers, games=None)

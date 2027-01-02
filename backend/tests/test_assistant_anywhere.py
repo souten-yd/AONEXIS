@@ -583,7 +583,7 @@ def test_heavy_wake_ignores_game_machine_flag(mac, peers, monkeypatch):
     _join(peer, power=AUTO_WAKE, node_id="game", name="ゲーム PC")
     _sleep(peer, "game")
     nodes.remember("game", "games", True)
-    found = auto_spread._asleep({"model": "auto", "messages": []})  # noqa: SLF001
+    found = auto_spread._asleep({"model": "auto", "messages": []}, "opencode")  # noqa: SLF001
     assert found is None, f"起こす候補: {found and found[0]['id']}"
 
 

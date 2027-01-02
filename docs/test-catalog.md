@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8073 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8076 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -10715,6 +10715,9 @@
 - `test_a_job_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」は、そう頼んだ Job だけに効く。順番を待っても、再起動の後の続きでも変わらず、前に終わった Job の物が移らない。
 - `test_a_booked_workflow_stays_booked_after_a_pause` — 目的: 予約で始まったワークフローが、承認待ち・再起動をはさんで続きから動いても、人の頼みに変わらない。サブフロー（きっかけは subflow）も同じ。古い記録は、きっかけから分かる。
 - `test_a_key_made_in_a_booked_run_keeps_that_nobody_waits` — 目的: 予約の中で始めたエージェントとチームは、別のプロセスから鍵で呼んでも、人の頼みに変わらない。人が頼み直したチームは、人の頼みに戻る。
+- `test_opencode_in_a_booked_run_is_a_booking` — 目的: 予約のワークフローの中の OpenCode が送る AI の頼みも「予約」と数え、ゲームをする機械を起こさない。人が画面から頼んだ OpenCode は、人の頼みのまま。
+- `test_a_booked_opencode_never_rouses_a_gaming_machine_behind_the_scenes` — 目的: この機械で足りない重い仕事が裏で起こす機械も、予約の中の OpenCode ならゲームをする機械を選ばない（人の頼みなら、要る訳があれば選ぶ）。対象: auto_spread._asleep。
+- `test_the_booked_mark_cannot_be_made_up_and_never_sticks_to_a_shared_server` — 目的: 予約の印は「起こさない」でも止まらないので、外の呼び手が書いた物は受けない。会話のサーバーは人の頼みと使い回すので、印を付けない。起動し直しても印は生きる。箱の中継は印を通す。
 - `test_a_booking_wakes_a_machine_nobody_has_looked_at_yet` — 目的: 予約と控えの写しは、ゲームをする機械かをまだ確かめていない機械でも止まらない（利用者が決めた仕事。前の版のとおり）。
 
 ### backend/tests/test_wake_rules.py
@@ -13495,8 +13498,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8933・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 487 件
+- 試験ファイル 910・試験 8936・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 488 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13928,6 +13931,7 @@
   - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_wake_answers.py`: `chat_queue.add_queue・dispatch_queue。根拠: 2027-01-02 の v0.492 の点検（前の回の Job の中で、次の送信を始めていた）。`（ファイルが無い）
+  - `backend/tests/test_wake_answers.py`: `provider._runtime_config・node_router.mark_background・asker。根拠: 2027-01-02 の v0.492 の点検（文書の「予約では起こさない」と食い違っていた）。`（ファイルが無い）
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/maintenance/watchdog.py（dump_on_abort）`（ファイルが無い）
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/server.py。根拠: docs/ISSUES.md「本体が GIL を握ったまま止まり」。`（ファイルが無い）
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）

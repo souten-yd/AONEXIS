@@ -6,7 +6,7 @@ judge は通信も時計も持たない。機械の様子は facts が集める�
 | だれの頼みか | 起こすか（設定を選んだ後） |
 |---|---|
 | PERSON 人が待っている | 設定「休んでいる機械」（prefs.wake）。機械ごとの「この機械は自動で起こさない」（keep_asleep）なら聞く |
-| BOOKED 予約で動くコマンドと Add-on・控えの写し | 起こす（設定でも keep_asleep でも止めない） |
+| BOOKED 予約で動くコマンドと Add-on・予約の中の OpenCode の AI の頼み・控えの写し | 起こす（設定でも keep_asleep でも止めない） |
 | ADDON Add-on の頼み | 人と同じ設定と keep_asleep に従う。聞けないので、起こすのは「自動で起こす」のときだけ。Add-on 1 つで 1 日 ADDON_LIMIT 回まで（人の頼みの分を使い切らない） |
 | BACKGROUND 背景 | 起こさない |
 
