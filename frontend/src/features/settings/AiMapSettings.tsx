@@ -1,4 +1,4 @@
-/** 設定 › AI の使い方 › 早見表: どの作業が、いま頼むとどのモデル・どこで動くか（設計 docs/design-ai-map.md）。
+/** 設定 › まかせ方 › くわしく › 早見表: どの作業が、いま頼むとどのモデル・どこで動くか（設計 docs/design-ai-map.md）。
  *  表の真ん中が「配線の盤」: 場所ごとに 1 列。塗りの印＝いま動く所、数字の輪＝次の候補（順番）、破線＝指定だが今は使えない所。
  *  上の場所の札を押すと、その場所に頼る作業だけが残る（そこしか無い行には「ここだけ」）。
  *  ここは見るだけ。行を押すとその場で開き、道すじを言葉で出して、変える面へ送る。値を変える部品は置かない。
@@ -10,9 +10,14 @@ import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useIsMac } from "../../api/hooks";
 import { MachineIcon } from "../machines/MachineIcon";
 import { machineColor, machineShape, machineSlots, type MachineShape } from "../machines/colors";
+import { MOOD, moodOf, type Rest } from "../machines/mood";
+import { useRests, type RestView } from "../machines/machines";
 import "./aimap.css";
 
-const STATE: Record<AiMapPlaceState, string> = { ready: "使える", asleep: "寝ている", unreachable: "切れている", no_key: "鍵が無い", login: "ログインが要る", off: "切" };
+const STATE: Record<AiMapPlaceState, string> = { ready: "使える", asleep: MOOD.silent.word, unreachable: "切れている", no_key: "鍵が無い", login: "ログインが要る", off: "切" };
+/** 場所の様子の言葉。機械が応答しない時は、様子の表（features/machines/mood.ts）から（休ませた記録がある時だけ「休んでいます」）。 */
+const stateOf = (p: { type: AiMapPlace["type"]; state: AiMapPlaceState; can_wake: boolean }, rest?: Rest | null) =>
+  (p.type === "machine" && (p.state === "asleep" || p.state === "unreachable") ? MOOD[moodOf(p.state, rest)].word : STATE[p.state]) + (p.state === "asleep" && p.can_wake ? "・起こせる" : "");
 const UNREAD = "読めませんでした";
 const OUTSIDE = { never: "", allowed: "外も使う", always: "外へ出る" } as const;
 /** 家の外の場所の印（字）と色。知らない id は名前の頭 2 字（重なったら 2 字目以降を使う）・色は墨。 */
@@ -97,6 +102,7 @@ function AiMap({ data }: { data: AiMapView }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   const mac = useIsMac();
   const places = useMemo(() => lookOf(data.places, mac), [data.places, mac]);
+  const rests = useRests(data.places.some((p) => p.type === "machine" && (p.state === "asleep" || p.state === "unreachable")));
   const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
   // 読めなかった行は、黙って消さず、困りごとと同じ扱いで「読めませんでした」と出す
   const groups = useMemo(() => {
@@ -167,7 +173,7 @@ function AiMap({ data }: { data: AiMapView }) {
               : <>
                 <span className="am-md">{r.now!.model ? short(r.now!.model) : nowPlace?.name ?? ""}</span>
                 <span className="am-pl"><Glyph place={nowPlace} kind={away ? "held" : "now"} />{r.now!.model && <span className="am-pn">{nowPlace?.name}</span>}
-                  {away ? <span className="am-why" data-note data-away>{r.now!.reason || (nowPlace!.state !== "ready" ? STATE[nowPlace!.state] : "いまは動きません")}</span> : r.warn ? <span className="am-why" data-bad>{r.warn.text}</span> : !r.now!.model && r.now!.reason ? <span className="am-why" data-note>{r.now!.reason}</span> : moved && <span className="am-why">指定は{byId.get(r.chosen!.place!)?.name}</span>}</span>
+                  {away ? <span className="am-why" data-note data-away>{r.now!.reason || (nowPlace!.state !== "ready" ? stateOf(nowPlace!, rests.get(nowPlace!.id)?.rest) : "いまは動きません")}</span> : r.warn ? <span className="am-why" data-bad>{r.warn.text}</span> : !r.now!.model && r.now!.reason ? <span className="am-why" data-note>{r.now!.reason}</span> : moved && <span className="am-why">指定は{byId.get(r.chosen!.place!)?.name}</span>}</span>
               </>}
           </div>
           <div className="am-next">
@@ -193,7 +199,7 @@ function AiMap({ data }: { data: AiMapView }) {
           </div>
           <EditLink row={r} className="am-go" label={`${r.label}を${r.edit.where}で変える`}><IconGo /></EditLink>
         </div>
-        {isOpen && <Panel row={r} byId={byId} />}
+        {isOpen && <Panel row={r} byId={byId} rests={rests} />}
       </li>
     );
   };
@@ -215,7 +221,7 @@ function AiMap({ data }: { data: AiMapView }) {
             <button key={p.id} type="button" className="am-place" style={{ "--c": p.color } as CSSProperties} data-s={p.state} data-first-outside={p.type !== "machine" && places[i - 1]?.type === "machine" ? "" : undefined}
               aria-pressed={sel === p.id} data-testid={`ai-map-place-${p.id}`} onClick={() => set({ place: sel === p.id ? null : p.id })}>
               <Glyph place={p} kind="chip" /><span className="am-pn">{p.name}</span>
-              <span className="am-ps">{(p.state !== "ready" || p.note) && <span className="am-st" data-calm={p.state === "ready" ? "" : undefined}>{p.note || STATE[p.state] + (p.state === "asleep" && p.can_wake ? "・起こせる" : "")}</span>}<span className="num">{countOf(p.id)}</span></span>
+              <span className="am-ps">{(p.state !== "ready" || p.note) && <span className="am-st" data-calm={p.state === "ready" ? "" : undefined}>{p.note || stateOf(p, rests.get(p.id)?.rest)}</span>}<span className="num">{countOf(p.id)}</span></span>
             </button>
           ))}
         </div>
@@ -226,14 +232,14 @@ function AiMap({ data }: { data: AiMapView }) {
           <p><Glyph place={byId.get(sel)} kind="chip" /><b>{byId.get(sel)!.name} に頼る作業</b><span className="num">{hit.length}</span></p>
           <button type="button" className="am-clear" onClick={() => set({})}><IconX /><span>全部を見る</span></button>
           <ul className="num">{parts.map(([k, n]) => <li key={k} data-k={k}><span>{k}</span>{n}</li>)}</ul>
-          {byId.get(sel)!.state !== "ready" || byId.get(sel)!.note ? <div className="am-fnote" data-testid="ai-map-filter-note">{byId.get(sel)!.note || STATE[byId.get(sel)!.state]}</div> : null}
+          {byId.get(sel)!.state !== "ready" || byId.get(sel)!.note ? <div className="am-fnote" data-testid="ai-map-filter-note">{byId.get(sel)!.note || stateOf(byId.get(sel)!, rests.get(sel)?.rest)}</div> : null}
         </div>
       )}
       {(data.errors?.length ?? 0) > 0 && <p className="am-errs" data-testid="ai-map-errors"><IconWarn /><span><b>読めなかった設定</b>{data.errors!.join("・")}<i>その分は、無い物として並べています</i></span></p>}
       <div className="am-tbl" data-testid="ai-map-table">
         <div className="am-head">
           <span>作業</span><span>いま使う物</span>
-          {board && <span className="am-hmx">{places.map((p) => <span key={p.id} className="am-cell" title={`${p.name}（${STATE[p.state]}）`}><Glyph place={p} kind="chip" /></span>)}</span>}
+          {board && <span className="am-hmx">{places.map((p) => <span key={p.id} className="am-cell" title={`${p.name}（${stateOf(p, rests.get(p.id)?.rest)}）`}><Glyph place={p} kind="chip" /></span>)}</span>}
           <span className="am-hdet">細かい値</span><span>外・上限</span><span />
         </div>
         {groups.map((g) => {
@@ -268,17 +274,17 @@ function EditLink({ row, className, label, children }: { row: AiMapRow; classNam
 }
 
 /** 開いた行: 道すじを言葉で（指定 → いま → 次）・細かい値・変える所。 */
-function Panel({ row: r, byId }: { row: AiMapRow; byId: Map<string, PlaceLook> }) {
+function Panel({ row: r, byId, rests }: { row: AiMapRow; byId: Map<string, PlaceLook>; rests: Map<string, RestView> }) {
   const off = isOff(r);
   const moved = !!r.chosen?.place && r.chosen.place !== r.now?.place;
   const hops: { k: string; kind: CellKind; place: PlaceLook | undefined; model: string | null; note: string; usable: boolean }[] = [];
   if (r.chosen?.place && (moved || (off && !r.now))) {
     const p = byId.get(r.chosen.place);
-    hops.push({ k: "指定", kind: "held", place: p, model: r.chosen.model, note: off || !p || p.state === "ready" ? "" : STATE[p.state] + (p.state === "asleep" && p.can_wake ? "・起こせる" : ""), usable: true });
+    hops.push({ k: "指定", kind: "held", place: p, model: r.chosen.model, note: off || !p || p.state === "ready" ? "" : stateOf(p, rests.get(p.id)?.rest), usable: true });
   }
   const dead = !!r.warn && !r.now?.model;      // 動かせない所は「いま」と言わない
   const away = r.now?.ok === false || (!!r.now?.place && byId.get(r.now.place)?.type === "machine" && byId.get(r.now.place)?.state !== "ready");
-  if (r.now && (r.now.place || r.now.model || r.now.reason)) hops.push({ k: off ? "入れると" : dead || away ? "指定" : "いま", kind: off || dead || away ? "held" : "now", place: r.now.place ? byId.get(r.now.place) : undefined, model: r.now.model, note: r.now.reason || (away && r.now.place && byId.get(r.now.place)?.state !== "ready" ? STATE[byId.get(r.now.place)!.state] : away ? "いまは動きません" : r.now.ok === null ? "まだ確かめていない" : ""), usable: true });
+  if (r.now && (r.now.place || r.now.model || r.now.reason)) hops.push({ k: off ? "入れると" : dead || away ? "指定" : "いま", kind: off || dead || away ? "held" : "now", place: r.now.place ? byId.get(r.now.place) : undefined, model: r.now.model, note: r.now.reason || (away && r.now.place && byId.get(r.now.place)?.state !== "ready" ? stateOf(byId.get(r.now.place)!, rests.get(r.now.place)?.rest) : away ? "いまは動きません" : r.now.ok === null ? "まだ確かめていない" : ""), usable: true });
   r.fallback.forEach((f, i) => { if (f.place !== r.now?.place || (f.model ?? null) !== (r.now?.model ?? null)) hops.push({ k: `次 ${i + 1}`, kind: i + 1, place: byId.get(f.place), model: f.model, note: f.usable === false ? "いまは使えない" : f.usable === null ? "まだ確かめていない" : "", usable: f.usable !== false }); });
   const facts = [...r.details.map((d) => [d.label, d.value]), ...(r.now && !off && r.outside !== "never" ? [["外", OUTSIDE[r.outside] + (r.limit ? `・${limitText(r.limit)}` : "")]] : [])];
   return (

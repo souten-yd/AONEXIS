@@ -37,7 +37,7 @@ const small = (page: Page) => page.evaluate(() => [...document.querySelectorAll<
 }).map((el) => `${el.textContent?.trim().slice(0, 14)} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`));
 
 type Full = "busy" | "quiet" | "down" | "single";
-const HEAD: Record<Full, string> = { busy: "質問が 1 件、待っています", quiet: "静かです", down: "推論 PC につながりません", single: "2 件の作業が進行中" };
+const HEAD: Record<Full, string> = { busy: "質問が 1 件、待っています", quiet: "静かです", down: "推論 PC から応答がありません", single: "2 件の作業が進行中" };
 const TRACKS: Record<Full, number> = { busy: 7, quiet: 5, down: 4, single: 4 };
 const VIEWS = [[1440, 900], [390, 844], [320, 568]] as const;
 
@@ -82,8 +82,8 @@ test("盤: 機械を押すと開き（スマホはシート）、この機械は
   await open(page, 390, 844, "dark", { board: "quiet" }, { motion: "calm" });
   await page.getByTestId("home-machine-pc").click();
   const detail = page.getByTestId("home-machine-detail");
-  await expect(detail).toContainText("02:14 から寝ています");
-  await expect(detail.getByRole("button", { name: "起こす" })).toBeVisible();
+  await expect(detail).toContainText("02:14 から休んでいます");
+  await expect(detail.getByRole("button", { name: "起こす", exact: true })).toBeVisible();      // 休ませた記録（rest = resting）がある
   expect(await overflowX(page)).toBeLessThanOrEqual(0);
   await page.getByRole("dialog").getByRole("button", { name: "閉じる" }).click();
   await page.getByTestId("home-machine-local").click();
@@ -202,7 +202,7 @@ for (const [w, h, scheme] of [[1440, 900, "dark"], [1440, 900, "light"], [1280, 
     // 電源が切れているだけの機械は警告にしない
     await expect(page.getByTestId("home-status-head")).toHaveText("静かです");
     await expect(page.getByTestId("home-grid")).toHaveAttribute("data-tone", "calm");
-    await expect(page.getByTestId("home-machine-game")).toContainText("切れているか、離れている");
+    await expect(page.getByTestId("home-machine-game")).toContainText("応答がありません");
     await expect(page.getByTestId("home-machine-game")).not.toHaveAttribute("data-worry", "1");
     // 動いている機械は、作業が無くても理由を見せる
     await expect(page.getByTestId("home-machine-pc")).toContainText("端末で動いている作業 2 件");
@@ -511,10 +511,10 @@ test("盤: 控えの側で開いた時、司令塔が答えない・写しが遅
   });
   for (const [w, h] of SIZES) {
     await openWith(page, w, h, side("unreachable"));
-    await expect(head(page)).toHaveText("Mac mini につながりません");
+    await expect(head(page)).toHaveText("Mac mini から応答がありません");
     await expect(page.getByTestId("home-status")).toContainText("写しも遅れています");
     await expect(page.getByTestId("home-machine-pc")).toContainText("司令塔");       // 役が付いていなくても、写しの元は司令塔
-    await expect(page.getByTestId("home-machine-pc")).toContainText("最後に話せたのは 2 時間前");
+    await expect(page.getByTestId("home-machine-pc")).toContainText("最後に見たのは 2 時間前");
     await openWith(page, w, h, side("ready"));
     await expect(head(page)).toHaveText("この機械への写しが遅れています");
     expect(await overflowX(page)).toBeLessThanOrEqual(0);
@@ -524,7 +524,7 @@ test("盤: 控えの側で開いた時、司令塔が答えない・写しが遅
 test("盤: 「起こす」は静かな時も作業中も同じ条件（寝ている・電源オフ・つながらないで起こせる機械）。使わない設定の機械・設定を変えられない人には出さない", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
-  const wake = page.getByRole("button", { name: "起こす", exact: true });
+  const wake = page.getByRole("button", { name: /^(起こす|起こしてみる|もう一度起こす)$/ });      // 言葉は様子で変わる（features/machines/mood.ts）
   const make = (board: BoardState, x: Record<string, unknown>) => body({ board }, (s) => { Object.assign(s.machines.items[1], { uses: [], models: [], can_wake: true, reason: "", ...x }); });
   const shows = async (board: BoardState, x: Record<string, unknown>, w: number, h: number) => {
     await openWith(page, w, h, make(board, x));
@@ -541,12 +541,15 @@ test("盤: 「起こす」は静かな時も作業中も同じ条件（寝てい
     if (board === "idle") await expect(page.getByTestId("home-machine-pc")).toContainText("AONEXIS が動いていない");
     expect(await shows(board, { state: "asleep", can_wake: false }, w, h), `起こせない/${board}/${w}`).toBe(0);
   }
-  // 寝ている機械に作業が残る: 「寝ています」（つながりませんと言わない）
+  // 応答の無い機械に作業が残る: 休ませた記録が無ければ「応答がありません」、あれば「休んでいます」
   await openWith(page, 1440, 900, body({ board: "busy" }, (s) => { Object.assign(s.machines.items[1], { state: "asleep", can_wake: true, uses: [], models: [] }); }));
   await expect(head(page)).toContainText(/3 件が待っています|質問が 1 件/);
   await openWith(page, 1440, 900, body({ board: "one" }, (s) => { Object.assign(s.machines.items[1], { state: "asleep", can_wake: true, uses: [], models: [] }); s.work.items[0].machine = "pc"; }));
-  await expect(head(page)).toHaveText("推論 PC は寝ています");
+  await expect(head(page)).toHaveText("推論 PC から応答がありません");
   await expect(page.getByTestId("home-status")).toContainText("動いている作業が残っています");
+  await openWith(page, 1440, 900, body({ board: "one" }, (s) => { Object.assign(s.machines.items[1], { state: "asleep", rest: "resting", can_wake: true, uses: [], models: [] }); s.work.items[0].machine = "pc"; }));
+  await expect(head(page)).toHaveText("推論 PC は休んでいます");
+  await expect(page.locator('[data-mood="resting"]').first()).toBeAttached();
   // 設定を変えられない人: 「起こす」も「機械の設定」も出さない
   await page.route("**/api/v1/auth/me", async (route) => { const r = await route.fetch(); const me = await r.json(); return route.fulfill({ json: { ...me, permissions: (me.permissions as string[]).filter((p) => p !== "settings.manage") } }); });
   for (const [w, h] of SIZES) for (const board of ["idle", "quiet"] as const) {

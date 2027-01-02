@@ -11,12 +11,12 @@ import { niceMax } from "../../../components/lux/Gauge";
 import { useAuth } from "../../../stores";
 import { machineShape } from "../../machines/colors";
 import { MachineIcon } from "../../machines/MachineIcon";
-import { WakeButton } from "../../machines/MachineParts";
+import { WakeButton, moodOf } from "../../machines/MachineParts";
 import { useFlowSeries } from "../FlowCard";
 import { HomeIcon, type HomeIconName } from "../icons";
 import { Spark } from "../Spark";
 import { HereFacts, Meter, standbyText } from "./Board";
-import { agoText, busyMachines, canWake, downWorry, ROLE_LABEL, sinceText, spanText, stateText, type Board, type HomeMachine, type HomeStandby } from "./model";
+import { agoText, busyMachines, canWake, downWorry, wakeAct, ROLE_LABEL, sinceText, spanText, stateText, type Board, type HomeMachine, type HomeStandby } from "./model";
 
 const GB = 1024 ** 3;
 const isUp = (m: HomeMachine) => m.state === "ready" || m.state === "working" || m.state === "gaming";
@@ -70,9 +70,9 @@ function Card({ m, slot, worry, standby, now, open, onOpen }: { m: HomeMachine; 
   const reason = m.reason && !(m.state === "unreachable" && !worry) ? m.reason : "";
   // いつから: 動いている・空いている機械は起きてからの時間、ほかは様子に添える 1 行
   const since = up && !m.here && m.since != null && m.state !== "gaming" ? `起きてから ${spanText(now - m.since)}` : sinceText(m, now);
-  const seen = !up && m.seen_at && m.state !== "unreachable" ? `最後に話せたのは ${agoText(m.seen_at, now)}` : "";
+  const seen = !up && m.seen_at && m.state !== "unreachable" ? `最後に見たのは ${agoText(m.seen_at, now)}` : "";
   return (
-    <article className={`hf-card ${up || m.here ? "" : "down"}`} data-m-slot={slot || undefined} data-state={m.state} data-worry={worry ? "1" : undefined} data-testid={m.here ? undefined : `home-machine-${m.id}`}>
+    <article className={`hf-card ${up || m.here ? "" : "down"}`} data-m-slot={slot || undefined} data-state={m.state} data-mood={moodOf(m.state, m.rest)} data-worry={worry ? "1" : undefined} data-testid={m.here ? undefined : `home-machine-${m.id}`}>
       <header className="hf-head">
         <span className="hf-draw"><MachineIcon shape={machineShape(m)} state={m.state} size={64} /></span>
         <h3 className="hf-name">{m.here ? <button type="button" aria-expanded={open} onClick={() => onOpen(open ? null : m.id)} data-testid={`home-machine-${m.id}`} aria-label={`${m.name}。押すと${open ? "閉じます" : "詳しい値を開きます"}`}>{m.name}</button> : <span>{m.name}</span>}{ROLE_LABEL[m.role] && <small>{ROLE_LABEL[m.role]}</small>}</h3>
@@ -86,7 +86,7 @@ function Card({ m, slot, worry, standby, now, open, onOpen }: { m: HomeMachine; 
       {(since || copy || seen) && <p className="hf-note">{[since, seen, copy].filter(Boolean).join("　")}</p>}
       {m.here && open && <div className="hf-facts" data-testid="home-machine-detail"><HereFacts /></div>}
       <div className="hf-acts">
-        {manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn" />}
+        {manage && canWake(m) && <WakeButton id={m.id} label={wakeAct(m)} className="hb-btn" />}
         {m.here ? <><Link className="hb-btn" to="/system">システム</Link><Link className="hb-btn" to="/models?tab=llm">モデル</Link></>
           : up ? <Link className="hb-btn" to={`/files?on=${encodeURIComponent(m.id)}`}>この機械を開く</Link>
           : manage && !canWake(m) && m.state !== "waking" ? <Link className="hb-btn" to="/settings/nodes">機械の設定</Link> : null}

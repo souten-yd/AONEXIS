@@ -180,7 +180,7 @@ for (const s of SIZES) {
     // 長いモデル名は末尾の名前が主（全体は開いた行）
     await expect(page.getByTestId("ai-map-row-patent").locator(".am-md")).toHaveText("gemini-3-pro:free");
     await expect(page.getByTestId("ai-map-place-openrouter").locator(".am-g")).toHaveText("Or");
-    await expect(page.getByTestId("ai-map-place-pc")).toContainText("寝ている");
+    await expect(page.getByTestId("ai-map-place-pc")).toContainText("応答がありません");
     await expect(page.getByTestId("ai-map-place-local")).not.toContainText("使える");
     await expect(page.getByTestId("ai-map-place-runpod")).toContainText("鍵が無い");
     if (pc) {
@@ -297,7 +297,7 @@ for (const s of [{ w: 1440, h: 900, theme: "dark" }, { w: 390, h: 844, theme: "l
     await expect(r.locator(".am-task")).toHaveAttribute("aria-expanded", "true");
     await expect(panel.locator(".am-hops li")).toHaveCount(2);                                // 指定 → いま
     await expect(panel.locator(".am-hops li").first()).toContainText("Qwen3 Coder 30B + LoRA");
-    await expect(panel.locator(".am-hops li").first()).toContainText("寝ている");
+    await expect(panel.locator(".am-hops li").first()).toContainText("応答がありません");
     await expect(panel.locator(".am-hops li").nth(1)).toContainText("推論 PC が寝ている");
     await expect(panel).toContainText("64K");
     // 候補: まだ確かめていない（null）は「使えない」と別。モデルが無い候補は場所だけ。長いモデル名の全体は開いた行に
@@ -317,7 +317,7 @@ for (const s of [{ w: 1440, h: 900, theme: "dark" }, { w: 390, h: 844, theme: "l
   });
 }
 
-test("早見表の置き場: AI の使い方の最初の面・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す", async ({ page, context }) => {
+test("早見表の置き場: まかせ方のくわしく・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   let calls = 0;
@@ -329,8 +329,9 @@ test("早見表の置き場: AI の使い方の最初の面・/settings/aitasks 
   await expect(page.getByTestId("ai-tasks")).toBeVisible();
   await expect(page.getByTestId("ai-map")).toHaveCount(0);
   expect(calls).toBe(0);
-  // 左の分類からは早見表
-  await page.getByRole("navigation", { name: "設定のカテゴリ" }).getByRole("link", { name: "AI の使い方" }).click();
+  // 早見表は「まかせ方 › くわしく」から（2027-01-02 に移した。URL は同じ）
+  await page.getByRole("navigation", { name: "設定のカテゴリ" }).getByRole("link", { name: "まかせ方" }).click();
+  await page.getByTestId("prefs-details").locator('a[href="/settings/ai-map"]').click();
   await expect(page).toHaveURL(/\/settings\/ai-map$/);
   await expect(page.getByTestId("ai-map-table")).toBeVisible();
   await expect(page.getByTestId("settings-toc")).toHaveCount(0);

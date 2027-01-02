@@ -43,7 +43,7 @@ test("設定の入口: PC は「今の様子」の盤。要対応が主役で、
   await expect(page.getByTestId("settings-page")).toHaveAttribute("data-layout", "pc");
   const board = page.getByTestId("settings-overview");
   await expect(board.getByTestId("so-verdict")).toContainText("要対応 1 件");
-  await expect(board.getByTestId("so-need")).toContainText("例の機械 が応答しません");
+  await expect(board.getByTestId("so-need")).toContainText("例の機械 から応答がありません");
   await expect(board.getByTestId("so-update")).toContainText("新しい版があります（v9.2）");
   await expect(board.getByTestId("so-auto")).toBeVisible();
   await expect(page.getByTestId("settings-overview-link")).toHaveAttribute("aria-current", "page");

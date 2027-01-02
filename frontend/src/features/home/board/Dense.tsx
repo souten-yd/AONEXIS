@@ -24,7 +24,8 @@ import { useRowsFit } from "../useHomeLive";
 import { HereMeters, MachineDetail, Meta, Meters, Right, rowClass, rowLabel, standbyText } from "./Board";
 import { Starts } from "./Fleet";
 import { noticeAct } from "./Lead";
-import { busyMachines, canWake, downWorry, pickRows, ROLE_LABEL, sinceText, stateShort, stateText, type Board, type HomeMachine, type HomeStandby, type Lane, type LeadView } from "./model";
+import { moodOf } from "../../machines/mood";
+import { wakeAct, busyMachines, canWake, downWorry, pickRows, ROLE_LABEL, sinceText, stateShort, stateText, type Board, type HomeMachine, type HomeStandby, type Lane, type LeadView } from "./model";
 import { aiRows, Old, Pips, useAppsState } from "./Strip";
 
 const ROW = 44;
@@ -65,7 +66,7 @@ function Tile({ lane, worry, now, wide, onOpen, idle, copy, model }: TileProps) 
   // 小さな 1 行: いつから・心配な時の訳・写しの時刻（横長の行だけ）
   const note = [!up ? since || (worry ? m.reason : "") : since, wide ? copy : ""].filter(Boolean).join("　");
   return (
-    <div className="hd-tile" data-m-slot={lane.slot || undefined} data-state={m.state} data-worry={worry ? "1" : undefined}>
+    <div className="hd-tile" data-m-slot={lane.slot || undefined} data-state={m.state} data-mood={moodOf(m.state, m.rest)} data-worry={worry ? "1" : undefined}>
       <button type="button" className="hd-t-main" aria-haspopup="dialog" onClick={() => onOpen(m.id)} data-testid={`home-machine-${m.id}`} aria-label={`${m.name}（${label}）。押すと詳しい値を開きます`}>
         <span className="hd-t-ico"><MachineIcon shape={machineShape(m)} state={m.state} size={wide ? 40 : 24} /></span>
         <span className="hd-t-name hb-mname">{m.name}{wide && ROLE_LABEL[m.role] && <small>{ROLE_LABEL[m.role]}</small>}</span>
@@ -76,7 +77,7 @@ function Tile({ lane, worry, now, wide, onOpen, idle, copy, model }: TileProps) 
         {uses && <span className="hd-t-note uses" data-testid="home-uses">{uses}</span>}
         {note && <span className="hd-t-note">{note}</span>}
       </button>
-      {wide && manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn" />}
+      {wide && manage && canWake(m) && <WakeButton id={m.id} label={wakeAct(m)} className="hb-btn" />}
     </div>
   );
 }

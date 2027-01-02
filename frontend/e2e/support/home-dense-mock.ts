@@ -34,12 +34,12 @@ export function denseSections(state: DenseState) {
   if (state === "quiet") {
     return { machines: { standby: { ...standby, copied_at: ago(190) }, items: [
       { ...mac, state: "ready", ours: false, gpu: { ...mac.gpu, busy: 5 }, cpu: 6, memory: gb(24, 64), models: [{ id: "gemma-4-26b", kind: "llm", runtime: "mlx", tps: null }], slots: { total: 4, busy: 0 }, uses: [] },
-      { ...pc, state: "asleep", ours: false, reason: "02:14 から寝ています", since: ago(400), gpu: null, cpu: null, memory: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
+      { ...pc, state: "asleep", rest: "resting", rest_text: "休んでいます", ours: false, reason: "02:14 から休んでいます", since: ago(400), gpu: null, cpu: null, memory: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
       { ...game, state: "unreachable", reason: "つながりません。電源が切れているか、離れています", game: null, since: null, seen_at: ago(700), gpu: null, cpu: null, memory: null }] },
     work: { running: 0, waiting: 0, items: [] } };
   }
   if (state === "normal") {
-    return { machines: { standby, items: [mac, pc, { ...game, state: "asleep", reason: "21:40 から寝ています", game: null, can_wake: false, since: ago(300), gpu: null, cpu: null, memory: null }] },
+    return { machines: { standby, items: [mac, pc, { ...game, state: "asleep", rest: "resting", rest_text: "休んでいます", reason: "21:40 から休んでいます", game: null, can_wake: false, since: ago(300), gpu: null, cpu: null, memory: null }] },
     work: { running: 3, waiting: 0, items: [
       work("w-search", "team", "検索の作り直し", "pc", 18, { progress: { done: 1, total: 3, text: "" }, branch: { repo: "app", name: "feat/search", base: "main", changes: 12 } }, [
         part("n-ui", "画面の部品を書く", "local", 16, { branch: { name: "feat/search-ui" }, progress: { done: 5, total: 8, text: "" } }),

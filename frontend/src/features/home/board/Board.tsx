@@ -8,10 +8,10 @@ import { formatBps, formatUptime } from "../../../lib/format";
 import { useAuth, useMetrics } from "../../../stores";
 import { machineShape } from "../../machines/colors";
 import { MachineIcon } from "../../machines/MachineIcon";
-import { WakeButton } from "../../machines/MachineParts";
+import { WakeButton, moodOf } from "../../machines/MachineParts";
 import { HomeIcon, type HomeIconName } from "../icons";
 import { laneColumns, MobileGraph, PcGraph } from "./Graph";
-import { agoText, busyMachines, canWake, downWorry, stateShort, ROLE_LABEL, sinceText, spanText, trackMeta, type Board, type HomeMachine, type HomeStandby, type Track } from "./model";
+import { agoText, busyMachines, canWake, downWorry, wakeAct, stateShort, ROLE_LABEL, sinceText, spanText, trackMeta, type Board, type HomeMachine, type HomeStandby, type Track } from "./model";
 import { BigTraces } from "./Traces";
 
 const GB = 1024 ** 3;
@@ -86,7 +86,7 @@ export function MachineDetail({ m, standby, now, full }: { m: HomeMachine; stand
   const copy = m.role === "standby" ? standbyText(standby, now) : "";
   const manage = useAuth((s) => s.can)("settings.manage");
   return (
-    <div className="hb-open" data-testid="home-machine-detail" data-state={m.state}>
+    <div className="hb-open" data-testid="home-machine-detail" data-state={m.state} data-mood={moodOf(m.state, m.rest)}>
       {full && ROLE_LABEL[m.role] && <Fact k="役">{ROLE_LABEL[m.role]}</Fact>}
       {m.reason && <Fact k="様子">{m.reason}</Fact>}
       {full && <div className="hb-meters">{m.here ? <HereMeters m={m} /> : <Meters m={m} />}</div>}
@@ -99,7 +99,7 @@ export function MachineDetail({ m, standby, now, full }: { m: HomeMachine; stand
       {m.uses.length > 0 && <Fact k="いまの仕事">{m.uses.join("・")}</Fact>}
       {full && copy && <Fact k="控え">{copy}</Fact>}
       <div className="hb-open-acts">
-        {manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn pri" />}
+        {manage && canWake(m) && <WakeButton id={m.id} label={wakeAct(m)} className="hb-btn pri" />}
         {m.here ? <><Link className="hb-btn" to="/system">システム</Link><Link className="hb-btn" to="/models?tab=llm">モデル</Link>{full && <Link className="hb-btn" to="/settings/ai-map">早見表</Link>}</>
           : m.state === "ready" || m.state === "working" ? <Link className="hb-btn" to={`/files?on=${encodeURIComponent(m.id)}`}>この機械を開く</Link> : null}
       </div>
@@ -146,7 +146,7 @@ export function PcBoard({ board, standby, now, openId, onOpen, hidden = {}, hidd
         const worry = downWorry(m, busy, standby), extra = hidden[m.id] ?? 0, opened = Boolean(more?.has(m.id)), label = stateShort(m, worry), uses = m.state === "working" && !busy.has(m.id) ? m.uses.join("・") : "";
         const since = sinceText(m, now), model = modelLine(m), copy = m.role === "standby" && m.state !== "unreachable" ? standbyText(standby, now) : "";
         return (
-          <div key={m.id} className={`hb-lane ${fold ? "fold" : ""}`} data-m={m.id} data-m-slot={lane.slot || undefined} data-state={m.state} data-worry={worry ? "1" : undefined} style={{ "--n": Math.max(lane.tracks.length + (extra || opened ? 0.6 : 0), 1) } as CSSProperties} data-testid="home-lane">
+          <div key={m.id} className={`hb-lane ${fold ? "fold" : ""}`} data-m={m.id} data-m-slot={lane.slot || undefined} data-state={m.state} data-mood={moodOf(m.state, m.rest)} data-worry={worry ? "1" : undefined} style={{ "--n": Math.max(lane.tracks.length + (extra || opened ? 0.6 : 0), 1) } as CSSProperties} data-testid="home-lane">
             <div className="hb-mhead">
               <button type="button" className="hb-mbtn" aria-expanded={open} onClick={() => onOpen(open ? null : m.id)} data-testid={`home-machine-${m.id}`}
                 aria-label={`${m.name}（${label}）。押すと${open ? "閉じます" : "詳しい値を開きます"}`}>
@@ -161,7 +161,7 @@ export function PcBoard({ board, standby, now, openId, onOpen, hidden = {}, hidd
                 {model && <div className="hb-mline"><code>{model.id}</code>{model.rest ? `　${model.rest}` : ""}</div>}
                 {copy && <div className="hb-mline">{copy}</div>}
               </div>}
-              {!open && manage && canWake(m) && <WakeButton id={m.id} label="起こす" className="hb-btn" />}
+              {!open && manage && canWake(m) && <WakeButton id={m.id} label={wakeAct(m)} className="hb-btn" />}
               {open && <MachineDetail m={m} standby={standby} now={now} full={false} />}
             </div>
             <div />
@@ -194,7 +194,7 @@ export function MobileBoard({ board, standby, now, openId, onOpen, narrow, hidde
     <section className="hb-mboard" ref={host} aria-label="機械と作業" data-testid="home-board" style={{ "--railw": `${rail}px` } as CSSProperties}>
       <div className={`hb-mtiles ${many ? "" : "one"} ${board.lanes.length >= 5 ? "dense" : ""}`} style={{ "--m-count": board.lanes.length } as CSSProperties} data-graph-col>
         {board.lanes.map((lane) => { const m = lane.machine; return (
-          <button key={m.id} type="button" className="hb-mt" data-m-slot={lane.slot || undefined} data-state={m.state} aria-expanded={openId === m.id} onClick={() => onOpen(openId === m.id ? null : m.id)}
+          <button key={m.id} type="button" className="hb-mt" data-m-slot={lane.slot || undefined} data-state={m.state} data-mood={moodOf(m.state, m.rest)} aria-expanded={openId === m.id} onClick={() => onOpen(openId === m.id ? null : m.id)}
             data-worry={downWorry(m, busy, standby) ? "1" : undefined}
             data-testid={`home-machine-${m.id}`} aria-label={`${m.name}（${stateShort(m, downWorry(m, busy, standby))}）。押すと${openId === m.id ? "閉じます" : "詳しい値を開きます"}`}>
             <span data-anchor={m.id} className="hb-mdraw"><MachineIcon shape={machineShape(m)} state={m.state} size={many ? 34 : 44} /></span>

@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 39 件、画面: 31 本、API: 1235 本、ファイル: 1406 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 39・backend の試験 15・E2E 40 は持ち主が決まらないだけで不合格にしない）
+- 機能: 39 件、画面: 31 本、API: 1235 本、ファイル: 1411 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
+- どの機能にも属さない: API 0・画面 0・ファイル 4・オプション機能 0（資料 39・backend の試験 15・E2E 40 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -57,10 +57,10 @@
 | オプション機能の導入（`features-registry`） | - | 31 | 21 | 47 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 81 | 54 | 70 | 0 | 9 | 54 |
 | 仕事の配り方（`distributed-work`） | - | 8 | 29 | 14 | 0 | 1 | 6 |
-| ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 23 | 0 | 0 | 1 | 6 |
+| ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 24 | 0 | 0 | 1 | 6 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 18 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
-| Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 40 | 0 | 30 | 0 | 1 |
+| Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 40 | 0 | 31 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 25 | 45 | 61 | 38 | 1 | 9 |
 | 通知（`alerts`） | - | 20 | 14 | 19 | 0 | 1 | 8 |
 | 画面の骨組み（`shell`） | `/` | 1 | 84 | 4 | 0 | 3 | 0 |
@@ -412,7 +412,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使う（相手の画面の API を、許可した道だけ通す）。機械の間でファイルとフォルダを写す
 
 - API（8 本）: `/at`（1）、`/at/transfers`（1）、`/at/{machine}`（6）
-- ファイル（23 件）: `backend/app/`（1）、`backend/app/addons/`（9）、`backend/app/files/`（1）、`frontend/src/api/`（2）、`frontend/src/features/desk/`（3）、`frontend/src/features/machines/`（7）
+- ファイル（24 件）: `backend/app/`（1）、`backend/app/addons/`（9）、`backend/app/files/`（1）、`frontend/src/api/`（2）、`frontend/src/features/desk/`（3）、`frontend/src/features/machines/`（8）
 - 資料: `docs/one-desk.md`
 - ルートマップ（6 本）: `desk-copy`、`desk-copy-lend`、`ui-desk-copy`、`desk-far`、`desk-lend`、`mcp-machine-files`
 
@@ -447,7 +447,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/settings`（`frontend/src/pages/Settings.tsx`）、`/settings/:section`（`frontend/src/pages/Settings.tsx`）
 - API（7 本）: `/settings/hosts`（3）、`/settings/keys`（4）
 - ファイル（40 件）: `backend/app/`（1）、`frontend/src/features/settings/`（34）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
-- E2E（30 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`dev-workspace-settings.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-addon-lending.spec.ts`、`settings-ai-map.spec.ts`、`settings-ai-tasks.spec.ts`、`settings-box-playwright.spec.ts`、`settings-features-tidy.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-known-hosts.spec.ts`、`settings-link.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-node-cache.spec.ts`、`settings-node-remote.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-rustxng.spec.ts`、`settings-search-tools.spec.ts`、`settings-usage-placement.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`、`settings-work-placement.spec.ts`、`web-reading.spec.ts`
+- E2E（31 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`dev-workspace-settings.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`placement-prefs.spec.ts`、`settings-addon-lending.spec.ts`、`settings-ai-map.spec.ts`、`settings-ai-tasks.spec.ts`、`settings-box-playwright.spec.ts`、`settings-features-tidy.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-known-hosts.spec.ts`、`settings-link.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-node-cache.spec.ts`、`settings-node-remote.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-rustxng.spec.ts`、`settings-search-tools.spec.ts`、`settings-usage-placement.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`、`settings-work-placement.spec.ts`、`web-reading.spec.ts`
 - ルートマップ（1 本）: `ui-api-keys`
 
 ### ログイン・権限・監査（`auth-access`）

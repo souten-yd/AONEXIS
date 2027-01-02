@@ -3,7 +3,7 @@
  *  ふだんは 1 つの選択（自動・この機械だけ・機械を優先・機械だけ）。エキスパートで、候補の順番・条件・最後の手段を編集する。
  *  判断はゲートウェイ 1 か所（呼び手は用途を名乗るだけ）。守る資料・鍵の会話は手元の機械だけ（外部の機械では断る）。
  *  変える場所は「仕事の配り方」の AI の行から開く一覧だけ（UsagePlacementList）。入り切りの行（UsageRows.tsx）には、今の値と行き先を出す（UsageMachine）。
- *  機械の状態は「AI を動かす場所 › 別の機械」。 */
+ *  機械の状態は「まかせ方 › くわしく › 別の機械」。 */
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -11,6 +11,8 @@ import { api } from "../../api/client";
 import { useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
 import { ExpertBadge, FoldButton, SettingsCard, foldBodyClass, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
+import { MOOD, MoodLine, moodOf } from "../machines/MachineParts";
+import { useRests } from "../machines/machines";
 
 type Mode = "auto" | "local" | "prefer" | "only" | "custom";
 interface Candidate { node: string; model: string; when: string[] }
@@ -45,7 +47,7 @@ export function UsagePlacementList() {
       <FoldButton open={open} onToggle={() => setOpen((v) => !v)} label="作業ごとに変える" value={set.length > 0 ? `${set.length} 件を指定中` : "指定なし"} />
       {open && (
         <div className={foldBodyClass}>
-          <p className={settingsHintClass}>ここで決めた作業は、上の選び方より先に使います。「だけ」にした機械が使えないとき（ゲーム中・寝ている・モデルが無い）は、この機械へ回さず、理由を出して待ちます。</p>
+          <p className={settingsHintClass}>ここで決めた作業は、上の選び方より先に使います。「だけ」にした機械が使えないとき（ゲーム中・休んでいる・応答が無い・モデルが無い）は、この機械へ回さず、理由を出して待ちます。</p>
           <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
             {shown.map((u) => <li key={u.id} className="py-3 last:pb-0"><p className="text-sm">{u.label}</p>{expert && <p className={settingsHintClass}>{u.description}</p>}<PlacementControl usage={u} data={data} /></li>)}
           </ul>
@@ -176,7 +178,8 @@ function ChainEditor({ usage, data, busy, onSave }: { usage: PlacementUsage; dat
   );
 }
 
-const STATUS_LABEL: Record<string, string> = { up: "使える", busy: "使用中（ゲームなど）", down: "応答なし", asleep: "眠っている", waking: "起こしている", unknown: "未確認", cooldown: "一時的に外れている", disabled: "無効", blocked: "使えません", warming: "起動中" };
+/** 応答しない機械と、起こしている機械の言葉は、様子の表（features/machines/mood.ts）から。 */
+const STATUS_LABEL: Record<string, string> = { up: "使える", busy: "使用中（ゲームなど）", waking: MOOD.waking.word, unknown: "未確認", cooldown: "一時的に外れている", disabled: "無効", blocked: "使えません", warming: "起動中" };
 
 /** 機械の台帳（ゲートウェイが振り分けに使う値）と、この機械の固有の名前。ふだんは 1 行ずつの要点、細かい値はエキスパート。 */
 export function MachinesCard() {
@@ -188,6 +191,7 @@ export function MachinesCard() {
 function MachineList({ data, expert }: { data: Listing; expert: boolean }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
+  const rests = useRests(data.ledger.some((m) => m.status === "asleep" || m.status === "down"));
   const self = data.ledger.find((m) => m.id === "local");
   const [name, setName] = useState(self?.name ?? "");
   const rename = useMutation({
@@ -202,7 +206,7 @@ function MachineList({ data, expert }: { data: Listing; expert: boolean }) {
           <li key={m.id} className="rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-ledger-row={m.id}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium">{m.name}{m.kind === "mac" ? "（Mac）" : ""}</span>
-              <span className={settingsHintClass}>{STATUS_LABEL[m.status] ?? m.status}{m.game ? `・${m.busy_reason}` : ""}・枠の空き {Math.max(0, m.slots_total - m.slots_busy)} / {m.slots_total}{m.id !== "local" && !m.fresh ? "・値が古い" : ""}</span>
+              <span className={settingsHintClass}>{m.status === "asleep" || m.status === "down" ? <MoodLine mood={moodOf(m.status, rests.get(m.id)?.rest)} facts={{ short: true }} /> : STATUS_LABEL[m.status] ?? m.status}{m.game ? `・${m.busy_reason}` : ""}・枠の空き {Math.max(0, m.slots_total - m.slots_busy)} / {m.slots_total}{m.id !== "local" && !m.fresh ? "・値が古い" : ""}</span>
             </div>
             {expert && (
               <p className={`mt-1 ${settingsHintClass}`}>

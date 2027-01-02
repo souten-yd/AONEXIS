@@ -71,8 +71,8 @@ export function MemorySettings() {
       <section className={card} aria-labelledby="memory-prefs">
         <h3 id="memory-prefs" className="text-sm font-semibold">使い方</h3>
         <p className="mb-3 mt-1 text-xs leading-relaxed text-zinc-500">
-          会話をまたいで覚えておくことです。覚えた内容は暗号化して、この PC だけに保存します。覚えることを抜き出すのは、
-          会話の AI がクラウドでも、必ずこの PC のローカルの AI だけで行います（ローカルの AI が無いときは覚えません）。
+          会話をまたいで覚えておくことです。覚えた内容は暗号化して、この機械だけに保存します。覚えることを抜き出すのは、
+          会話の AI がクラウドでも、必ずこの機械のローカルの AI だけで行います（ローカルの AI が無いときは覚えません）。
         </p>
         <label className="flex min-h-11 items-center gap-3 text-sm">
           <input type="checkbox" className="h-5 w-5" checked={prefs.enabled} onChange={(e) => save.mutate({ enabled: e.target.checked })} />

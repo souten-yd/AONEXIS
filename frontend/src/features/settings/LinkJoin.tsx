@@ -73,7 +73,7 @@ export function LinkDone({ node, lent, onNode, onClose }: { node: LinkedNode; le
     <div className="space-y-3" data-testid="link-joined">
       <p className="text-sm font-semibold text-emerald-700 dark:text-emerald-400" role="status">{node.name} につながりました</p>
       <p className={settingsHintClass}>
-        モデル {node.models.length} 個が使えます。{wol ? "眠っているときは、Wake-on-LAN で起こせます。" : node.power.wake === "none" && node.pair_auto?.wake_reason_text}
+        モデル {node.models.length} 個が使えます。{wol ? "休んでいるときは、Wake-on-LAN で起こせます。" : node.power.wake === "none" && node.pair_auto?.wake_reason_text}
       </p>
       {node.back?.state === "linked" && <p className="break-words text-sm" data-testid="link-back">{node.name} からも、この機械の{lent}を使えます。<span className={`block ${settingsHintClass}`}>変える・取り消すのは「ほかの機械へ貸す」です。</span></p>}
       {node.back?.state === "revoked" && <p className="break-words text-sm" data-testid="link-back-revoked">{node.name} に前から使わせていた物は、取り消しました。</p>}

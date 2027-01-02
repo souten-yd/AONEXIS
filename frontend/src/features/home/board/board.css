@@ -54,6 +54,9 @@
 [data-state="gaming"] .hb-dot { border-radius: 1.5px; }
 [data-state="asleep"] .hb-dot, [data-state="off"] .hb-dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--lx-ink-3); }
 [data-state="unreachable"] .hb-dot { background: transparent; box-shadow: none; border: 1.5px dashed var(--lx-warn-ink); width: 9px; height: 9px; }
+/* 応答しない機械の形は、様子の表（features/machines/mood.ts）と同じ: 休んでいる = 輪／応答が無い = 破線の輪／届かない = 欠けた輪（注意の色） */
+[data-state="asleep"][data-mood="silent"] .hb-dot { box-shadow: none; border: 1.5px dashed var(--lx-ink-3); width: 9px; height: 9px; }
+[data-mood="unreachable"] .hb-dot { background: transparent; box-shadow: none; border: 1.5px solid var(--lx-warn-ink); border-right-color: transparent; width: 9px; height: 9px; transform: rotate(-45deg); }
 [data-state="asleep"] .hb-mname, [data-state="off"] .hb-mname, [data-state="unreachable"] .hb-mname { color: var(--lx-ink-2); }
 .hb-mmeta { display: grid; gap: 5px; font-size: 11px; color: var(--lx-ink-3); min-width: 0; padding-left: 60px; }
 .hb-mline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

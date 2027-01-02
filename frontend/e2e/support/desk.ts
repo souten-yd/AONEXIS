@@ -131,7 +131,7 @@ export class Desk {
     const fail = (status: number, code: string, said: string) => route.fulfill({ status, json: { detail: { code, message: said } } }).catch(() => undefined);
     if (on) {
       const { state } = this.machines[0] ?? { state: "not_allowed" };
-      if (state === "asleep") return route.fulfill({ status: 409, json: { detail: { code: "machine_asleep", message: "推論PC は寝ています", can_wake: true } } });
+      if (state === "asleep") return route.fulfill({ status: 409, json: { detail: { code: "machine_asleep", message: "推論PC: 応答がありません（休んでいるか、電源が切れています）", can_wake: true } } });
       if (state === "old_version") return fail(409, "desk_version", "推論PC と版が違います");
       if (state === "not_allowed") return fail(403, "desk_not_allowed", "許可がありません");
       if (state === "unreachable") return fail(503, "machine_unreachable", "推論PC が応答しません");

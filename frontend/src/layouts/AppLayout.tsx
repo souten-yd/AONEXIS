@@ -24,6 +24,7 @@ import {
   IconSearch,
 } from "../components/icons";
 import { BottomSheet, ConfirmDialog, Toasts } from "../components/ui";
+import { AskDock } from "../features/placement/AskDock";
 import { CommandPalette } from "../components/CommandPalette";
 import { ApprovalsCenter } from "../features/approvals/PendingApprovals";
 import { AutoUpdateNotice } from "../features/settings/UpdateHistory";
@@ -431,6 +432,7 @@ export default function AppLayout() {
         />
       )}
 
+      <AskDock />
       <Toasts />
     </div>
     </ShellContext.Provider>
