@@ -327,6 +327,37 @@ def test_canceling_stops_both_sides_and_cleans_up(two, way, at):
     assert list((two.here if way == "take" else two.there).iterdir()) == [] and top.is_dir()
 
 
+def test_a_copy_asks_the_person_who_started_it(two, monkeypatch, tmp_path):
+    """目的: 写している途中で相手が眠り、起こしてよいか聞くとき、写しを始めた本人に聞く（管理者だけに見える、持ち主の分からない問いにしない）。取り消せば、問いも消える。
+    評価: 送っている途中で相手を休ませ、台帳の持ち主と、本人の一覧を見る。対象: desk_copy._give・DeskLink。根拠: 2027-01-02 の v0.492 の点検。"""
+    from app.models_mgmt import node_ops, nodes
+    from app.placement import asks, store
+
+    async def alive(*_):
+        return not two.relay.down
+
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: two.relay.down)
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    store.put_raw("prefs", {"wake": "ask"})
+    asks.reset_for_tests()
+    nodes.remember("pc", "games", False)
+    nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.0.2.255"}})
+    me = two.client.get("/api/v1/auth/me").json()["id"]
+    two.relay.on = lambda method, path: setattr(two.relay, "down", method == "PUT" and "/uploads/" in path or two.relay.down)
+    answer = two.give(fill(two.here))
+    until = time.time() + 20
+    while not asks._asks and time.time() < until:  # noqa: SLF001
+        time.sleep(0.02)
+    [question] = asks.listing(me, manager=False)
+    assert [one.owner for one in asks._asks.values()] == [me] and question["answerable"] and question["target"] == "pc"  # noqa: SLF001
+    assert two.client.post(f"/api/v1/jobs/{answer.json()['id']}/cancel", headers=CSRF_HEADERS).status_code == 200
+    two.relay.on, two.relay.down = lambda method, path: None, False
+    assert two.job(answer)["status"] == "canceled"
+    two.quiet()
+    assert asks.listing(me, manager=True) == []
+
+
 def test_dropping_waits_for_a_piece_that_is_being_written(two, monkeypatch):
     """書いている最中に捨てると、書き終わりの記録だけが後から戻った（2026-12-28、2 台の確かめで 800 MB の取り消しの後に見つけた）。"""
     from app.addons import lending

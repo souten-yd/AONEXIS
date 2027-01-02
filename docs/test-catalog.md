@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8072 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8073 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -2698,6 +2698,7 @@
 - `test_a_line_that_stays_cut_fails_and_leaves_nothing`
 - `test_a_source_that_changes_after_a_cut_is_not_mixed` — 切れた後に元が変わっていたら、前半と後半をつながずに、理由を出して失敗する。
 - `test_canceling_stops_both_sides_and_cleans_up` — 受け取りの途中・送っている途中・相手が広げている途中のどこでやめても、どちらの機械にも途中の物が残らない。
+- `test_a_copy_asks_the_person_who_started_it` — 目的: 写している途中で相手が眠り、起こしてよいか聞くとき、写しを始めた本人に聞く（管理者だけに見える、持ち主の分からない問いにしない）。取り消せば、問いも消える。
 - `test_dropping_waits_for_a_piece_that_is_being_written` — 書いている最中に捨てると、書き終わりの記録だけが後から戻った（2026-12-28、2 台の確かめで 800 MB の取り消しの後に見つけた）。
 - `test_without_the_permission_nothing_is_read_or_written` — ファイルを使う許可は、ほかの許可とは別。無ければ相手の口が断り、手元も始める前に理由を出す。
 - `test_revoking_cuts_a_copy_that_is_under_way`
@@ -13494,7 +13495,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8932・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 試験ファイル 910・試験 8933・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 487 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -14008,7 +14009,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 162 |
+| `models` | 25 | 163 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 60 |
 | `one-desk` | 10 | 0 |
