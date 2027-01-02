@@ -372,6 +372,18 @@ PC の縮小にしない。スマートフォンは片手・1 列・下から出
 | **8** | 導入 1 つ・役割の表・つなぐ画面・ゲーム機を代理から移す・外す 1 押し | 新 `features/fleet/JoinSheet.tsx`。`features/settings/NodePairing.tsx`・`LinkJoin.tsx`・`LinkOffer.tsx`・`NodeWake.tsx`・`InferenceNodesSettings.tsx`・`registry.ts`（`caps`）・`features/home/NewHome.tsx`（札） | 新 `config/roles.json`・新 `setup/`。`platforms/base.py`・`linux.py`・`macos.py`（Linux／Mac）・`parts.py`・`deck.sh`・`deploy/macos/install.sh`・`models_mgmt/node_pair.py`・`nodes.py` | 表の全部の升で起動し、入る部品が表と同じ。作り物の機械 8 通りで、おすすめが表のとおり。手書き 0。押す 2〜3 ＋ 入力 1。許しの範囲が前と同じ | 前の入れ方・前の流れも残す |
 | **9** | 中継の番号・1 つのファイルの一覧 | `pages/Files.tsx`・`features/files/PlaceSelect.tsx`・`FilesDesk.tsx`・`features/projectlab/ProjectGroups.tsx`・`pages/ProjectLab.tsx`・`features/machines/seen.ts`・`api/machine.ts:85-90` | `addons/desk.py`・`at.py`（番号 1 つ）・新 `addons/desk_seen.py`（最後に見た一覧） | 機械の見出し 0。管理者でない人に行が増えない。鍵つきと守る資料が、最後に見た一覧に無い。番号が違えば断る | 前の一覧へ |
 
+### 9.0 いつも動く機械から、休んでいる機械で開発する（`design-remote-dev.md`。R0〜R6）
+
+上の 10 段に、次のように入る。新しい設定は足さない（3 つのまま）。新しい種類の許しも作らない（SSH の道は、段 1 の端末の許しの中）。
+
+- **R0**（棚卸し・掲示板の正本を、いつも動く機械へ）: コードなし。段 2 を実機で試す前に済ませる。
+- **R1**（動いている／返事待ちの見分けを 1 つに）: **段 2** に入れる（起こす決まりと同じ版。眠らせない理由の数え方が変わるため）。
+- **R2**（台帳に遠くの行と、最後に見た様子）: 段 9 の「最後に見た一覧」（`addons/desk_seen.py`）を**段 2 の後へ前倒し**して使う。段 9 は、同じ物をファイルの一覧に広げるだけになる。
+- **R3**（起こして開く／送る・上限からの再開を司令塔が起こす）: 段 2 の `placement/wake.py` の後。画面の行は**段 7**（ホーム）と同じ所。
+- **R4**（SSH の道）: **段 1** の端末の許しが出た後なら、いつでも。ほかの段を待たない。
+- **R5**（予約と下見の行・更新は起きている時だけ）: **段 4** と一緒。
+- **R6**（実機の通し）: 9.2 に T14〜T16 を足す（同書 10 節）。常駐の前向き試験が終わる 2027-01-26 の後、利用者に聞いてから。
+
 ### 9.1 新しく要る口（だれが呼べるか・相手の機械へ届く範囲）
 
 **1 台に見せても、確かめは 2 つとも残す**: 呼んだ人の権限（今の `require_permission`）と、相手の機械がつないだ時に許した範囲。値を変える口は両方の監査に残す。機械どうしの口では、共通の鍵を使わない（機械ごとの鍵だけ）。
