@@ -24,7 +24,7 @@ from app.database import SessionLocal
 from app.home import branches, work
 from app.jobs import service as jobs
 from app.models import ChatMessage, Conversation, ProjectRun, User, Workflow, WorkflowExecution, utcnow
-from app.models_mgmt import node_router, nodes
+from app.models_mgmt import node_router, nodes, usage_placement
 from app.terminals.manager import manager
 from app.work import run
 from tests.conftest import only_in
@@ -343,17 +343,45 @@ def test_running_auto_is_drawn_where_it_runs(me, monkeypatch):
 
     assert seen() == ["local", "local", "local"]
     node_router.note_answer("opencode", "auto", "infer")
+    assert seen() == ["infer", "local", "local"]
+    node_router.note_answer("subagent", "auto", "infer")          # 子の依頼は、親とは別の用途で記録される
     assert seen() == ["infer", "infer", "local"]
     node_router.note_answer("assistant", "auto", "infer")
     assert seen() == ["infer", "infer", "infer"]
     next_one[0] = node_router.Outlook(INFER, "m-far")
-    for usage in ("opencode", "assistant"):
+    for usage in ("opencode", "subagent", "assistant"):
         node_router.note_answer(usage, "auto", "local")
     assert seen() == ["local", "local", "local"]
-    monkeypatch.setattr(node_router, "_answers", {("opencode", "auto"): (now - 600, "local"), ("assistant", "auto"): (now - 600, "local")})
+    monkeypatch.setattr(node_router, "_answers", {(usage, "auto"): (now - 600, "local", "") for usage in ("opencode", "subagent", "assistant")})
     assert seen() == ["infer", "infer", "infer"]
     next_one[0] = node_router.Outlook(None, "", "refuse")
     assert seen() == ["", "", ""]
+
+
+def test_child_row_names_the_model_the_placement_switches_to(me, monkeypatch):
+    """子の割り当てがモデルも選ぶとき、子の行のモデルは動くモデルの名前。終わった後の記録が無い・断られるときは出さない（親のモデルの名前を残さない）。割り当てが無ければ今までどおり。"""
+    monkeypatch.setattr(nodes, "get", lambda ident: INFER if ident == "infer" else None)
+    now, next_one, on = time.time(), [node_router.Outlook(INFER, "small")], [False]
+    monkeypatch.setattr(node_router, "look", lambda model, usage, **_: next_one[0])
+    monkeypatch.setattr(node_router, "placed_target", lambda usage, model: [("infer", "small")])
+    monkeypatch.setattr(usage_placement, "wants_nodes", lambda usage: on[0] and usage == "subagent")
+    going = {"id": "t1", "name": "task", "status": "running", "input": {"description": "調べる"}, "model": "controldeck/big", "started_at": now - 5}
+    over = {**going, "id": "t2", "status": "completed", "started_at": now - 500, "ended_at": now - 400}
+    code = _chat(me, {"mode": "code", "model_ref": "controldeck/big", "tools": [going, over]}, title="作る", created_at=now - 600)
+
+    def seen() -> dict[str, str | None]:
+        return {part["id"]: part["model"] for part in next(row for row in _items(me) if row["id"] == f"job:{code.id}")["parts"]}
+
+    assert seen() == {"t1": "big", "t2": "big"}
+    on[0] = True
+    assert seen() == {"t1": "small", "t2": None}
+    node_router.note_answer("subagent", "big", "infer", "other")          # 実際に送った記録が先
+    assert seen() == {"t1": "other", "t2": None}
+    node_router._answers.clear()  # noqa: SLF001
+    next_one[0] = node_router.Outlook(None, "", "refuse")
+    assert seen() == {"t1": None, "t2": None}
+    monkeypatch.setattr(node_router, "placed_target", lambda usage, model: [("infer", model)])          # どの候補も同じ名前: 分かっている
+    assert seen() == {"t1": "big", "t2": "big"}
 
 
 def test_old_branch_is_marked(tmp_path, monkeypatch):

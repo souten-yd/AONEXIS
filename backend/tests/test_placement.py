@@ -49,6 +49,9 @@ AUTO, MANY, ONE = Setting(), Setting(spread="many"), Setting(spread="one")
     ({"awake": False}, {}, "応答しません（この機械から起こす設定はありません）"),
     (ASLEEP, {}, ""),
     (ASLEEP, {"setting": Setting(wake=False)}, "寝ています（起こさない設定です）"),
+    ({**ASLEEP, "by_hand": True}, {}, "寝ています（ゲームをする機械なので、自動では起こしません）"),
+    ({**ASLEEP, "by_hand": True}, {"setting": Setting(mode="fixed", machines=["pc"])}, ""),                 # 人がこの機械を選んだときは起こす
+    ({"by_hand": True}, {}, ""),                                                                            # 起きていれば使う
     ({"tools": {"python": "3.12.3"}}, {"needs": Needs(tools=["node", "python"])}, "node がありません"),
     ({}, {"needs": Needs(os="mac")}, "Mac が要ります"),
     ({}, {"needs": Needs(cores=9)}, "CPU が足りません（9 個要ります）"),

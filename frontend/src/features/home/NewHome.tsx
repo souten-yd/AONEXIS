@@ -58,9 +58,9 @@ export default function NewHomePage() {
   const [more, setMore] = useState<ReadonlySet<string>>(() => new Set());
   const count = Object.keys(board.tracks).length, lanesUsed = board.lanes.filter((l) => l.tracks.length).length;
   const cap = count <= (pc ? 9 : 10) ? 0 : pc ? Math.max(2, Math.floor(9 / Math.max(1, lanesUsed))) : Math.max(3, Math.floor(10 / Math.max(1, lanesUsed)));
-  const capped = useMemo(() => (cap ? capBoard(board, cap, more) : { board, hidden: {} as Record<string, number> }), [board, cap, more]);
+  const capped = useMemo(() => (cap ? capBoard(board, cap, more) : { board, hidden: {} as Record<string, number>, failed: {} as Record<string, number> }), [board, cap, more]);
   const onMore = (id: string) => setMore((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
-  const moreProps = { hidden: capped.hidden, more, onMore };
+  const moreProps = { hidden: capped.hidden, hiddenFailed: capped.failed, more, onMore };
   const [listOpen, setListOpen] = useState(false);
   const here = board.lanes.find((l) => l.machine.here)?.machine.id ?? null;
   const showList = total > 0 && (expert || listOpen);      // 一覧は、待っている物がある時だけ（エキスパートはいつも開く）

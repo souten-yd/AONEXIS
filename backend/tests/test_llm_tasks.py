@@ -70,6 +70,14 @@ def test_addon_all_off_covers_each_addon():
     assert llm_tasks.off_reason("addon:one") and not llm_tasks.off_reason("addon:two")
 
 
+def test_opencode_off_covers_its_children():
+    """OpenCode を切ると、子エージェントの依頼も断る（子を分けて数える前と同じ）。子だけを切っても、親は止めない。"""
+    llm_tasks.apply(usages={"opencode": False})
+    assert llm_tasks.off_reason("opencode") and llm_tasks.off_reason("subagent")
+    llm_tasks.apply(usages={"opencode": True, "subagent": False})
+    assert llm_tasks.off_reason("subagent") and not llm_tasks.off_reason("opencode")
+
+
 def test_pause_stops_only_automatic_work_and_keeps_each_switch():
     llm_tasks.apply(paused=True, tasks={"news_gist": True})
     assert not any(llm_tasks.auto_allowed(t[0]) for t in llm_tasks.AUTO)

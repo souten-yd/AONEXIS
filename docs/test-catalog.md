@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7921 テスト（目的の未記入 7 ファイル）
-- E2E: 273 spec、837 テスト
+- backend: 625 ファイル、7942 テスト（目的の未記入 7 ファイル）
+- E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
 
@@ -3960,6 +3960,8 @@
 目的: ホームの「機械」の区画（GET /api/v1/home/summary の machines・app/home/machines.py）。 目的: 3 台の役・様子・載っているモデル・いまの仕事が、覚えてある値だけから正しく出ること。相手へ聞きに行かないこと、宛先・MAC・鍵を出さないこと。 評価: 登録した機械と、健康確認が覚える値（nodes.State）を作り物で置き、区画の返す形を確かめる。通信の口は、呼んだら落ちる物に替える。 対象: feature:shell, api:GET /api/v1/home/summary, file:backend/app/home/machines.py, file:backend/app/models_mgmt/nodes.py 根拠: 2027-01-02 利用者「PC の状況がわかるようにして」（docs/design-home-three-machines.md 4）。寝ている機械を起こす・秘密が混ざる・毎回 ETag が変わると、 ホームを開いておくだけで害が出るので、そこを落とす。
 
 - `test_roles_and_states` — 役は控え・ゲーム・司令塔、クラウドの GPU とこの機械の中の実行環境は機械に数えない。寝た・ゲーム中・切・つながらないを言い分ける。
+- `test_hold_tells_when_waking_is_pointless` — 電源の操作中・AONEXIS が動いていない時は hold に訳を入れる（ホームは「起こす」を出さない）。ほかの時は None。
+- `test_ours_is_true_for_our_own_work_only` — ours（取り直しを速める印）: 空いていれば偽、並列を使っていれば真、モデルを読み込み中も真。AONEXIS の外の仕事だけなら、様子は「動いている」でも偽。
 - `test_working_models_and_uses` — 働いている機械は、載っているモデルだけと、いまの仕事を出す。相手の言う「この機械」は名前に替える。いつもある理由は仕事に数えない。
 - `test_stale_values_are_hidden_when_not_answering` — 答えていない機械の GPU・モデル・仕事は、前に見た値が残っていても出さない。
 - `test_nothing_private_in_the_answer` — 宛先・IP・MAC・鍵は、どの様子でも出さない。
@@ -3990,6 +3992,8 @@
 目的: ホームの要約（GET /api/v1/home/summary・app/home/summary.py）の使い回し・権限・ETag・計数・診断。 目的: - 区画のキャッシュ: 同時の要求で計算は 1 回（single-flight）・期限（待機 / 動いている時）・権限の無い区画は応答から外す・ 利用者ごとの区画（jobs・news）が混ざらない（共有の区画は端末・利用者の間で 1 回だけ計算する）。 - ETag: 同じ本文なら 304（本文なし）・変わると 200。`Cache-Control: private, no-cache`。 - 要対応（attention）は `apps` 区画の結果を使い（アプリの状態を 2 巡読まない）、並び・閉じた印は今の `/home-notices` と同じ。 - 計数（計算・使い回し・所要時間）が負荷の記録へ渡り、遅い・使い回しが効いていないを診断が出す。 根拠: 2026-12-01 ホームの作り直し（docs/design-home-redesign.md 5 章・#815）。ホームは数秒ごとに複数の API を叩き、 端末の数だけ `list_instances` の subprocess・アプリの状態の読み取りが増えていた。区画の使い回しが壊れても気づけないので、 壊れ方（計算が増える・権限が漏れる・利用者が混ざる）ごとに確かめる。
 
 - `test_concurrent_requests_compute_once` — 同時に何台で開いても、同じ区画の計算は 1 回（single-flight）。
+- `test_machines_busy_only_for_our_own_work` — 機械の区画が間隔を縮めるのは、AONEXIS の仕事（使用中の並列・借りている仕事）と起こしている間だけ。AONEXIS の外の仕事で「動いている」だけでは縮めない。
+- `test_outside_cpu_work_shows_working_but_does_not_speed_up` — 本物の道筋（node_status.in_use → 機械の区画 → 要約）: AONEXIS の外の CPU の仕事が基準に届くと、この機械は「動いている」と理由を出すが、要約の busy は偽のまま。
 - `test_ttl_idle_and_busy` — 待機は 10 秒・動いている時（busy の並列がある）は 5 秒で作り直す。期限の内は使い回す。
 - `test_sections_are_filtered_by_permission_but_cache_is_shared` — 権限の無い区画は応答から外す。計算の結果は端末・利用者の間で共有する（権限が違っても 1 回）。
 - `test_per_user_sections_are_not_mixed` — jobs・news は利用者ごと。別の利用者の中身が混ざらず、共有の区画は 1 回だけ計算する。
@@ -4029,6 +4033,7 @@
 - `test_git_time_is_shared_by_the_calls` — git の時間切れは、1 回ごとに満額ではなく、残りの時間を渡す（遅い git が 3 回続いても、決めた時間で終わる）。
 - `test_reading_git_does_not_write_the_users_index` — git status は、見るついでに .git/index を書き直す。ホームが読んでも、利用者の索引は 1 バイトも・更新時刻も変わらない。
 - `test_running_auto_is_drawn_where_it_runs` — 「自動」の会話・OpenCode・子エージェントは、実際に送った機械に描く。次の依頼の行き先（node_router.look）が別の機械でも、動いている作業は動かさない。
+- `test_child_row_names_the_model_the_placement_switches_to` — 子の割り当てがモデルも選ぶとき、子の行のモデルは動くモデルの名前。終わった後の記録が無い・断られるときは出さない（親のモデルの名前を残さない）。割り当てが無ければ今までどおり。
 - `test_old_branch_is_marked` — 読み直せない間の枝は、前の値に stale: true を付ける（いまの値と見せない）。読めれば印は消える。
 
 ### backend/tests/test_hub_expand.py
@@ -5092,6 +5097,7 @@
 - `test_defaults_everything_on_and_no_header`
 - `test_usage_off_refuses_at_every_door_and_only_that_usage`
 - `test_addon_all_off_covers_each_addon`
+- `test_opencode_off_covers_its_children` — OpenCode を切ると、子エージェントの依頼も断る（子を分けて数える前と同じ）。子だけを切っても、親は止めない。
 - `test_pause_stops_only_automatic_work_and_keeps_each_switch`
 - `test_translate_queue_waits_while_off`
 - `test_news_values_live_in_news_settings_and_bad_patch_changes_nothing`
@@ -6794,6 +6800,7 @@
 - `test_switching_agent_also_switches_the_session_model_to_the_role` — 役割ごとのモデル: プランへ切り替えたら計画のモデル、ビルドへ戻したら開発のモデルへ、セッションのモデルも切り替える。
 - `test_child_activity_is_stamped_on_the_running_task_row_at_most_every_ten_seconds` — 目的: 裏の子エージェントが動いている印（最後に動いた時刻）を道具の行に載せ、送りすぎない。
 - `test_a_subagent_row_gets_the_role_model_and_the_childs_last_activity` — 目的: task の道具の行に、係のモデル（設定の agents.<係>.model）と子の最後に動いた時刻が付く。
+- `test_a_refused_child_loses_the_note_and_shows_where_it_ran` — 目的: 断られている時に起こした子が動いたら、次の確かめ（15 秒おき・静かな時だけ）を待たず、カードを実際に動いた機械に直す。
 - `test_background_subagent_row_never_flips_to_completed_and_never_loses_last_active` — 目的: 裏で動く子の task の行は、親の部分が成功で返っても一度も completed を流さず（running のまま）、
 - `test_child_activity_never_moves_last_active_backwards` — 目的: 古い時刻で last_active_at を戻さない。根拠: 同上（2026-12-19）。
 - `test_stale_server_is_rebuilt_only_when_idle` — 目的: 本体が更新された後の古い会話の OpenCode のサーバーは、生成中の回が無ければ次の回の始めに作り直す
@@ -6835,7 +6842,7 @@
 
 ### backend/tests/test_opencode_child_models.py
 
-目的: 子エージェントのモデルと同時数（child_models・権限プラグインの上限・設定の保存）。 目的: 同時 1 のモデルを親と裏の子が取り合って先頭の再利用が 0 になる問題（2026-12-20 本番）を、 (1) 子を別の機械のモデルへ回せること、(2) 同じモデルへ流す子をスロット数までにすること、で防ぐ。 根拠: docs/ISSUES.md「子エージェントがモデルのスロットを取り合う」。
+目的: 子エージェントのモデルと同時数（child_models・権限プラグインの上限・設定の保存）。 目的: 同時 1 のモデルを親と裏の子が取り合って先頭の再利用が 0 になる問題（2026-12-20 本番）を、 (1) 子を別の機械のモデルへ回せること、(2) 同じモデルへ流す子をスロット数までにすること、で防ぐ。 (3) 「子エージェント」の割り当て（設定 › AI を動かす場所）があれば、上限・順番待ち・カードの機械が、子の行き先で決まること。 根拠: docs/ISSUES.md「子エージェントがモデルのスロットを取り合う」。 対象: feature:opencode, file:backend/app/integrations/opencode/child_models.py, file:backend/app/models_mgmt/node_router.py
 
 - `test_parent_mode_keeps_child_on_parent_model`
 - `test_specified_model_used_when_up`
@@ -6853,8 +6860,19 @@
 - `test_limits_group_agents_by_model`
 - `test_shared_limit_follows_parallel_slots`
 - `test_plugin_denies_second_child_on_one_slot_model_but_not_on_other_machine`
+- `test_plugin_names_the_machine_not_a_model_when_the_limit_is_per_machine` — 機械ごとの上限で断るとき、機械の名前を「モデル」と呼ばない。
 - `test_plugin_has_no_limit_without_state`
 - `test_waiting_state_reports_queue`
+- `test_card_names_the_machine_the_placement_sends_children_to` — 子のカードの機械は、「子エージェント」の割り当ての行き先（動き始めた子は、実際に送った機械）。割り当てが無い時・外部のモデルは、今までどおり。
+- `test_card_does_not_say_this_machine_when_the_child_is_refused` — 「その機械だけ」の相手がゲーム中などで断られるとき、カードに「この PC」と出さず、訳を出す（ホーム・早見表と同じ）。
+- `test_limits_follow_the_machine_children_are_sent_to` — 同時の上限は、子の行き先の枠。親と分け合わない枠は全部使い、分け合うなら 1 つ残す。割り当てが無ければ親のモデルの枠（今までどおり）。
+- `test_the_parent_reviews_by_itself_while_the_child_is_refused` — 子の行き先がいま断る間は、断られる子を起こさず、親が自分でレビューする（割り当てを足す前と同じ）。
+- `test_an_auto_parent_gets_the_same_limits_however_busy_this_machine_is` — 親が「自動」でも、上限と「親が自分でするか」は、この機械の混み具合で変わらない。親が来るかもしれない枠は、1 つ残す。
+- `test_children_of_two_models_share_the_slots_of_one_machine` — 別の機械の枠は、モデルが違っても機械ごとに 1 つに数える（2 枠の機械に 4 本出さない）。
+- `test_the_card_is_settled_by_the_record_of_where_it_was_sent` — 起こした時の見込みは、送った記録で上書きする。断りの文は、動いた子・終わった子に残さない。記録も割り当ても無ければ触らない。
+- `test_waiting_is_read_from_the_machine_children_are_sent_to` — 順番待ちの印は、子の行き先の枠で決まる（親の機械が混んでいても出さず、行き先で枠が空くのを待っていれば出す）。
+- `test_requests_waiting_for_a_slot_are_counted` — 枠が空くのを送る前に待つ依頼も、その機械の待ちに数える。終われば戻る。
+- `test_changing_the_child_placement_renews_the_chat_server` — 子の割り当てを変えると、会話のサーバーの作り直しの印が変わる（外したときも）。
 
 ### backend/tests/test_opencode_confidential_boundary.py
 
@@ -10464,7 +10482,7 @@
 
 ### backend/tests/test_usage_placement.py
 
-目的: 用途ごとの「どの機械で動かすか」の割り当て（models_mgmt/usage_placement.py）。 目的: (1) 用途ごとに候補の順番が変わる（local・prefer・only）。auto と割り当て無しは今の動きのまま (2) prefer は先頭の機械が使えなければ今の動き（この PC）へ、only は理由つきの 503（Retry-After）で、この PC へ落とさない (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403） (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: test_inference_nodes と同じ模擬ノード。
+目的: 用途ごとの「どの機械で動かすか」の割り当て（models_mgmt/usage_placement.py）。 目的: (1) 用途ごとに候補の順番が変わる（local・prefer・only）。auto と割り当て無しは今の動きのまま (2) prefer は先頭の機械が使えなければ今の動き（この PC）へ、only は理由つきの 503（Retry-After）で、この PC へ落とさない (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403） (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない (6) OpenCode の子エージェントの依頼は、OpenCode が自分で付ける親の会話の番号で見分け、「子エージェント」の割り当てへ行く。割り当てが無ければ OpenCode と同じ 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py 評価: test_inference_nodes と同じ模擬ノード。
 
 - `test_unassigned_and_auto_keep_todays_order`
 - `test_order_changes_per_usage`
@@ -10481,6 +10499,8 @@
 - `test_child_usage_inherits_parent_and_defaults_unchanged`
 - `test_stale_ledger_value_blocks_conditional_candidate`
 - `test_subagent_usage_follows_opencode_then_assistant`
+- `test_opencode_child_is_told_from_its_parent_by_the_session_header` — 子の会話の依頼だけが subagent。名乗り（Nexarch の担い手など）が先で、OpenCode と名乗らない相手の同じ見出しは見ない。
+- `test_opencode_child_goes_to_its_own_machine` — ゲートウェイの口から: 親と子が、それぞれの割り当ての機械へ行き、答えた機械の記録も分かれる。子の割り当てを外すと、親と同じ機械へ戻る。
 - `test_machine_name_is_display_only_and_ledger_prefers_newer_card`
 - `test_abort_posts_a_state_card_only`
 
@@ -10824,6 +10844,7 @@
 - `test_canceling_reaches_every_machine` — 目的: 頼みを取り消すと、この機械の箱も相手の仕事も止まり、記録には取り消しと残ること。評価: 両方で動き始めてから取り消す。対象: run の取り消し・Borrowed.stop。
 - `test_fail_fast_stops_the_rest` — 目的: fail_fast なら、1 つ落ちた所で残りを全部の機械で止めること。対象: _finish。
 - `test_nothing_keeps_running_afterwards` — 目的: 終わったら、待つ通信もタスクも残らないこと（常駐のループを足さない）。評価: 終わった後の 0.3 秒に要求が 1 つも来ず、run のタスクが無い。
+- `test_a_sleeping_gaming_machine_is_woken_only_by_name` — 目的: ゲームをする機械が寝ていて「自動で起こす」が切なら、たくさんの仕事でも自動では起こさない。人が選んだとき・「自動で起こす」が入のときは起こす。
 - `test_a_sleeping_machine_is_woken_only_when_used` — 目的: 様子を見るだけ・起きている機械で足りるときは起こさず、使うと決めたら起こし、起きるまでの間も先に進むこと。
 - `test_secrets_and_protected_work_stay_here` — 目的: 鍵らしいファイルのある作業場所・守る資料の仕事が、送ってよい機械より外へ出ないこと。
 - `test_names_from_the_other_machine_are_not_trusted` — 相手が返したファイルの名前で、記録の置き場の外へ書かせない。中身の違う物も受け取らない。
@@ -11844,6 +11865,7 @@
 - 盤: 前の値を返した区画（stale）は、値を出したまま「◯分前の値」。帯の区画が読めない時は、その場所だけ
 - 盤: ${n} 台・${state}・長い名前でも崩れない（1440 と 390）
 - ひとこと: 要対応を読めなかった時・要約が 500 の時も「読み込み中」のままにせず、作業を始められる。古い要対応には印
+- ひとこと: 初めから一度も読めない時は、取り直しが始まっても「読み込み中」へ戻らない。届いたら盤が出る
 - ひとこと: 順番待ちだけ・外の AI だけの時に「静かです」と言わない
 - ひとこと: 台数は、実行中で機械の中で動き、どの機械か分かる物だけ。外の AI・未定の作業を手元に数えない
 - ひとこと: 要対応があっても質問は消えない（件数に足し、質問を先に、ボタンは「答える」）。1 件だけの要対応は × で閉じられる
@@ -11852,6 +11874,8 @@
 - 盤: 「起こす」は静かな時も作業中も同じ条件（寝ている・電源オフ・つながらないで起こせる機械）。使わない設定の機械・設定を変えられない人には出さない
 - 盤: 作業が多い時は機械ごとに「ほか n」（押すと開く）。1440×900 で 1 画面を大きく超えない。常駐の言葉は事実どおり
 - 静かな形: 1024 幅で 4 台でも名前と値が重ならない。1 台だけの時は役を言わない。線は流さない
+- 盤: 「ほか n」は失敗を隠さない。隠れる時は「ほか n（失敗 m）」
+- 盤: 新しい値が 45 秒届かなければ「新しい様子を読めていません」（返らない応答・オフラインでも）。1 台だけの時の線も流さない
 
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
@@ -13260,7 +13284,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8758・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 413）
+- 試験ファイル 898・試験 8782・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13754,11 +13778,11 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 156 |
+| `models` | 25 | 157 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
-| `opencode` | 4 | 40 |
+| `opencode` | 5 | 39 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
 | `project-lab` | 7 | 28 |
@@ -13766,10 +13790,10 @@
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 134 |
 | `settings` | 2 | 28 |
-| `shell` | 5 | 1 |
+| `shell` | 5 | 2 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 7 | 6 |
+| `standby` | 7 | 5 |
 | `system` | 6 | 15 |
 | `terminal` | 11 | 10 |
 | `web-egress` | 3 | 19 |

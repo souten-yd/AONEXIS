@@ -92,6 +92,47 @@ def test_concurrent_requests_compute_once(fake):
     assert summary.stats_snapshot()["runtimes"]["reused"] == 5
 
 
+def test_machines_busy_only_for_our_own_work():
+    """機械の区画が間隔を縮めるのは、AONEXIS の仕事（使用中の並列・借りている仕事）と起こしている間だけ。AONEXIS の外の仕事で「動いている」だけでは縮めない。"""
+    from app.home import machines
+    from app.models_mgmt import node_status
+
+    outside = f"{node_status.OUTSIDE}CPUを使う仕事が動いている"
+    row = lambda state, ours: {"state": state, "ours": ours}  # noqa: E731
+    assert machines._works([outside]) is True and machines._ours([outside], 0) is False          # 表示は「動いている」のまま、間隔は縮めない
+    assert machines._ours([outside], 2) is True and machines._ours([outside, "ほかの機械から任された仕事 1 件"], 0) is True
+    assert machines._ours(["SSH で使っている人がいる"], 0) is False
+    assert summary._is_busy("machines", {"items": [row("working", False), row("ready", False)]}) is False
+    assert summary._is_busy("machines", {"items": [row("working", True)]}) is True
+    assert summary._is_busy("machines", {"items": [row("ready", False), row("waking", False)]}) is True
+
+
+def test_outside_cpu_work_shows_working_but_does_not_speed_up(admin_client, monkeypatch):
+    """本物の道筋（node_status.in_use → 機械の区画 → 要約）: AONEXIS の外の CPU の仕事が基準に届くと、この機械は「動いている」と理由を出すが、要約の busy は偽のまま。
+    全部の試験を 1 つのプロセスで流すと、前の試験の Job の記録や机の覚えが残っている（Linux の検査で落ちた。2027-01-02）。それは AONEXIS の仕事に数えるのが正しいので、ここでは空にしておく。"""
+    import psutil
+
+    from app.maintenance import auto_update
+    from app.models_mgmt import node_status
+
+    summary.reset()
+    monkeypatch.setattr(auto_update, "job_reasons", lambda *, titles=True: [])
+    for other in ("_terminal_work", "_project_runs", "_resident_addons", "_lent_results", "_lent_teams", "_lent_work", "_desk", "_standby"):
+        monkeypatch.setattr(node_status, other, lambda: [])
+    cores = psutil.cpu_count() or 1
+    monkeypatch.setattr(psutil, "getloadavg", lambda: (cores, cores, cores))          # 5 分の負荷が基準（コア数の 3 割）を大きく超える
+    reasons = node_status.in_use()
+    assert any(node_status.is_outside(one) for one in reasons), reasons
+    assert "使用中かを確かめられない物がある" not in reasons          # 見分けの関数が power/outside を上書きして、ここが必ず出ていた（2027-01-02）
+    body = admin_client.get(URL).json()
+    here = next(item for item in body["sections"]["machines"]["items"] if item["here"])
+    assert here["state"] == "working" and any(node_status.is_outside(one) for one in here["uses"]), here
+    busy = {k: summary._is_busy(k, v) for k, v in body["sections"].items()}
+    assert here["ours"] is False and busy["machines"] is False, here
+    assert body["busy"] is any(busy.values()), busy          # ほかの区画（実行中のジョブなど）が忙しければ、前の試験の残りでも真
+    summary.reset()
+
+
 def test_ttl_idle_and_busy(fake, monkeypatch):
     """待機は 10 秒・動いている時（busy の並列がある）は 5 秒で作り直す。期限の内は使い回す。"""
     clock = Clock()

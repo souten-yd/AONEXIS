@@ -63,9 +63,9 @@ def label_of(usage: str) -> str:
 
 
 def off_reason(usage: str) -> str:
-    """その用途を断る理由（日本語）。使ってよければ空。addon:<id> は「Add-on（全部）」の切にも従う。"""
+    """その用途を断る理由（日本語）。使ってよければ空。addon:<id> は「Add-on（全部）」の、子エージェントは OpenCode の切にも従う。"""
     now = state()
-    keys = (usage, "addon") if usage.startswith("addon:") else (usage,)
+    keys = (usage, "addon") if usage.startswith("addon:") else (usage, "opencode") if usage == "subagent" else (usage,)
     hit = next((k for k in keys if k in now["off"]), "")
     if hit:
         return f"「{label_of(hit)}」の AI は切になっています（設定 → AI を使う作業）"

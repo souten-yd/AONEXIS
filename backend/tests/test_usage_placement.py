@@ -6,6 +6,7 @@
 (3) 鍵の会話・守る資料では外部の機械を使わない（prefer は飛ばす・only は 403）
 (4) 呼び手の名乗り（X-LLM-Usage・識別ヘッダ・addon id）から用途が決まり、addon:<id> → addon → other の順に引ける
 (5) 別名のモデル（ノード側の alias）へ読み替えて送る。node_only・手元だけのモデル（PR #1198）と食い違わない
+(6) OpenCode の子エージェントの依頼は、OpenCode が自分で付ける親の会話の番号で見分け、「子エージェント」の割り当てへ行く。割り当てが無ければ OpenCode と同じ
 根拠: 2026-12-21 利用者「推論 PC でも使えるが、作業によってはゲーム PC 側へ出すようにする」。モデル単位の node_only は全部か無しかだった。
 対象: feature:ai-gateway, api:PUT /api/v1/models/usage-placement/{usage}, file:backend/app/models_mgmt/usage_placement.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/addon_runtime/ai.py
 評価: test_inference_nodes と同じ模擬ノード。
@@ -19,7 +20,12 @@ import pytest
 from fastapi import HTTPException
 
 from app.models_mgmt import node_only, node_router, nodes, usage_placement
+from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import _register, mocks  # noqa: F401 - fixture
+
+# OpenCode 2.7.0 が実際に送った見出し（偽のモデルのサーバーで写した物。番号だけ短くした）
+OPENCODE = {"x-control-deck-client": "opencode", "x-opencode-session": "ses_a", "x-opencode-session-id": "ses_a", "x-session-affinity": "ses_a", "x-session-id": "ses_a"}
+CHILD = {**OPENCODE, "x-opencode-session-id": "ses_b", "x-opencode-parent-session-id": "ses_a", "x-parent-session-id": "ses_a"}
 
 
 def _local(model):
@@ -221,6 +227,40 @@ def test_subagent_usage_follows_opencode_then_assistant(mocks):
     usage_placement.set_placement("opencode", "local")
     assert usage_placement.resolve("subagent")["from"] == "opencode"
     assert usage_placement.usage_of_headers({"x-llm-usage": "subagent"}) == "subagent"
+
+
+def test_opencode_child_is_told_from_its_parent_by_the_session_header():
+    """子の会話の依頼だけが subagent。名乗り（Nexarch の担い手など）が先で、OpenCode と名乗らない相手の同じ見出しは見ない。"""
+    of = usage_placement.usage_of_headers
+    fork = {**OPENCODE, "x-opencode-session-id": "ses_c"}          # 分岐した会話: 番号は違うが、親の会話の番号は付かない
+    assert [of(OPENCODE), of(fork), of(CHILD)] == ["opencode", "opencode", "subagent"]
+    assert of({**CHILD, "x-opencode-parent-session-id": " "}) == "opencode"
+    assert of({**CHILD, "x-llm-usage": "nexarch"}) == "nexarch"
+    mark = {"x-opencode-parent-session-id": "ses_a"}
+    assert [of(mark), of({**mark, "x-control-deck-client": "assistant"}), of({**mark, "x-llm-priority": "background"})] == ["other", "assistant", "noesis"]
+
+
+def test_opencode_child_goes_to_its_own_machine(admin_client, mocks):
+    """ゲートウェイの口から: 親と子が、それぞれの割り当ての機械へ行き、答えた機械の記録も分かれる。子の割り当てを外すと、親と同じ機械へ戻る。"""
+    far, near = mocks(), mocks()
+    _register(far, "game"), _register(near, "mac")
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+
+    def ask(headers, model="mock-m") -> tuple[int, int]:
+        before = far.hits, near.hits
+        reply = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}", **headers},
+                                  json={"model": model, "messages": [{"role": "user", "content": "hi"}]})
+        assert reply.status_code == 200
+        return far.hits - before[0], near.hits - before[1]
+
+    usage_placement.set_placement("opencode", "only", "mac")
+    assert [ask(OPENCODE), ask(CHILD)] == [(0, 1), (0, 1)]
+    usage_placement.set_placement("subagent", "only", "game")
+    assert [ask(OPENCODE), ask(CHILD)] == [(0, 1), (1, 0)]
+    assert [node_router.answered(usage, "mock-m", 0) for usage in ("opencode", "subagent")] == [("mac", "mock-m"), ("game", "mock-m")]
+    assert ask(CHILD, "auto") == (1, 0) and node_router.answered("subagent", "auto", 0) == ("game", "mock-m")          # 頼んだ名前と、動いたモデルの名前
+    usage_placement.set_placement("subagent", "auto")
+    assert ask(CHILD) == (0, 1)
 
 
 def test_machine_name_is_display_only_and_ledger_prefers_newer_card(mocks):

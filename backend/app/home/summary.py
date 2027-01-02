@@ -217,7 +217,8 @@ def _is_busy(name: str, value: Any) -> bool:
     if name == "cloud":
         return bool(value.get("running"))
     if name == "machines":
-        return any(item["state"] in ("working", "waking") for item in value.get("items", []))
+        # 間隔を縮めるのは AONEXIS の仕事（使用中の並列・借りている仕事）と、起こしている間だけ。外の CPU・GPU の仕事だけでは縮めない
+        return any(item.get("ours") or item["state"] == "waking" for item in value.get("items", []))
     if name == "work":
         return bool(value.get("running") or value.get("waiting"))
     return False

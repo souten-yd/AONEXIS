@@ -188,8 +188,10 @@ async def _node(node: dict, fresh: bool) -> dict[str, Any]:
         reason = LLM_ONLY
     if not reason and not kept.get("allows"):
         reason = "まだ様子を見たことがありません（起きている間に、この画面を 1 度開いてください）"
+    power = nodes.normalize_power(None, node.get("power"))
     return {"id": node["id"], "name": node["name"], "here": False, "os": kept.get("os") or node.get("kind") or "", "arch": kept.get("arch") or "",
-            "awake": held["awake"], "wakeable": nodes.can_wake(nodes.normalize_power(None, node.get("power"))), "wake_s": kept.get("wake_s"),
+            "awake": held["awake"], "wakeable": nodes.can_wake(power), "wake_s": kept.get("wake_s"),
+            "by_hand": nodes.games(node) is True and not power["auto_wake"],            # 寝ていたら、人がこの機械を選んだときだけ起こす
             "cores": kept.get("cores"), "memory_total_gb": kept.get("memory_total_gb"), **held["live"], "tools": kept.get("tools") or {},
             "allows": kept.get("allows") or {"work": False, "teams": False, "addons": []}, "hand": nodes.is_hand(node),
             "permission": "llm_only" if bare else remote.standing(permission), "reason": reason, "reasons": kept.get("reasons") or {}}

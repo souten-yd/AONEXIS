@@ -106,7 +106,7 @@ export function childLimit(agent, children, now = Date.now(), pending = pendingS
   const used = running + fresh;
   if (used >= limit) {
     return { effect: "deny", model, limit,
-      message: `モデル ${model} は同時 ${limit} 本までです（いま ${used} 本が動いています）。先の子の結果が届いてから、この子を起こしてください。待つ間はモデルへ要求を出さず、「結果を待つ」と短く伝えて終わってください` };
+      message: `${model.startsWith("機械 ") ? model : `モデル ${model}`} は同時 ${limit} 本までです（いま ${used} 本が動いています）。先の子の結果が届いてから、この子を起こしてください。待つ間はモデルへ要求を出さず、「結果を待つ」と短く伝えて終わってください` };
   }
   pending.push({ model, at: now });
   return null;

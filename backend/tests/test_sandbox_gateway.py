@@ -102,7 +102,7 @@ def test_headers_are_replaced_not_forwarded():
     async def go():
         async with _client(handler) as c:
             await c.post(f"{API}/chat/completions", json={}, headers={
-                "Authorization": "Bearer secret", "Cookie": "s=1", "X-Other": "x", "Accept": "text/event-stream"})
+                "Authorization": "Bearer secret", "Cookie": "s=1", "X-Other": "x", "Accept": "text/event-stream", "x-opencode-parent-session-id": "ses_a"})
 
     run(go())
     assert "authorization" not in captured and "cookie" not in captured and "x-other" not in captured
@@ -110,6 +110,9 @@ def test_headers_are_replaced_not_forwarded():
     assert captured["x-control-deck-client"] == "opencode"
     assert captured["x-control-deck-sandbox"] == "box1"
     assert captured["accept"] == "text/event-stream"
+    from app.models_mgmt import usage_placement
+
+    assert usage_placement.usage_of_headers(captured) == "subagent"          # 箱の中の OpenCode でも、子エージェントの依頼と分かる
 
 
 def test_body_over_32_mib_is_413(monkeypatch):

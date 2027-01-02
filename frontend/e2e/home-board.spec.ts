@@ -372,6 +372,37 @@ test("ひとこと: 要対応を読めなかった時・要約が 500 の時も�
   }
 });
 
+test("ひとこと: 初めから一度も読めない時は、取り直しが始まっても「読み込み中」へ戻らない。届いたら盤が出る", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  test.setTimeout(90_000);
+  await establishSession(page, context);
+  let failing = true, failed = 0, asked = 0, let_go: () => void = () => {};
+  const gate = new Promise<void>((r) => { let_go = r; });
+  await openWith(page, 1440, 900, async (route) => {
+    if (failing) { failed += 1; return route.fulfill({ status: 500, json: { detail: "x" } }); }
+    asked += 1;
+    await gate;          // 取り直しは始まったが、まだ返らない
+    await route.fulfill({ json: body({ board: "busy" }) });
+  }, false);
+  await expect(head(page)).toHaveText("様子を読めませんでした", { timeout: 15_000 });
+  // ここから見出しの変わり方を全部写す（一瞬だけ戻るのも見逃さない）
+  await page.evaluate(() => {
+    const seen: string[] = (window as unknown as { heads: string[] }).heads = [];
+    const look = () => { const t = document.querySelector('[data-testid="home-status-head"]')?.textContent ?? ""; if (seen.at(-1) !== t) seen.push(t); };
+    look();
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+  });
+  await expect.poll(() => failed, { timeout: 15_000 }).toBeGreaterThan(1);          // すぐのやり直しも失敗し、次の間隔の取り直しを待つ所まで
+  await page.waitForTimeout(500);
+  failing = false;
+  await expect.poll(() => asked, { timeout: 40_000 }).toBeGreaterThan(0);
+  await page.waitForTimeout(1500);
+  await expect(head(page)).toHaveText("様子を読めませんでした");
+  let_go();
+  await expect(page.getByTestId("home-board")).toBeVisible();
+  expect(await page.evaluate(() => (window as unknown as { heads: string[] }).heads)).not.toContain("読み込み中");
+});
+
 test("ひとこと: 順番待ちだけ・外の AI だけの時に「静かです」と言わない", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
@@ -495,8 +526,13 @@ test("盤: 「起こす」は静かな時も作業中も同じ条件（寝てい
     return wake.count();
   };
   for (const [w, h] of SIZES) for (const board of ["idle", "quiet"] as const) {
-    for (const state of ["asleep", "off", "unreachable"]) expect(await shows(board, { state }, w, h), `${state}/${board}/${w}`).toBe(1);
-    expect(await shows(board, { state: "off", reason: "使わない設定です" }, w, h), `使わない/${board}/${w}`).toBe(0);
+    for (const state of ["asleep", "unreachable"]) expect(await shows(board, { state }, w, h), `${state}/${board}/${w}`).toBe(1);
+    // 使わない設定（state が off。理由の文は見ない）・起こしても意味が無い時（電源の操作中・AONEXIS が動いていない）には出さない
+    expect(await shows(board, { state: "off", reason: "" }, w, h), `使わない/${board}/${w}`).toBe(0);
+    await expect(page.getByTestId("home-grid")).toContainText("使わない設定");
+    await expect(page.getByTestId("home-grid")).not.toContainText("電源オフ");
+    for (const hold of ["power", "server_down"]) expect(await shows(board, { state: "unreachable", hold, reason: hold === "power" ? "電源の操作中です" : "AONEXIS が動いていません" }, w, h), `${hold}/${board}/${w}`).toBe(0);
+    if (board === "idle") await expect(page.getByTestId("home-machine-pc")).toContainText("AONEXIS が動いていない");
     expect(await shows(board, { state: "asleep", can_wake: false }, w, h), `起こせない/${board}/${w}`).toBe(0);
   }
   // 寝ている機械に作業が残る: 「寝ています」（つながりませんと言わない）
@@ -572,4 +608,46 @@ test("静かな形: 1024 幅で 4 台でも名前と値が重ならない。1 �
   // 1 台だけ: 「司令塔」と出さない
   await openWith(page, 1440, 900, body({ board: "single" }, (s) => { s.machines.items[0].role = "command"; s.work = { running: 0, waiting: 0, items: [] }; }));
   await expect(page.getByTestId("home-board")).not.toContainText("司令塔");
+});
+
+// ---- v0.489 の直し ----
+test("盤: 「ほか n」は失敗を隠さない。隠れる時は「ほか n（失敗 m）」", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const many = (fails: number) => body({ board: "busy" }, (s) => {
+    const one = s.work.items[1];
+    const item = (id: string, i: number, status: string) => ({ ...one, id, title: `仕事 ${id}`, status, machine: "pc", parts: [], started_at: secNow() - 3000 + i * 60, finished_at: status === "failed" || status === "done" ? secNow() - 120 : null, ask: null });
+    s.work.items = [...Array.from({ length: 6 }, (_, i) => item(`d${i}`, i, "done")), ...Array.from({ length: fails }, (_, i) => item(`f${i}`, 6 + i, "failed")), ...Array.from({ length: 12 }, (_, i) => item(`r${i}`, 20 + i, "running"))];
+    s.work.running = 12; s.work.waiting = 0;
+  });
+  for (const [w, h] of SIZES) {
+    await openWith(page, w, h, many(2));
+    await expect(page.getByTestId("home-track").filter({ hasText: "失敗" })).toHaveCount(2);      // 失敗は 2 件とも見える
+    await expect(page.getByTestId("home-more")).toHaveText(/ほか 1\d$/);
+    await openWith(page, w, h, many(14));
+    await expect(page.getByTestId("home-more")).toHaveText(/ほか \d+（失敗 \d+）$/);
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  }
+});
+
+test("盤: 新しい値が 45 秒届かなければ「新しい様子を読めていません」（返らない応答・オフラインでも）。1 台だけの時の線も流さない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  test.setTimeout(200_000);
+  await establishSession(page, context);
+  // 応答が返らなくなる（失敗の応答ではない）
+  let hang = false;
+  const held: (() => void)[] = [];
+  await openWith(page, 1440, 900, async (route) => { if (hang) await new Promise<void>((r) => held.push(r)); await route.fulfill({ json: body({ board: "single" }) }).catch(() => {}); }, true, "full");
+  await expect(page.getByTestId("home-health")).toHaveCount(0);
+  // 1 台だけの時の線: 値が来ても、流す動きを作らない
+  await page.waitForTimeout(1800);
+  expect(await page.evaluate(() => document.getAnimations().filter((a) => (a.effect as KeyframeEffect | null)?.target?.closest?.(".hm-spark")).length), "線の動き").toBe(0);
+  hang = true;
+  await expect(page.getByTestId("home-health")).toContainText("新しい様子を読めていません", { timeout: 75_000 });
+  await expect(page.getByTestId("home-track").first()).toBeVisible();      // 値は出したまま
+  // 戻ると消える
+  // 返らない応答は 20 秒で切れ、次の取り直しが始まる（返らない物を待ち続けない）
+  hang = false;
+  await expect(page.getByTestId("home-health")).toHaveCount(0, { timeout: 70_000 });
+  for (const go of held) go();
 });

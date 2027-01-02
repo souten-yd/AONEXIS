@@ -20,7 +20,7 @@ export function useLead(board: Board, running: number, standby: HomeStandby | nu
   const arrived = useHomeSummary(selectArrived);          // 要約そのものが届いたか（要対応の区画が抜けていても、読み込み中のままにしない）
   const missAttention = useHomeSummary(selectHealth).data?.errors.includes("attention") ?? false;
   const cloud = useHomeSummary(selectCloud).data?.running?.length ?? 0;
-  const failed = arrived.data === undefined && (arrived.isError || arrived.failureCount > 0);      // 1 度でも失敗したら、読み込み中のままにしない（取り直しは続く）
+  const failed = arrived.data === undefined && (arrived.isError || arrived.failureCount > 0 || arrived.errorUpdatedAt > 0);      // 1 度でも失敗したら、届くまで読み込み中に戻さない（取り直しが始まると、isError と failureCount は元に戻る）
   const can = useAuth((s) => s.can);
   const startTo = can("workflows.run") ? "/assistant" : "/news";
   return useMemo(() => {
