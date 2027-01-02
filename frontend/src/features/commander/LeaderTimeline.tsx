@@ -10,6 +10,7 @@ import {
 } from "../../api/commander";
 import { ConfirmDialog, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
+import { waitsToStop } from "./TeamMachine";
 import { MaterialAttach } from "./TeamMaterials";
 import "./team-motion.css";
 
@@ -254,7 +255,7 @@ function LeaderNote({ onSend }: { onSend: (text: string) => Promise<void> }) {
 const useAct = (onChanged: () => void) => {
   const show = useToasts((s) => s.show);
   return async (fn: () => Promise<unknown>, done: string) => {
-    try { await fn(); onChanged(); show(done); } catch (e) { show(e instanceof Error ? e.message : "操作できませんでした", "error"); }
+    try { const said = await fn(); onChanged(); show(typeof said === "string" && said ? said : done); } catch (e) { show(e instanceof Error ? e.message : "操作できませんでした", "error"); }
   };
 };
 const leaderFailed = (team: Team) => ["failed", "stopped", "blocked"].includes(team.leader_run?.status ?? "");
@@ -303,12 +304,15 @@ export function LeaderRunBand({ team, expert, onChanged, confirm = false }: { te
   const [asking, setAsking] = useState(false);
   const run = team.leader_run;
   if (run?.status !== "running") return null;
+  const waiting = waitsToStop(team);
   const stop = () => void act(() => stopLeader(team.id), "止めました");
   return (
     <>
       <p data-team-leader-run="running" role="status" className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-accent-50 px-3 py-2 text-xs font-semibold text-accent-800 dark:bg-accent-950/40 dark:text-accent-200">
-        <span className="flex min-w-0 items-center gap-2"><span aria-hidden className="nx-breathe cd-calm h-2 w-2 shrink-0 rounded-full bg-accent-500" />チームリーダーが進めています…{expert && run.endpoint ? `（${run.endpoint}）` : ""}</span>
-        <button type="button" data-team-stop onClick={() => (confirm ? setAsking(true) : stop())} className="shrink-0 text-xs font-semibold text-red-600 underline dark:text-red-400">止める</button>
+        <span className="flex min-w-0 items-center gap-2"><span aria-hidden className="nx-breathe cd-calm h-2 w-2 shrink-0 rounded-full bg-accent-500" />{waiting ? "相手の機械が起きたら止めます" : "チームリーダーが進めています…"}{expert && run.endpoint ? `（${run.endpoint}）` : ""}</span>
+        {waiting
+          ? <button type="button" data-team-resume onClick={() => void act(() => resumeLeader(team.id), "続きから進めます")} className="shrink-0 text-xs font-semibold underline">再開</button>
+          : <button type="button" data-team-stop onClick={() => (confirm ? setAsking(true) : stop())} className="shrink-0 text-xs font-semibold text-red-600 underline dark:text-red-400">止める</button>}
       </p>
       {asking && (
         <ConfirmDialog

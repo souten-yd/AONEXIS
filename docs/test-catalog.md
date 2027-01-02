@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8093 テスト（目的の未記入 7 ファイル）
-- E2E: 276 spec、860 テスト
+- backend: 634 ファイル、8097 テスト（目的の未記入 7 ファイル）
+- E2E: 276 spec、862 テスト
 
 ## backend（backend/tests）
 
@@ -8170,6 +8170,10 @@
 - `test_default_and_recommended_machine` — 目的: 既定の機械を選べ、この機械にリーダーになれる CLI が無い時は、動かせる機械を勧めること。
 - `test_revoked_or_forgotten_team_stops_here_too` — 目的: 相手が許可を取り消した・片付けたチームを、いつまでも「実行中」にしないこと。受け取った変更は残ること。
 - `test_stop_before_it_starts` — 目的: 送っている途中でも止められ、下書きに戻ること。
+- `test_stopping_a_team_on_a_sleeping_machine_does_not_wake_it` — 目的: 止めるためだけには、眠っている機械を起こさず、聞きもしない。どの設定でも「次に起きた時に止めます」と分かり、起きたら続きを動かす前に止まる。本体を起動し直しても忘れない。
+- `test_going_on_throws_the_old_stop_away` — 目的: 眠っている間に止めた後で、再開・伝言・やり直しをしたら、前の「止める」が後から届いて、続けた仕事を止めないこと。まだ動いていると断られた再開は、断りを見せずに続ける。
+- `test_a_stop_stands_when_going_on_could_not_be_told` — 目的: 続ける操作を伝えられなければ、前の「止める」は生きたまま。動かす機械を変えない操作（設定など）でも消えない。
+- `test_stop_while_asking_a_machine_that_fell_asleep` — 目的: 頼んだ返事を受け取れないまま眠った機械のチームも、止めるために起こさない。次に起きた時に番号を聞き、止める。
 - `test_an_older_answer_does_not_undo_a_stop` — 目的: 止めた結果を出した後に、止める前に頼んだ様子が届いても、「実行中」へ戻らないこと。
 - `test_bad_changes_and_outputs_are_refused` — 目的: 相手から来た物を信じず、作業場所の外・.git へ書かず、受け取れない変更は理由を出すこと。
 - `test_next_team_sends_only_the_difference` — 目的: 同じ作業場所から続けて任せるとき、全部を送り直さないこと。相手が前の物を失っていたら、初めから送り直すこと。
@@ -11699,6 +11703,7 @@
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
 - ほかの機械へ任せたチームのカード（${width}px）
+- 休んでいる機械のチームを止める（${width}px）
 - 相手が許可すると、＋に AI チームの入口が出る（${width}px）
 - 下書きの場所と札の速さ・切断・現在形（${width}px）
 - OpenCode の動かない機械で AI チームに頼む（${width}px）
@@ -12626,6 +12631,7 @@
 
 目的: Nexarch の管制室の中のチームの詳細（案 E の段 2）: 進み具合・やり取り・成果・設定の 4 つのタブ。API はモック（架空のデータ）。 目的: 作り直す前はチームの「…」に 18 項目（入り切り・シート・画面の移動・作る・消す）が 1 列に並び、押すとすぐ変わった。 設定を「設定」タブへ移して見出し・説明・スイッチ（今の値が見える）にし、危ない操作（止める・取り込む・片付ける・削除・ 閉じたチームをやめる）は確かめてから実行すること。要対応はどのタブでも上に出ること。名前を変える・片付けるが画面からできること。 評価: ① タブの切り替えと中身 ② 「…」は 3 項目まで ③ スイッチが今の値を示し、押すと送った欄だけ PUT する ④ 危ない操作は確認の後に API を呼ぶ ⑤ エキスパート切は 進め方・守り・通知 だけ、入で 担い手・上限と並列・板 ⑥ 320／390／1280px で横にはみ出さない。 根拠: 2026-12-04 利用者「機能が増えてきて、意味が分からなくなった。全部をチームの三点リーダーにまとめるのではなく」。 対象: feature:nexarch, file:frontend/src/features/commander/TeamDetail.tsx, file:frontend/src/features/commander/TeamSettings.tsx 撮影: NEXARCH_SHOTS=<フォルダ> で、前（作り直す前の画面）と後を <フォルダ>/{before,after}/<幅>-<場面>.png に残す。 */
 
+- 休んでいる機械のチームを止める（詳細・320px）
 - 詳細のタブ ${label}px: 進み具合・やり取り・成果を分け、要対応は常に上。止める・取り込むは確かめる
 - 詳細の設定 ${label}px: 見出しごとのスイッチ。危ない操作は確かめる。名前を変える・片付ける
 - 詳細 1280px エキスパート入: 担い手・上限と並列の設定と、進み具合の板が開く
@@ -13515,8 +13521,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8953・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 491 件
+- 試験ファイル 910・試験 8959・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 494 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13851,6 +13857,9 @@
   - `backend/tests/test_remote_teams.py`: `team_machines.overview・set_default。根拠: 約束の要点「既定は設定、札で 1 回ごとに変えられる」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._gone・before_delete。根拠: 約束の「許可を取り消したら、その相手のチームを止める」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams.tool・_still_wanted。根拠: 札の「止める」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._stop・_rouse・view`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `stops.TEAM`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `api:POST /api/v1/commander/teams/{team_id}/leader/stop。根拠: 2027-01-03 の点検（自動なら起こし、聞く・起こさない設定では止めたい事がどこにも残らなかった）。`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_remote_teams.py`: `remote_teams._adopt・_pressed。根拠: 2027-01-01 Linux の全部の試験で、止めた直後に running と読めた（16 回に 3 回）。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._output_path・_receive_branch。根拠: 約束の 6。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._previous_base・_ask。根拠: 約束の「足りない分を送る」。`（ファイルが無い）
@@ -14024,7 +14033,7 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
-| `distributed-work` | 5 | 8 |
+| `distributed-work` | 5 | 9 |
 | `features-registry` | 16 | 37 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |

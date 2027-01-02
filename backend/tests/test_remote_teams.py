@@ -47,6 +47,7 @@ class TeamLender:
         self.outputs: dict[str, bytes] = {}
         self.told: list[dict] = []
         self.gone, self.forgot_store, self.received = False, False, 0
+        self.busy = False              # 動いている最中（再開は断る）
         self._super = base._route
         base._route = self._route  # type: ignore[method-assign]
 
@@ -88,6 +89,8 @@ class TeamLender:
         rest = path.split("/")[3:]
         if rest == ["tool"]:
             body = json.loads(content)
+            if self.busy and body["arguments"].get("action") == "resume":
+                return self.base._no(409, "team_refused")
             if body["key"] not in [row["key"] for row in self.told]:
                 self.told.append(body)
                 self._tool(body["name"].rsplit("_", 1)[1], body["arguments"])
@@ -509,6 +512,125 @@ def test_stop_before_it_starts(board):
     board.lender.commit("x.txt", "x\n")
     board.lender.finish()
     board.until(team, lambda t: (t.get("result") or {}).get("can_land"))
+
+
+def _asleep(board, monkeypatch, tmp_path, setting: str) -> list:
+    """動いているチームの機械を、この AONEXIS が休ませた形にする。答えは、送った合図の並び。"""
+    from app.models_mgmt import node_ops
+    from app.placement import asks, store
+
+    async def alive(_node, _seconds=0):          # 偽の機械は、寝ていても TCP だけは受ける
+        return not board.world.lender.down
+
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    store.put_raw("prefs", {"wake": setting})
+    asks.reset_for_tests()
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: board.world.lender.down)
+    monkeypatch.setattr("app.addons.remote_run.CANCEL_WAIT_S", 0.3)
+    nodes.remember("pc", "games", False)
+    sent = _wakes(board.world, monkeypatch)
+    board.world.sleep()
+    return sent
+
+
+def _lines(board) -> list[str]:
+    """相手に届いた control の操作。"""
+    return [row["arguments"]["action"] for row in board.lender.told if row["name"].endswith("_control")]
+
+
+@pytest.mark.parametrize("setting", ["auto", "ask", "never"])
+def test_stopping_a_team_on_a_sleeping_machine_does_not_wake_it(board, monkeypatch, tmp_path, setting):
+    """目的: 止めるためだけには、眠っている機械を起こさず、聞きもしない。どの設定でも「次に起きた時に止めます」と分かり、起きたら続きを動かす前に止まる。本体を起動し直しても忘れない。
+    評価: 眠らせてから止め、合図と問いが 0 のまま、返事・道具の答え・画面へ渡す形に「待ち」が出る。起動し直した後、人が起こすと相手に stop が 1 回だけ届き、板が止まる。
+    対象: remote_teams._stop・_rouse・view、stops.TEAM、api:POST /api/v1/commander/teams/{team_id}/leader/stop。根拠: 2027-01-03 の点検（自動なら起こし、聞く・起こさない設定では止めたい事がどこにも残らなかった）。"""
+    from app.addons import remote
+    from app.placement import asks
+
+    team = board.draft()
+    board.start(team)
+    board.running(team)
+    sent = _asleep(board, monkeypatch, tmp_path, setting)
+    pressed = time.monotonic()
+    answer = board.post(f"{team}/leader/stop")
+    assert answer.status_code == 200 and answer.json()["stopped"] is False and "次に起きた時に止めます" in answer.json()["note"], answer.text
+    assert time.monotonic() - pressed < 5
+    told = remote_teams.tool(get_team(team), "control_deck.nexarch_team_control", {"team_id": team, "action": "stop"}, trusted=False)
+    assert told["stopped"] is False and "次に起きた時に止めます" in told["note"]
+    board.until(team, lambda t: remote_teams.view(t)["lost"])
+    board.reboot()
+    remote.reset_for_tests()
+    time.sleep(0.6)                              # 見張りが何度かつなぎ直しても、起こさない
+    assert sent == [] and asks._asks == {} and remote_teams.view(get_team(team))["stopping"] is True and _lines(board) == []  # noqa: SLF001
+    board.world.lender.down = False
+    done = board.until(team, lambda t: t["leader_run"]["status"] == "stopped")
+    assert _lines(board) == ["stop"] and remote_teams.view(done)["stopping"] is False and not remote.load().get("stops")
+    asks.reset_for_tests()
+
+
+@pytest.mark.parametrize("how", ["resume", "note", "redo"])
+def test_going_on_throws_the_old_stop_away(board, monkeypatch, tmp_path, how):
+    """目的: 眠っている間に止めた後で、再開・伝言・やり直しをしたら、前の「止める」が後から届いて、続けた仕事を止めないこと。まだ動いていると断られた再開は、断りを見せずに続ける。
+    評価: 眠らせて止め、続ける操作をする（人の頼みなので起こす）。相手に stop は届かず、控えが消え、動いたまま。対象: remote_teams._go_on、stops.forget。根拠: 2027-01-03 の点検。"""
+    from app.addons import remote
+
+    team = board.draft()
+    board.start(team)
+    board.running(team)
+    sent = _asleep(board, monkeypatch, tmp_path, "auto")
+    assert board.post(f"{team}/leader/stop").json()["stopped"] is False
+    board.lender.busy = how == "resume"
+    answer = board.post(f"{team}/leader/resume") if how == "resume" else board.post(f"{team}/leader/note", text="続けて") if how == "note" else \
+        remote_teams.tool(get_team(team), "control_deck.nexarch_team_task", {"team_id": team, "action": "redo", "task_id": 1}, trusted=True)
+    assert how == "redo" or answer.status_code == 200, answer.text
+    board.until(team, lambda t: not remote_teams.view(t)["lost"])
+    board.world.call(nodes.probe, nodes.get("pc"))
+    time.sleep(0.3)
+    assert sent and "stop" not in _lines(board) and not remote.load().get("stops")
+    assert get_team(team)["leader_run"]["status"] == "running" and remote_teams.view(get_team(team))["stopping"] is False
+
+
+def test_a_stop_stands_when_going_on_could_not_be_told(board, monkeypatch, tmp_path):
+    """目的: 続ける操作を伝えられなければ、前の「止める」は生きたまま。動かす機械を変えない操作（設定など）でも消えない。
+    評価: 起こさない設定で眠らせて止め、再開を押して断らせる。控えが残り、起きたら止まる。対象: remote_teams._go_on、stops.again。"""
+    team = board.draft()
+    board.start(team)
+    board.running(team)
+    _asleep(board, monkeypatch, tmp_path, "never")
+    assert board.post(f"{team}/leader/stop").json()["stopped"] is False
+    assert board.post(f"{team}/leader/resume").status_code == 503
+    assert remote_teams.view(get_team(team))["stopping"] is True
+    board.world.lender.down = False
+    board.until(team, lambda t: t["leader_run"]["status"] == "stopped")
+    assert _lines(board) == ["stop"]
+
+
+def test_stop_while_asking_a_machine_that_fell_asleep(board, monkeypatch, tmp_path):
+    """目的: 頼んだ返事を受け取れないまま眠った機械のチームも、止めるために起こさない。次に起きた時に番号を聞き、止める。
+    評価: 頼みが届いた後に眠らせて止め、合図 0。起こすと、チームは 1 つのままで、stop が届いて止まる。対象: remote_teams._begin。根拠: 2027-01-03 の点検（始める途中の停止も同じ道だった）。"""
+    from app.placement import store
+
+    keep = board.lender._start  # noqa: SLF001
+
+    def start(body):
+        keep(body)
+        board.world.lender.down = True                # 受けた直後に眠り、返事は届かない
+        return 503, {}
+
+    board.lender._start = start  # noqa: SLF001
+    team = board.draft()
+    board.start(team)
+    board.until(team, lambda _t: board.lender.team)
+    sent = _asleep(board, monkeypatch, tmp_path, "never")          # 押す前から進んでいる頼みには、起こさせない
+    assert board.post(f"{team}/leader/stop").status_code == 200 and remote_teams.view(get_team(team))["stopping"] is True
+    time.sleep(0.5)
+    store.put_raw("prefs", {"wake": "auto"})
+    time.sleep(0.6)
+    assert sent == []
+    board.lender._start = keep  # noqa: SLF001
+    board.world.lender.down = False
+    board.until(team, lambda t: t["leader_run"]["status"] == "stopped")
+    assert _lines(board) == ["stop"]
 
 
 def test_an_older_answer_does_not_undo_a_stop(board, caplog):

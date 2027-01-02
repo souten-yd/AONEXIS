@@ -125,13 +125,15 @@ def waiting(node: dict, what: str, key: str) -> bool:
 
 # ---- 伝える ----
 
-async def stop(node: dict, what: str, asked: Iterable[tuple[str, str]]) -> None:
-    """頼んだ物（印, 相手の id。分からなければ空）をやめたと伝える。届かなくても投げない。呼ぶ側は、少しだけ待って先へ進んでよい。"""
+async def stop(node: dict, what: str, asked: Iterable[tuple[str, str]]) -> bool:
+    """頼んだ物（印, 相手の id。分からなければ空）をやめたと伝える。届かなくても投げない。呼ぶ側は、少しだけ待って先へ進んでよい。答えは、伝わったか、控えに残せたか。"""
     rows = [_row(node, what, key, run) for key, run in asked]
-    await _deliver(node, () if await asyncio.to_thread(_keep, rows) else rows)
+    kept = await asyncio.to_thread(_keep, rows)
+    settled = await _deliver(node, () if kept else rows)
+    return kept or settled >= {row["id"] for row in rows}
 
 
-def spawn(work: Coroutine[Any, Any, None]) -> asyncio.Task:
+def spawn(work: Coroutine[Any, Any, Any]) -> asyncio.Task:
     task = asyncio.create_task(work)
     _tasks.add(task)
     task.add_done_callback(_tasks.discard)
@@ -162,12 +164,13 @@ async def again(node: dict, what: str, key: str, run: str) -> None:
     await asyncio.to_thread(_keep, [_row(node, what, key, run)])
 
 
-async def _deliver(node: dict, unsaved: Sequence[dict[str, Any]] = ()) -> None:
-    """控えの分を、1 つずつ伝える。unsaved は、控えに書けなかった分（ここで 1 回だけ伝える）。"""
+async def _deliver(node: dict, unsaved: Sequence[dict[str, Any]] = ()) -> set[str]:
+    """控えの分を、1 つずつ伝える。unsaved は、控えに書けなかった分（ここで 1 回だけ伝える）。答えは、伝わった（か、相手にもう無かった）控えの id。"""
+    settled: set[str] = set()
     came_at, line = time.monotonic(), _lines.setdefault(node["id"], _Line())
     async with line.lock:
         if line.lost > came_at:
-            return                                     # 順番を待つ間に、届かないと分かった。次に相手が答えた時に伝える
+            return settled                             # 順番を待つ間に、届かないと分かった。次に相手が答えた時に伝える
         tried: set[str] = set()
         while row := next((row for row in [*unsaved, *_rows(node)] if row["id"] not in tried and row.get("next_at", 0) <= time.time()), None):
             tried.add(row["id"])
@@ -182,11 +185,12 @@ async def _deliver(node: dict, unsaved: Sequence[dict[str, Any]] = ()) -> None:
             exc = task.exception()
             code = exc.code if isinstance(exc, RemoteError) else ""
             if exc is None:
+                settled.add(row["id"])
                 await asyncio.to_thread(_drop, row["id"])
             elif isinstance(exc, RemoteError) and (exc.transient or code == "lender_lost"):
                 logger.info("取り消しがまだ届きません。次に相手が答えた時に伝えます node=%s", node["id"])
                 line.lost = time.monotonic()
-                return
+                return settled
             elif code == "lender_busy":                # ゲーム中など。終われば受けるので、間は延ばさない（id の分かっている取り消しは、ゲーム中でも通る）
                 logger.info("相手が使用中なので、取り消しを後で伝えます node=%s", node["id"])
             elif code not in GONE:
@@ -196,7 +200,9 @@ async def _deliver(node: dict, unsaved: Sequence[dict[str, Any]] = ()) -> None:
                 await asyncio.to_thread(_later, row["id"], missed=True)
             else:
                 logger.info("取り消す物は、相手にもうありません node=%s code=%s", node["id"], code)
+                settled.add(row["id"])
                 await asyncio.to_thread(_drop, row["id"])
+    return settled
 
 
 async def _tell(node: dict, row: dict[str, Any]) -> None:
