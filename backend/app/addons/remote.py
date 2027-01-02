@@ -250,11 +250,19 @@ class Link:
         """通信が切れても、RECONNECT_S までは待ち直す。through_busy は、始めた後の一時的な「使用中」も待つ
         （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。once は 1 回分の頼み方（既定は call）。
         この AONEXIS が休ませた機械なら、起こしてよいかの表に聞き、よければ 1 回だけ起こす。だめなら切れた線として待ち、訳を say と終わりの文に出す。"""
+        hold = asks.Hold()
+        try:
+            return await self._patiently(hold, method, path, say, through_busy, once or self.call, request)
+        finally:
+            asks.release(hold)                 # 待ち終わったら、この頼みだけが使っていた問いを閉じる
+
+    async def _patiently(self, hold: asks.Hold, method: str, path: str, say: Callable[[str], None] | None, through_busy: bool,
+                         once: Callable[..., Awaitable[Any]], request: dict[str, Any]) -> Any:
         lost_at: float | None = None
         delay, roused, why = RETRY_S, False, ""
         while True:
             try:
-                return await (once or self.call)(method, path, **request)
+                return await once(method, path, **request)
             except RemoteError as exc:
                 if not exc.transient and not (through_busy and exc.code == "lender_busy" and exc.data.get("reason") not in PLAYING):
                     raise
@@ -264,7 +272,7 @@ class Link:
                     raise RemoteError("lender_lost", f"{self.name} との通信が切れたまま戻りません（{exc}）{why}") from exc
                 resting = not roused and exc.code == "lender_unreachable" and await self._resting()
             if resting:
-                answer, why = await asyncio.to_thread(self._may_wake, say is not None)
+                answer, why = await asyncio.to_thread(self._may_wake, say is not None, hold)
                 if answer.ok:
                     roused = True
                     if say is not None:
@@ -291,7 +299,7 @@ class Link:
         except egress.EgressRejected:
             return False
 
-    def _may_wake(self, heard: bool) -> tuple[wake.Answer, str]:
+    def _may_wake(self, heard: bool, hold: asks.Hold) -> tuple[wake.Answer, str]:
         """起こしてよいかの表の答えと、起こさない訳の文（よければ空）。聞く決まりなら問いを残す。heard は、様子を伝える相手がいるか（いない片づけの頼みでは聞かない）。"""
         node = nodes.get(self.node["id"]) or self.node
         answer = wake.ask(node, self.who or node_router.work_for(), wake.WORK, allowed=self.rouses, need=f"受けた仕事が、{self.name} にしかありません")
@@ -299,7 +307,7 @@ class Link:
             return answer, ""
         if not (answer.ask and heard):
             return answer, f"。{answer.text}"
-        asked = asks.wake(node, answer, owner=self.owner)
+        asked = asks.wake(node, answer, owner=self.owner, hold=hold)
         return answer, f"。{answer.text}。よければ、その機械の「起こす」を押してください" if asked else f"。{node_words.NO_WAKE['declined']}"
 
     @contextlib.asynccontextmanager

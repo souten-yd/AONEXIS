@@ -410,6 +410,99 @@ def test_every_road_that_shows_a_machine_says_the_same_about_it(mac, peers, admi
     assert "休んでいます" in str(at._away(nodes.get("pc")))  # noqa: SLF001
 
 
+# ---- 用が済んだ問い ----
+@pytest.fixture()
+def resting(mac, peers, monkeypatch, want):  # noqa: F811
+    """この AONEXIS が休ませた機械。up を真にすると、ひとりでに戻る。"""
+    _asleep_pc(peers)
+    want(wake="ask")
+    state = types.SimpleNamespace(up=False)
+
+    async def alive(*_):
+        return state.up
+
+    async def once(*_args, **_more):
+        if not state.up:
+            raise remote.RemoteError("lender_unreachable", "応答がありません", 503, transient=True)
+        return {"fine": True}
+
+    monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: not state.up)
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(remote, "RETRY_S", 0.02)
+    state.ask = lambda owner=7: _patient(owner, once)
+    return state
+
+
+def _patient(owner, once):
+    link = remote.Link(nodes.get("pc"))
+    link.owner = owner
+    return asyncio.create_task(link.patiently("GET", "/x", once=once, say=lambda _said: None))
+
+
+async def _asked(count=1):
+    while len(_questions()) < count:
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("way", ["戻った", "諦めた", "取り消した"])
+def test_a_question_is_closed_when_the_request_behind_it_is_over(resting, monkeypatch, way):
+    """目的: 待っていた頼みの用が済んだら（機械がひとりでに戻った・待つのを諦めた・取り消した）、その頼みが残した問いを閉じる。済んだ事を 10 分も聞き続けない。
+    評価: 問いが出てから、3 つの終わり方で抜け、台帳を見る。対象: remote.Link.patiently・asks.release。根拠: 2027-01-02 の v0.492 の点検。"""
+    monkeypatch.setattr(remote, "RECONNECT_S", 0.5 if way == "諦めた" else 30)
+
+    async def go():
+        waiting = resting.ask()
+        await _asked()
+        if way == "戻った":
+            resting.up = True
+        elif way == "取り消した":
+            waiting.cancel()
+        return (await asyncio.gather(waiting, return_exceptions=True))[0]
+
+    ended = asyncio.run(asyncio.wait_for(go(), 20))
+    assert {"戻った": ended == {"fine": True}, "諦めた": getattr(ended, "code", "") == "lender_lost", "取り消した": isinstance(ended, asyncio.CancelledError)}[way]
+    assert _questions() == []
+
+
+def test_a_question_someone_else_still_needs_stays(resting, monkeypatch):
+    """目的: 同じ人の別の頼みが使っている問いは、片方が終わっても残す。断って問いを残した頼み（答えた後に頼み直す）の分は、その頼みの 10 分まで残す。ほかの人の問いにも触らない。
+    評価: 2 つの頼みを待たせて片方ずつやめる。待たない頼みが先に聞いた問いを、待つ頼みが使って終わる。対象: asks._add・release。"""
+    monkeypatch.setattr(remote, "RECONNECT_S", 30)
+
+    async def stop(waiting):
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    async def go():
+        first, second, other = resting.ask(), resting.ask(), resting.ask(owner=8)
+        await _asked(2)
+        await asyncio.sleep(0.3)
+        await stop(first)
+        assert {one.owner for one in _questions()} == {7, 8}
+        await stop(second)
+        assert {one.owner for one in _questions()} == {8}
+        await stop(other)
+        assert _questions() == []
+        kept = _ask(owner=7)
+        at, clock = kept.at, asks._now  # noqa: SLF001
+        third = resting.ask()
+        await asyncio.sleep(0.3)
+        assert [one.id for one in _questions()] == [kept.id] and kept.at > at
+        await stop(third)
+        assert [(one.id, one.at) for one in _questions()] == [(kept.id, at)]
+        monkeypatch.setattr(asks, "_now", lambda: clock() + asks.EXPIRES_S + 1)
+        assert asks.listing(7, manager=True) == []
+
+    asyncio.run(asyncio.wait_for(go(), 20))
+
+
+def test_a_question_written_after_the_request_ended_is_not_left(resting):
+    """目的: 聞く仕事は別のスレッドで動くので、取り消した後に書き終わることがある。その問いも残さない。評価: 先に手放してから聞く。対象: asks.release・_add。"""
+    hold = asks.Hold()
+    asks.release(hold)
+    assert asks.wake(nodes.get("pc"), wake.ask(nodes.get("pc"), PERSON), owner=7, hold=hold) is None and _questions() == []
+
+
 # ---- 起きなかった回 ----
 def test_failed_wakes_are_forgotten_once_the_machine_is_seen_up(mac, peers, monkeypatch, want):  # noqa: F811
     """目的: 起きなかった回で 1 日の回数を使い切らない。人が電源を入れて起きているのを見たら忘れる。見るまでは、同じ回数で止めて、合図を送り続けない。Add-on の 1 日 4 回は忘れない。

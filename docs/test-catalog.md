@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8069 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8072 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -10706,6 +10706,9 @@
 - `test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
 - `test_the_switch_shows_what_really_happens` — 目的: 画面の「休んでいたら自動で起こす」は、サーバーの 1 つの値（wake_on）で、人の頼みでも Add-on の頼みでも、実際に起こすかと同じ。切り替えれば、その場で両方変わる。
 - `test_every_road_that_shows_a_machine_says_the_same_about_it` — 目的: 応答しない機械の様子（言葉・最後に見た時刻・起きるまでの秒）は、どの口でも同じ値。上限と一言もサーバーが作る。設定を変えられない人にも、配り方の口から届く。
+- `test_a_question_is_closed_when_the_request_behind_it_is_over` — 目的: 待っていた頼みの用が済んだら（機械がひとりでに戻った・待つのを諦めた・取り消した）、その頼みが残した問いを閉じる。済んだ事を 10 分も聞き続けない。
+- `test_a_question_someone_else_still_needs_stays` — 目的: 同じ人の別の頼みが使っている問いは、片方が終わっても残す。断って問いを残した頼み（答えた後に頼み直す）の分は、その頼みの 10 分まで残す。ほかの人の問いにも触らない。
+- `test_a_question_written_after_the_request_ended_is_not_left` — 目的: 聞く仕事は別のスレッドで動くので、取り消した後に書き終わることがある。その問いも残さない。評価: 先に手放してから聞く。対象: asks.release・_add。
 - `test_failed_wakes_are_forgotten_once_the_machine_is_seen_up` — 目的: 起きなかった回で 1 日の回数を使い切らない。人が電源を入れて起きているのを見たら忘れる。見るまでは、同じ回数で止めて、合図を送り続けない。Add-on の 1 日 4 回は忘れない。
 - `test_a_booked_job_is_still_booked_after_a_restart` — 目的: 予約で始まった Job が再起動で止まり、続きから始まっても、人の頼みに変わらない。人が頼んだ Job の続きは、人の頼みのまま。評価: 再開の記録を書いて読み直し、続きの Job の中で見える印を比べる。対象: jobs._write_resume_file・resume_after_startup。
 - `test_a_job_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」は、そう頼んだ Job だけに効く。順番を待っても、再起動の後の続きでも変わらず、前に終わった Job の物が移らない。
@@ -13491,7 +13494,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8929・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 試験ファイル 910・試験 8932・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 487 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
