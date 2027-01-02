@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -44,7 +45,9 @@ def world(client, monkeypatch, tmp_path):
     monkeypatch.setattr(node_router, "look", lambda model, usage, **_: node_router.Outlook(INFER if model == "m-far" else None, model))
     monkeypatch.setattr(node_router, "_answers", {})
     with SessionLocal() as db:
-        db.query(ProjectRun).delete(), db.query(WorkflowExecution).delete()
+        # 消さずに「ずっと前に終わった」にする。CI は全部の試験が 1 つの DB を使い、ほかの試験の記録がこの行を指している（消すと外部キーで落ちる）
+        for table in (ProjectRun, WorkflowExecution):
+            db.query(table).update({"status": "CANCELED", "finished_at": datetime(2000, 1, 1, tzinfo=timezone.utc)})
         db.commit()
 
 
