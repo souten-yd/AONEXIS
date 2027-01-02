@@ -69,7 +69,7 @@ async function fake(page: Page, start: Partial<Prefs> = {}) {
     pins: pins(), kinds: kinds(), puts: [] as Record<string, unknown>[], resets: [] as string[], answers: [] as string[], listed: [] as ReturnType<typeof ask>[],
     refuse: null as null | { message: string; where: string },
     /** 次の「配り方を変える」頼みに返す問い（1 回だけ）と、送り直しの見出し・送り直しを止める栓 */
-    needs: null as null | ReturnType<typeof ask>, asked: false, resent: [] as (string | null)[], gate: null as null | Promise<void>, still: false,
+    needs: null as null | ReturnType<typeof ask>, forbid: false, asked: false, resent: [] as (string | null)[], gate: null as null | Promise<void>, still: false,
   };
   await page.route("**/api/v1/placement", (r) => r.fulfill({ json: { machines, kinds: state.kinds } }));
   await page.route("**/api/v1/placement/*", (r) => {
@@ -103,6 +103,7 @@ async function fake(page: Page, start: Partial<Prefs> = {}) {
   await page.route("**/api/v1/placement/asks", (r) => r.fulfill({ json: { asks: state.listed } }));
   await page.route("**/api/v1/placement/asks/*", (r) => {
     const id = new URL(r.request().url()).pathname.split("/").pop()!;
+    if (state.forbid) return r.fulfill({ status: 403, json: { detail: "この問いに答える権限がありません" } });
     const yes = (r.request().postDataJSON() as { yes: boolean }).yes;
     state.answers.push(`${id}:${yes}`);
     state.listed = state.listed.filter((one) => one.id !== id);
@@ -217,12 +218,13 @@ for (const [width, height, name] of SIZES) {
     await expect(page.getByTestId("settings-page")).toHaveAttribute("data-face", "placement");
     await expect(page.locator("[data-settings-categories] a[aria-current='page']")).toContainText("まかせ方");
     await expect(page.locator("[data-settings-faces] a")).toHaveText(["早見表", "仕事の配り方", "別の機械"]);      // くわしくの面どうしの札
-    await expect(page.locator("[data-settings-detail]")).toContainText("前からある細かい設定です");
+    if (width >= 768) await expect(page.locator("[data-settings-detail]")).toContainText("前からある細かい設定です");
+    else await expect(page.locator("[data-settings-breadcrumb]")).toHaveText("AI とニュース › くわしく");      // 携帯は縦を使わない: 上の 1 行だけ
     // 起こすかどうかは「まかせ方」の 1 つが決める（種類ごとの切り替えは、選んだ後は出さない）
     await page.locator('[data-placement-kind="check"]').getByRole("button", { name: /動かし方/ }).click();
     await expect(page.locator("[data-placement-wake-moved]")).toContainText("まかせ方 で決めています（いま: 自動で起こす）");
     await expect(page.getByRole("checkbox", { name: /休んでいる機械を起こす/ })).toHaveCount(0);
-    await page.locator("[data-settings-detail] a").click();
+    await (width >= 768 ? page.locator("[data-settings-detail] a") : page.locator("[data-settings-categories] a[aria-current='page']")).click();
     await expect(page.getByTestId("settings-page")).toHaveAttribute("data-face", "prefs");
     // 前の URL
     for (const face of ["nodes", "ai-map"]) {
@@ -383,4 +385,29 @@ test("聞く形: 失敗の文だけが返る頼み（コマンド・チーム・
   await dock.locator("[data-ask-yes]").click();
   await expect(dock).toHaveCount(0);
   expect(state.answers).toEqual(["a1:true"]);
+});
+
+test("聞く形: 自分では答えられない問い（管理者だけが答えられる物）は、だれに頼むかを 1 文で出し、進めていないと伝える", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = await fake(page, { wake: "ask", chosen: { wake: true, outside: true } });
+  await page.goto("/settings/placement");
+  const kind = page.locator('[data-placement-kind="check"]');
+  const dock = page.getByTestId("ask-dock");
+  // はじめから答えられないと分かっている問い: 「はい・いいえ」を出さない
+  state.needs = { ...ask("wake"), answerable: false } as ReturnType<typeof ask>;
+  await kind.getByRole("button", { name: "くら", exact: true }).click();
+  await expect(dock.locator("[data-ask-else]")).toHaveText("くら を起こしてよいかは、設定を管理できる人が決めます。その人に頼んでください。");
+  await expect(dock.locator("[data-ask-yes]")).toHaveCount(0);
+  await dock.locator("[data-ask-close]").click();
+  await expect(dock).toHaveCount(0);
+  await expect(kind.getByRole("alert")).toContainText("設定を管理できる人が決めます。その人に頼んでください。この頼みは進めていません。");
+  expect(state.answers).toEqual([]);
+  // 答えたら断られた（403）: 同じ 1 文へ替わる
+  Object.assign(state, { asked: false, needs: ask("wake"), forbid: true });
+  await kind.getByRole("button", { name: "この機械", exact: true }).click();
+  await dock.locator("[data-ask-yes]").click();
+  await expect(dock.locator("[data-ask-else]")).toContainText("設定を管理できる人が決めます");
+  await dock.locator("[data-ask-close]").click();
+  await expect(dock).toHaveCount(0);
+  expect(state.resent).toEqual([]);
 });

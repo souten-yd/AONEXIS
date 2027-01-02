@@ -35,12 +35,15 @@ export function AskDock() {
         : <section role="group" aria-labelledby="ask-dock-text"
           className="pointer-events-auto w-full max-w-xl rounded-2xl border border-zinc-200 bg-white p-4 shadow-xl dark:border-zinc-700 dark:bg-zinc-900">
           <p id="ask-dock-text" role="alert" className="break-words text-sm font-semibold leading-relaxed">{row.ask.text}</p>
-          {!row.held && <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">答えた後に、もう一度頼んでください。</p>}
+          {row.blocked && <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-300" data-ask-else>{row.blocked}</p>}
+          {!row.held && !row.blocked && <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">答えた後に、もう一度頼んでください。</p>}
           {rows.length > 1 && <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">ほかに {rows.length - 1} 件、答えを待っています。</p>}
           {/* スマートフォンは縦に積み、「はい」を親指にいちばん近い下へ。PC は横に並べて右へ */}
           <div className="mt-3 flex flex-col gap-2 md:flex-row md:justify-end">
-            <button type="button" data-ask-no className={quiet} disabled={busy} onClick={() => row.answer(false)}>{labels.no}</button>
-            <button type="button" data-ask-yes className={primary} disabled={busy} onClick={() => row.answer(true)}>{labels.yes}</button>
+            {row.blocked ? <button type="button" data-ask-close className={quiet} onClick={() => row.answer(false)}>閉じる</button> : <>
+              <button type="button" data-ask-no className={quiet} disabled={busy} onClick={() => row.answer(false)}>{labels.no}</button>
+              <button type="button" data-ask-yes className={primary} disabled={busy} onClick={() => row.answer(true)}>{labels.yes}</button>
+            </>}
           </div>
         </section>}
     </div>, document.body);

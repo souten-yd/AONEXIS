@@ -106,7 +106,7 @@ export function PrefsSettings() {
         <Pref id="wake" title="休んでいる機械" first={manage && !data.chosen.wake}
           hint="人が頼んだ仕事で、休んでいる機械を起こすか。"
           more={<details className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-pref-rules>
-            <summary className="-ml-1 inline-flex min-h-11 cursor-pointer items-center rounded-lg px-1 font-semibold text-zinc-600 dark:text-zinc-300">どれを選んでも同じ決まり</summary>
+            <summary className="-ml-1 inline-flex min-h-11 cursor-pointer items-center rounded-lg px-1 font-semibold text-zinc-600 dark:text-zinc-300"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden className="mr-1 transition-transform [details[open]_&]:rotate-90"><path d="m9 6 6 6-6 6" /></svg>どれを選んでも同じ決まり</summary>
             <ul className="list-disc space-y-1 pb-1 pl-5">
               <li>「起こす」を押した時は、必ず起こします。予約した仕事と、控えへの写しも起こします（ゲームをする機械を除く）。</li>
               <li>起こすのは、機械ごとに 24 時間で {WAKE_DAILY_LIMIT} 回まで（機械を傷めないため）。超えた分は、人の頼みなら聞きます。</li>

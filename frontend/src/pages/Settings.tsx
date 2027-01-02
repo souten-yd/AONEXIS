@@ -291,7 +291,7 @@ function SettingsLayout() {
             <header className="mb-4 md:pt-1">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  {shown.group === "ai" && <p className="text-xs text-zinc-500 dark:text-zinc-400" data-settings-breadcrumb>{SETTINGS_GROUPS.find((g) => g.id === shown.group)!.label}</p>}
+                  {shown.group === "ai" && <p className="text-xs text-zinc-500 dark:text-zinc-400" data-settings-breadcrumb>{SETTINGS_GROUPS.find((g) => g.id === shown.group)!.label}{face?.detail && <span className="md:hidden"> › {DETAIL_LABEL}</span>}</p>}
                   <h2 className="min-w-0 text-lg font-semibold tracking-tight md:text-xl">{shown.label}</h2>
                 </div>
                 {/* 細かい設定・履歴・数値はこの切り替えの中（利用者ごとに覚える。Models・Nexarch と同じ値）。 */}
@@ -301,16 +301,16 @@ function SettingsLayout() {
             </header>
             <div className="st-body space-y-6" ref={bodyRef}>
               {face?.detail && (
-                <p className="-my-3 flex flex-wrap items-center gap-x-2 text-xs text-zinc-500 dark:text-zinc-400 md:mt-0" data-settings-detail>
+                <p className="-mb-3 hidden flex-wrap items-center gap-x-2 text-xs text-zinc-500 dark:text-zinc-400 md:flex" data-settings-detail>{/* 携帯は、上の分類の札「まかせ方」で戻る（縦を使わない） */}
                   <Link to={`/settings/${faces[0].id}`} className="-ml-1 inline-flex min-h-11 items-center gap-1 rounded-lg px-1 font-medium text-accent-700 hover:underline dark:text-accent-300">
                     <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="m15 6-6 6 6 6" /></svg>{faces[0].label}
                   </Link>
-                  <span>{DETAIL_LABEL}<span className="hidden md:inline">: 前からある細かい設定です。ふだんは開かなくて大丈夫です。</span></span>
+                  <span>{DETAIL_LABEL}: 前からある細かい設定です。ふだんは開かなくて大丈夫です。</span>
                 </p>
               )}
               {tabFaces.length > 1 && <FaceTabs category={shown} faces={tabFaces} active={faceId!} attention={attention} pc={pc} />}
               {tabFaces.length > 1 && face && (face.summary || (moved && !moved.quiet)) && (
-                <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-face-summary>
+                <p className={`text-xs leading-relaxed text-zinc-500 dark:text-zinc-400 ${face.detail && !(moved && !moved.quiet) ? "hidden md:block" : ""}`} data-face-summary>{/* くわしくの面の説明は、まかせ方の一覧にある。携帯では繰り返さない */}
                   {face.summary}{moved && !moved.quiet && <span data-face-was>（前の名前: {moved.was}）</span>}
                 </p>
               )}

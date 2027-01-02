@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 627 ファイル、7972 テスト（目的の未記入 7 ファイル）
-- E2E: 273 spec、840 テスト
+- E2E: 274 spec、847 テスト
 
 ## backend（backend/tests）
 
@@ -11141,7 +11141,7 @@
 目的: 目的: ほかの機械で動いている（借りている）Add-on の画面が、手元のログインだけで、手元の枠の中にそのまま出ること。 出せない間（寝ている・許可が無い・版が違う・管理者でない）は、理由と次の一手が 1 枚で出て、開いただけでは機械を起こさず、つながったらひとりでに画面へ替わること。 画面の中から選ぶファイルは、手元の物（選ぶと相手へ渡す）と相手の物（機械の名前つき）のどちらも選べ、仕事とプロジェクトは動かしている機械の物を見ること。 ゲーム中は「つながりません」ではなくそう出し、不通の間に断りの答えへ替わった枠は、戻ったときに読み直すこと。届いた知らせは、開き直しても 1 回だけ出すこと。 貸す側で増えた権限は、手元の管理者が設定で承認するまで渡らないこと。 評価: API と枠の中身を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 390px で横にはみ出さない。 CONTROL_DECK_E2E_REAL_SCREEN（lend-test/screen.py hold が書く控え）があれば、本物の 2 台（手元と貸す側）と見本の Add-on で、同じ操作を差し替え無しで確かめる。 対象: route:/x/:addonId/:viewId, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/features/addons/EmbeddedAddonView.tsx, file:frontend/src/pages/AddonHost.tsx, file:frontend/src/api/addonBorrow.ts, file:frontend/src/api/machine.ts 根拠: 2027-01-01 利用者「推論 PC で実行するアドオンは、推論 PC にログイン操作をさせることなくシームレスに操作できるようにして」。約束は docs/one-desk.md「借りた Add-on の画面」 */
 
 - つながっていれば、手元の枠に画面が出て、手元と相手のファイルを選べる
-- 寝ている機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる
+- 応答の無い機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる
 - 出せない理由（許可が無い・版が違う・管理者でない）を、それぞれの文で出す
 - ゲーム中はそう出し、戻ったら断りのままの枠を読み直す。届いた知らせは、開き直しても 1 回だけ
 - 貸す側で増えた権限は、手元で承認するまで使えず、設定の承認で渡る
@@ -12617,6 +12617,18 @@
 - persistent login survives restored browser context (${width}px)
 - signing in returns to the screen that was asked for
 
+### frontend/e2e/placement-prefs.spec.ts
+
+目的: 目的: 「何台あっても 1 台として使う」の段 2 の画面。設定 ›「まかせ方」で、ふだん決める設定が 2 つ（休んでいる機械・家の外の AI）だけになり、 まだ選んでいない人には休んでいる機械の決め方を 1 回だけ聞き、断られた選択は前のままで訳と直す所が出ること。前に決めた指定は 「自分で決めた物」に並んで 1 押しでおまかせに戻せ、前からある細かい面（早見表・仕事の配り方・別の機械）は「くわしく」から前と同じ URL で開けること。 機械の様子は、どの画面でも 1 つの言葉の表（休んでいます／応答がありません／届きません／起こしています）で言い、「寝ています」「眠っている」が残らないこと。 「聞いてから」の断り（needs_ask）を受けた頼みは、その場の 1 つの部品で答えられ、答えた後に同じ頼みが送り直されること。 評価: API（/placement/prefs・/placement/pins・/placement/asks・/placement・/inference-nodes）を作り物の記録に差し替えて実画面で見る。 PC の 1440px とスマートフォンの 390px で横にはみ出さず、押す所は 44px 以上。明るい・暗い見た目の写真を一時の置き場に残す。 対象: route:/settings/prefs, file:frontend/src/features/placement/PrefsSettings.tsx, file:frontend/src/features/placement/Pins.tsx, file:frontend/src/features/placement/AskDock.tsx, file:frontend/src/features/placement/asks.ts, file:frontend/src/features/machines/MachineParts.tsx, file:frontend/src/features/machines/mood.ts, file:frontend/src/features/settings/registry.ts, file:frontend/src/api/client.ts 根拠: 2027-01-02 利用者「設定を最低限にして、複数の PC を 1 台のように意識せず使えるリッチな UI/UX。モバイルと PC それぞれに最適化」。設計は docs/design-one-computer.md の 3 節・8 節・9 の段 2 */
+
+- まかせ方: 決めるのは 2 つ。初めは休んでいる機械を 1 回聞き、断りは前のままで訳が出る（${width}px）
+- くわしく: 前の細かい面は消さずに移り、前の URL でそのまま開く（${width}px）
+- まかせ方: 家の外の AI の鍵が無ければ、その行を出さない。管理の権限が無い人には、見えるだけ
+- 様子の言葉は 1 つの表から: 休ませた記録がある時だけ「休んでいます」。寝ています・眠っている が残らない
+- 聞く形: needs_ask を受けた頼みは、その場の 1 つの部品で答え、同じ頼みを送り直す（${width}px）
+- 聞く形: 失敗の文だけが返る頼み（コマンド・チーム・Add-on・流れの途中）の問いは、一覧から同じ部品に出る
+- 聞く形: 自分では答えられない問い（管理者だけが答えられる物）は、だれに頼むかを 1 文で出し、進めていないと伝える
+
 ### frontend/e2e/positioned-figure.spec.ts
 
 目的: 目的: 位置指定の技術図が決定的なSVGを作成し、仕様外の入力を拒否する。 根拠: 表示・拡大・SVG保存で同じ図を使い、入力をHTML/SVG/CSSとして解釈しない。 評価: 全図形、出力寸法、ラベルのテキスト化、仕様外/過大/範囲外の拒否。 対象: file:frontend/src/features/workflows/technicalDiagrams/figure.ts
@@ -12773,7 +12785,7 @@
 - 早見表の確かめる ${s.w} ${s.theme}: 困りごとのある行だけを上に詰めて、開いて出す
 - 早見表 機械が 1 台だけ ${s.w} ${s.theme}: 場所の札も盤も出さない
 - 早見表の行を開いて、変える面へ ${s.w} ${s.theme}
-- 早見表の置き場: AI の使い方の最初の面・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す
+- 早見表の置き場: まかせ方のくわしく・/settings/aitasks は入り切りのまま・今の様子と検索から 1 回で開く・30 秒ごとに読み直す
 - 早見表 本物の応答 ${s.w} ${s.theme}: 使い捨ての AONEXIS の今の設定で、表が出て崩れない
 - 早見表 1440 でメニューをたたむと「細かい値」の列が出る・下へ送っても表の見出しは上に残る
 - 早見表: 切の行は札だけ・盤の番号は出す分だけで 1 から・つながらない機械は塗らない
@@ -12941,7 +12953,7 @@
 
 目的: Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。 目的: - 左の一覧が 11 カテゴリで並び、AI の使い方（早見表／入り切り／チャットと記憶／調査／資料／開発／AI チーム）と AI を動かす場所（この機械／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。 - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。 - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 1280px・390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を 整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
 
-- Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）
+- Settings: 12 のカテゴリと面で並び、面には案内でなく部品がある（1280px）
 - Settings: 前の URL が全部、正しい面に着く
 - Settings: 目録の全項目が、実在する面と枠を指す
 - Settings: 検索に出る項目の権限は、組み替えの前から緩めていない
@@ -13324,8 +13336,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 900・試験 8812・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 467 件
+- 試験ファイル 901・試験 8819・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 468 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13780,6 +13792,7 @@
   - `frontend/e2e/one-desk-make.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/one-desk-make.spec.ts`: `route:/opencode-v2`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/placement-prefs.spec.ts`: `route:/settings/prefs`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ai-map.spec.ts`: `file:frontend/src/features/settings/SettingsOverview.tsx 撮影は test-results/ai-map/*.png。`（ファイルが無い）
   - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
@@ -13829,7 +13842,7 @@
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 135 |
-| `settings` | 2 | 28 |
+| `settings` | 2 | 29 |
 | `shell` | 5 | 2 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |

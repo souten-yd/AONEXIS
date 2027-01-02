@@ -6,6 +6,7 @@
  *  - 起こす → 「はい」: 起きるのを待って進む（待つ間は「待たずに、いまある力で」へ替えられる）。「いいえ」: 起こさずに送り直す。
  *  - 送る → 「はい」: その 1 回を送る。「いいえ」: 送らずに、やめたと伝える。
  *  通信の形が違って止められない頼み（流れの途中で断られた物）は、GET /placement/asks の一覧から同じ部品に出し、答えた後の頼み直しは人がする。 */
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 import { ApiError, api, isAskDetail, setAskHandler, type Resend } from "../../api/client";
@@ -13,9 +14,15 @@ import { usePrefs } from "../../api/placement";
 import { shellClient } from "../../api/queryClient";
 import { useAuth, useToasts } from "../../stores";
 
-export interface Ask { id: string; what: "wake" | "outside"; target: string; name: string; text: string; turn?: string; at?: number; until?: number }
+/** answerable が false の問いは、この人には答えられない（管理者だけが答えられる物）。who は、だれに頼むか（サーバーの言葉。無ければ「設定を管理できる人」）。 */
+export interface Ask { id: string; what: "wake" | "outside"; target: string; name: string; text: string; turn?: string; at?: number; until?: number; answerable?: boolean; who?: string }
 /** asking = 答えを待っている / sending = 答えを送っている / waiting = 起きるのを待っている（skip で、待たずに進める）。held は、止めている頼みがある。 */
-export interface AskRow { ask: Ask; phase: "asking" | "sending" | "waiting"; held: boolean; answer: (yes: boolean) => void; skip?: () => void }
+export interface AskRow { ask: Ask; phase: "asking" | "sending" | "waiting"; held: boolean; answer: (yes: boolean) => void; skip?: () => void;
+  /** 答えられない問い: だれに頼むかの 1 文（ボタンは「閉じる」だけ。answer は、閉じる）。 */ blocked?: string }
+
+/** 答えられない時に、だれに頼むか（1 文）。 */
+export const askElse = (ask: Ask) => `${ask.what === "wake" ? `${ask.name} を起こしてよいか` : "家の外の AI へ送ってよいか"}は、${ask.who || "設定を管理できる人"}が決めます。その人に頼んでください。`;
+const forbidden = (error: unknown) => error instanceof ApiError && error.status === 403;
 
 /** 「起こさずに」で送り直す時の印。サーバーがこの印を読んで、起こさずに、いま使える所で動かす（読まない間は、もう一度 needs_ask が返り、進めていないと伝える）。 */
 export const NO_WAKE_HEADER = { "X-Placement-Wake": "no" };
@@ -33,7 +40,8 @@ export function askOf(detail: unknown): Ask | null {
   const one = detail as { ask?: unknown; error?: { ask?: unknown }; data?: { ask?: unknown } };
   const ask = (one.ask ?? one.error?.ask ?? one.data?.ask) as Partial<Ask> | undefined;
   return ask && typeof ask.id === "string" && (ask.what === "wake" || ask.what === "outside")
-    ? { id: ask.id, what: ask.what, target: String(ask.target ?? ""), name: String(ask.name ?? ask.target ?? ""), text: String(ask.text ?? ""), turn: ask.turn, at: ask.at, until: ask.until } : null;
+    ? { id: ask.id, what: ask.what, target: String(ask.target ?? ""), name: String(ask.name ?? ask.target ?? ""), text: String(ask.text ?? ""), turn: ask.turn, at: ask.at, until: ask.until,
+      answerable: ask.answerable !== false, who: typeof ask.who === "string" ? ask.who : undefined } : null;
 }
 
 /** 同じ問いを待っている頼み（同時に 2 つの頼みが同じ問いを受けることがある。答えは 1 回だけ送る）。 */
@@ -45,11 +53,14 @@ function answered(ask: Ask): Promise<boolean> {
   if (before) return before;
   const { put, drop } = useAskStore.getState();
   const made = new Promise<boolean>((resolve, reject) => {
+    const done = (keep = false) => { pending.delete(ask.id); if (!keep) drop(ask.id); };
+    // 答えられない問い（はじめから分かっている・答えたら断られた）: だれに頼むかを出し、閉じたら、進めていないと伝える
+    const block = () => put({ ask, phase: "asking", held: true, blocked: askElse(ask), answer: () => { done(); reject(new ApiError(403, `${askElse(ask)}この頼みは進めていません。`, { code: "needs_ask", declined: true, ask })); } });
     const answer = (yes: boolean) => {
       put({ ask, phase: "sending", held: true, answer: () => undefined });
-      send(ask, yes).then(() => resolve(yes), reject).finally(() => { pending.delete(ask.id); if (!(yes && ask.what === "wake")) drop(ask.id); });
+      send(ask, yes).then(() => { done(yes && ask.what === "wake"); resolve(yes); }, (error) => { if (forbidden(error)) block(); else { done(); reject(error); } });
     };
-    put({ ask, phase: "asking", held: true, answer });
+    if (ask.answerable === false) block(); else put({ ask, phase: "asking", held: true, answer });
   });
   pending.set(ask.id, made);
   return made;
@@ -60,7 +71,7 @@ async function send(ask: Ask, yes: boolean): Promise<void> {
   try {
     await api(`/placement/asks/${encodeURIComponent(ask.id)}`, { method: "POST", json: { yes } });
   } catch (error) {
-    if (!(error instanceof ApiError && error.status === 404)) { useAskStore.getState().drop(ask.id); throw error; }
+    if (!(error instanceof ApiError && error.status === 404)) throw error;
   }
   void shellClient.invalidateQueries({ queryKey: asksKey });
 }
@@ -117,11 +128,14 @@ export function useAskRows(): AskRow[] {
   const prefs = usePrefs(can("workflows.run")).data;
   const asks = !!prefs && ((prefs.chosen.wake && prefs.wake === "ask") || (prefs.chosen.outside && prefs.outside === "ask"));
   const { data } = useQuery({ queryKey: asksKey, queryFn: async () => (await api<{ asks: Ask[] }>("/placement/asks")).asks, enabled: can("workflows.run"), refetchInterval: asks ? 8_000 : 30_000, retry: false, staleTime: 2_000 });
-  const listed = (data ?? []).filter((ask) => !held.some((row) => row.ask.id === ask.id)).map((ask): AskRow => ({
+  const [closed, setClosed] = useState<string[]>([]);      // 答えられない問いを、この画面で閉じた物
+  const listed = (data ?? []).filter((ask) => !held.some((row) => row.ask.id === ask.id) && !closed.includes(ask.id)).map((ask): AskRow => ask.answerable === false ? {
+    ask, phase: "asking", held: false, blocked: askElse(ask), answer: () => setClosed((ids) => [...ids, ask.id]),
+  } : {
     ask, phase: "asking", held: false,
     answer: (yes) => void send(ask, yes).then(
       () => { if (yes) show(ask.what === "wake" ? `${ask.name} を起こしています。起きたら、もう一度頼んでください` : "もう一度頼むと、家の外の AI へ送ります"); },
-      (error) => show(error instanceof Error ? error.message : "答えを送れませんでした", "error")),
-  }));
+      (error) => { if (forbidden(error)) setClosed((ids) => [...ids, ask.id]); show(forbidden(error) ? askElse(ask) : error instanceof Error ? error.message : "答えを送れませんでした", "error"); }),
+  });
   return [...held, ...listed];
 }
